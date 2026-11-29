@@ -585,6 +585,7 @@ class SupersetSurfaceIntegrationTests(SimpleTestCase):
         with patch.object(tasks, '_get_lightgbm_runtime', return_value={'model_artifact': artifact}), \
                 patch.object(tasks, '_resolved_lightgbm_inference_backend', return_value='cpu_serial'), \
                 patch.object(tasks, '_prediction_eligible_asset_ids', return_value=[1]), \
+                patch.object(tasks, '_lightgbm_indicator_prime_dates', return_value=[]), \
                 patch.object(tasks, '_predict_lightgbm_for_asset', return_value={'up_probability': 0.6}) as predict:
             tasks._build_lightgbm_prediction_map(
                 D, 7, self._cache('research_full', False), run=self._run('research_full', False),
@@ -612,6 +613,7 @@ class SupersetSurfaceIntegrationTests(SimpleTestCase):
         with patch.object(tasks, '_get_lightgbm_runtime', return_value={'model_artifact': artifact}), \
                 patch.object(tasks, '_resolved_lightgbm_inference_backend', return_value='cpu_serial'), \
                 patch.object(tasks, '_prediction_eligible_asset_ids', return_value=[1]), \
+                patch.object(tasks, '_lightgbm_indicator_prime_dates', return_value=[]), \
                 patch.object(tasks, '_predict_lightgbm_for_asset', return_value={'up_probability': 0.6}) as predict:
             tasks._build_lightgbm_prediction_map(D, 7, first_cache, run=first_run)
             tasks._build_lightgbm_prediction_map(D, 7, second_cache, run=second_run)

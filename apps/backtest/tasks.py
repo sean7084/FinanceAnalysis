@@ -63,7 +63,7 @@ from apps.markets.benchmarking import (
     effective_universe_tradeable_asset_ids,
     pit_benchmark_code_for,
 )
-from apps.markets.models import OHLCV, Asset, AssetSuspension
+from apps.markets.models import OHLCV, Asset, AssetSuspension, ExchangeTradingCalendar
 from apps.markets.price_limits import NEW_LISTING_FREE_SESSIONS, limit_pct_for
 from apps.markets.universe_policy import (
     PREDICTION_UNIVERSE_ARM,
@@ -960,6 +960,8 @@ def _build_lightgbm_prediction_map(dt, horizon, cache, trade_decision_policy=Non
         _set_lightgbm_runtime_execution(cache, 'cpu_serial', 1)
 
     asset_ids = _prediction_eligible_asset_ids(dt, cache)
+    for prime_date in _lightgbm_indicator_prime_dates(dt):
+        prime_indicator_candidates(asset_ids, prime_date, LIGHTGBM_INDICATOR_SIGNATURES, cache)
     asset_loop_started = perf_counter()
     if resolved_backend == 'cpu_batched':
         mapping = _predict_lightgbm_for_assets_batched(
@@ -1060,6 +1062,25 @@ HEURISTIC_INDICATOR_SIGNATURES = (
     ('SMA', 'timeperiod', 60, 1),
     ('SMA', 'timeperiod', 50, 1),
 )
+
+# Derived from the LightGBM single-asset extractor: latest_rsi(timeperiod=14) and
+# latest_momentum(n_days=5), each read at as_of and at the 3/5/10-session lag dates.
+# latest_rs_score uses a direct object query and is not supported by the candidate
+# prefetch helper, so it is deliberately not listed here.
+LIGHTGBM_INDICATOR_SIGNATURES = (
+    ('RSI', 'timeperiod', 14, 1),
+    ('MOM_5D', 'n_days', 5, 1),
+)
+LIGHTGBM_INDICATOR_PRIME_SESSIONS = 18
+
+
+def _lightgbm_indicator_prime_dates(dt):
+    return list(
+        ExchangeTradingCalendar.objects.filter(trade_date__lte=dt, is_open=True)
+        .values_list('trade_date', flat=True)
+        .distinct()
+        .order_by('-trade_date')[:LIGHTGBM_INDICATOR_PRIME_SESSIONS]
+    )[::-1]
 
 
 def _build_heuristic_prediction_map(dt, horizon, cache, trade_decision_policy=None):
