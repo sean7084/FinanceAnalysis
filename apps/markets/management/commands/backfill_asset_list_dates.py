@@ -100,6 +100,8 @@ class Command(BaseCommand):
         limit_assets = int(options['limit_assets'] or 0)
         if limit_assets > 0:
             queryset = queryset[:limit_assets]
+        assets = list(queryset)
+        requested_codes = {str(asset.ts_code).strip().upper() for asset in assets}
 
         pro = ts.pro_api(token)
         frames = []
@@ -121,7 +123,8 @@ class Command(BaseCommand):
                 for row in basics_df.to_dict(orient='records')
             }
 
-        akshare_basics = _fetch_akshare_current_listing_map()
+        missing_codes = [code for code in requested_codes if code not in tushare_basics]
+        akshare_basics = _fetch_akshare_current_listing_map() if missing_codes else {}
         basics = dict(tushare_basics)
         for ts_code, payload in akshare_basics.items():
             basics.setdefault(ts_code, payload)
@@ -134,7 +137,7 @@ class Command(BaseCommand):
         processed = 0
         updated = 0
         missing = 0
-        for asset in queryset:
+        for asset in assets:
             processed += 1
             ts_code = str(asset.ts_code).strip().upper()
             payload = basics.get(ts_code)

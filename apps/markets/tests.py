@@ -92,6 +92,32 @@ class MarketAdminAndBackfillTests(TestCase):
         self.assertIn('list_date', AssetAdmin.list_filter)
         self.assertIn('delist_date', AssetAdmin.list_filter)
 
+    @patch('apps.markets.management.commands.backfill_asset_list_dates._get_akshare_module')
+    @patch('apps.markets.management.commands.backfill_asset_list_dates.ts.pro_api')
+    def test_backfill_skips_akshare_when_tushare_covers_every_asset(self, mock_pro_api, mock_get_akshare):
+        class StubPro:
+            def stock_basic(self, **kwargs):
+                list_status = kwargs['list_status']
+                if list_status == 'L':
+                    return pd.DataFrame([
+                        {'ts_code': '600001.SH', 'list_date': '20100105', 'delist_date': None, 'list_status': 'L'},
+                    ])
+                if list_status == 'D':
+                    return pd.DataFrame([
+                        {'ts_code': '600002.SH', 'list_date': '20040315', 'delist_date': '20221230', 'list_status': 'D'},
+                    ])
+                return pd.DataFrame([])
+
+        mock_pro_api.return_value = StubPro()
+        mock_get_akshare.return_value = None
+        output = StringIO()
+        with patch('apps.markets.management.commands.backfill_asset_list_dates.settings.TUSHARE_TOKEN', 'test-token'):
+            call_command('backfill_asset_list_dates', stdout=output)
+
+        mock_get_akshare.assert_not_called()
+        self.assertIn('processed=2', output.getvalue())
+        self.assertIn('akshare_fallback_hits=0', output.getvalue())
+
     @patch('apps.markets.management.commands.backfill_asset_list_dates.ts.pro_api')
     def test_backfill_asset_list_dates_populates_existing_assets(self, mock_pro_api):
         class StubPro:
