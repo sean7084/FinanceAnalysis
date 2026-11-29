@@ -56,6 +56,32 @@ D10 used source run **1571**, window **2026-10-26..2026-11-20** (20 sessions).
   commission/exchange fees; see `stk10-d10-reconciliation-2026-11-24.md`. All strategy
   results above come from the full engine, not the simulator.
 
+## Ledger evidence
+
+Every cell's full 2,155-point equity curve is persisted in its run's
+`report.equity_curve`; the 18 ledger rows are:
+
+| horizon | policy | ST | execution | run | ledger id |
+| --: | :-- | :-- | :-- | --: | :-- |
+| 7 | research_full | false | next_day_open | 1567 | bd4ebd10b547 |
+| 7 | research_full | false | same_day_close | 1568 | 886b40167ed3 |
+| 7 | default | false | next_day_open | 1569 | de0154e4f360 |
+| 7 | default | false | same_day_close | 1570 | d5cbb05bc607 |
+| 7 | default | true | next_day_open | 1571 | 3c737973e180 |
+| 7 | default | true | same_day_close | 1572 | 6a03339e36c1 |
+| 3 | research_full | false | next_day_open | 1573 | d1aa7b931ca8 |
+| 3 | research_full | false | same_day_close | 1574 | fcf9b1187b92 |
+| 3 | default | false | next_day_open | 1575 | 44a00ceff8d1 |
+| 3 | default | false | same_day_close | 1576 | cd41309c738b |
+| 3 | default | true | next_day_open | 1577 | 15d939851560 |
+| 3 | default | true | same_day_close | 1578 | 90f4ee841e37 |
+| 30 | research_full | false | next_day_open | 1579 | 795b09227004 |
+| 30 | research_full | false | same_day_close | 1580 | 62c4776e588c |
+| 30 | default | false | next_day_open | 1581 | 25cc1dfa3996 |
+| 30 | default | false | same_day_close | 1582 | 8cd04c9ae733 |
+| 30 | default | true | next_day_open | 1583 | b42715e8ae1a |
+| 30 | default | true | same_day_close | 1584 | 7e98f894f641 |
+
 ## Bias register D1–D10
 
 - D1 universe: PIT membership and as-of ST; nested arms verified on five dates.
@@ -70,5 +96,10 @@ D10 used source run **1571**, window **2026-10-26..2026-11-20** (20 sessions).
 - D10 simulator/engine reconciliation: see above.
 
 ## Interpretation
+
+Before this matrix, **no run in the 444-row `BacktestRun` table had `universe_policy` or
+`execution_model` set**: every prior reading used the default policy and
+`same_day_close`. These 18 cells are the first full-engine readings under explicit
+universe and execution axes.
 
 The matrix quantifies how the existing strategy reading changes under executable-universe constraints. Negative or positive gaps are recorded as numbers; no default is changed from this measurement alone.
