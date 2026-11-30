@@ -88,6 +88,11 @@ from apps.prediction.tasks_lightgbm import (
 )
 from apps.prediction.tasks_lstm import _predict_with_lstm, _prime_lstm_inference_asset_ids
 from apps.prediction.models_lightgbm import LightGBMModelArtifact
+from .metrics import (
+    DEFAULT_TOP_N_METRIC_BY_HORIZON,
+    TOP_N_METRIC_HORIZON_MAP,
+    VALID_TOP_N_METRICS,
+)
 from .models import BacktestRun, BacktestTrade
 
 
@@ -111,11 +116,6 @@ WEEKDAY_NAME_TO_INDEX = {
 }
 VALID_TRADE_SCORE_SCOPES = {'independent', 'combined'}
 PREDICTION_PAYLOAD_SOURCES = {'heuristic', 'lightgbm', 'lstm'}
-TOP_N_METRIC_HORIZON_MAP = {
-    'up_prob_3d': 3,
-    'up_prob_7d': 7,
-    'up_prob_30d': 30,
-}
 
 
 def _int_env(name, default):
@@ -777,12 +777,8 @@ def _candidate_mode(run):
 def _top_n_metric(run, fallback_horizon):
     params = run.parameters or {}
     metric = str(params.get('top_n_metric') or '').lower()
-    if metric not in {'trade_score', 'up_prob_3d', 'up_prob_7d', 'up_prob_30d'}:
-        metric = {
-            3: 'up_prob_3d',
-            7: 'up_prob_7d',
-            30: 'up_prob_30d',
-        }.get(int(fallback_horizon), 'up_prob_7d')
+    if metric not in VALID_TOP_N_METRICS:
+        metric = DEFAULT_TOP_N_METRIC_BY_HORIZON.get(int(fallback_horizon), 'up_prob_7d')
     metric_horizon = TOP_N_METRIC_HORIZON_MAP.get(metric, int(fallback_horizon))
     return metric, metric_horizon
 
