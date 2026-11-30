@@ -43,6 +43,7 @@ from apps.analytics.technical_staleness import (
     trading_date_positions,
 )
 from apps.prediction.historical_features import (
+    _asset_trading_context,
     latest_momentum,
     latest_realized_volatility,
     latest_relative_volume,
@@ -398,21 +399,6 @@ def _get_recent_ohlcv_rows(asset_id, as_of, limit=30, cache=None):
     if cache is not None:
         cache[cache_entry] = rows
     return rows
-
-
-def _asset_trading_context(asset_id, as_of, cache=None):
-    cache_entry = _runtime_cache_key('asset_trading_context', int(asset_id), str(as_of))
-    if cache is not None and cache_entry in cache:
-        return cache[cache_entry]
-
-    asset = Asset.objects.select_related('market').get(id=asset_id)
-    ordered_trading_dates = ordered_trading_dates_for_asset(asset, as_of)
-    position_map = trading_date_positions(ordered_trading_dates)
-    current_trade_date = latest_official_trade_date(ordered_trading_dates, as_of)
-    resolved = (asset, current_trade_date, position_map)
-    if cache is not None:
-        cache[cache_entry] = resolved
-    return resolved
 
 
 def _rolling_gap_valid_mask(trade_positions, required_points, max_gap):
