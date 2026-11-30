@@ -23,19 +23,18 @@ from apps.core.date_contract import (
     enforce_date_contract,
 )
 from apps.core.task_health import get_backtest_run_task_owner_state
+from .metrics import (
+    DEFAULT_TOP_N_METRIC_BY_HORIZON,
+    TOP_N_METRIC_HORIZON_MAP,
+    VALID_TOP_N_METRICS,
+)
 
 
 VALID_ENTRY_WEEKDAYS = {'MON', 'TUE', 'WED', 'THU', 'FRI'}
 VALID_CANDIDATE_MODES = {'top_n', 'trade_score'}
 VALID_TRADE_SCORE_SCOPES = {'independent', 'combined'}
-VALID_TOP_N_METRICS = {'trade_score', 'up_prob_3d', 'up_prob_7d', 'up_prob_30d'}
 VALID_LIGHTGBM_INFERENCE_BACKENDS = {'auto', 'cpu_serial', 'cpu_batched', 'cuda'}
 DEFAULT_LIGHTGBM_BATCH_SIZE = 256
-TOP_N_METRIC_HORIZON_MAP = {
-    'up_prob_3d': 3,
-    'up_prob_7d': 7,
-    'up_prob_30d': 30,
-}
 
 
 class BacktestTradeSerializer(serializers.ModelSerializer):
@@ -261,20 +260,30 @@ class BacktestRunSerializer(serializers.ModelSerializer):
 
             top_n_metric = str(parameters.get('top_n_metric') or '').lower()
             if not top_n_metric:
-                top_n_metric = {
-                    3: 'up_prob_3d',
-                    7: 'up_prob_7d',
-                    30: 'up_prob_30d',
-                }.get(horizon_days, 'up_prob_7d')
+                top_n_metric = DEFAULT_TOP_N_METRIC_BY_HORIZON.get(horizon_days, 'up_prob_7d')
 
             if top_n_metric not in VALID_TOP_N_METRICS:
-                raise serializers.ValidationError({'parameters': 'top_n_metric must be one of trade_score, up_prob_3d, up_prob_7d, or up_prob_30d.'})
+                raise serializers.ValidationError({'parameters': (
+                    'top_n_metric must be trade_score, up_prob_{3,7,30}d, '
+                    'or up_minus_down_{3,7,30}d.'
+                )})
 
             aligned_horizon = TOP_N_METRIC_HORIZON_MAP.get(top_n_metric)
             if aligned_horizon is not None:
                 parameters['horizon_days'] = aligned_horizon
                 horizon_days = aligned_horizon
             parameters['top_n_metric'] = top_n_metric
+
+            if 'directional_threshold' in parameters:
+                value = parameters.get('directional_threshold')
+                if value is not None:
+                    try:
+                        threshold = float(value)
+                    except (TypeError, ValueError):
+                        raise serializers.ValidationError({'parameters': 'directional_threshold must be numeric.'})
+                    if threshold < -1 or threshold > 1:
+                        raise serializers.ValidationError({'parameters': 'directional_threshold must be within [-1, 1].'})
+                    parameters['directional_threshold'] = threshold
 
             if 'max_positions' in parameters:
                 try:

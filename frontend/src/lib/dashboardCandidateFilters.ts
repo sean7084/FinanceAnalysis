@@ -3,7 +3,14 @@ export const WEEKDAY_LABELS = ['MON', 'TUE', 'WED', 'THU', 'FRI'] as const
 export type WeekdayLabel = (typeof WEEKDAY_LABELS)[number]
 export type CandidatePredictionSource = 'heuristic' | 'lightgbm' | 'lstm'
 export type PredictionSource = CandidatePredictionSource | 'all'
-export type TopNMetric = 'trade_score' | 'up_prob_3d' | 'up_prob_7d' | 'up_prob_30d'
+export type TopNMetric =
+  | 'trade_score'
+  | 'up_prob_3d'
+  | 'up_prob_7d'
+  | 'up_prob_30d'
+  | 'up_minus_down_3d'
+  | 'up_minus_down_7d'
+  | 'up_minus_down_30d'
 export type CandidateMode = 'top_n' | 'trade_score'
 export type TradeScoreScope = 'independent' | 'combined'
 export type HorizonDays = 3 | 7 | 30
@@ -85,7 +92,9 @@ function parseCandidateMode(value: string | null, fallback: CandidateMode): Cand
 }
 
 function parseTopNMetric(value: string | null, fallback: TopNMetric): TopNMetric {
-  if (value === 'trade_score' || value === 'up_prob_3d' || value === 'up_prob_7d' || value === 'up_prob_30d') {
+  if (value === 'trade_score'
+    || value === 'up_prob_3d' || value === 'up_prob_7d' || value === 'up_prob_30d'
+    || value === 'up_minus_down_3d' || value === 'up_minus_down_7d' || value === 'up_minus_down_30d') {
     return value
   }
   return fallback
@@ -123,9 +132,9 @@ export function isoWeekdayToLabel(day: number): WeekdayLabel | null {
 }
 
 export function topNMetricHorizon(metric: TopNMetric, fallback: HorizonDays): HorizonDays {
-  if (metric === 'up_prob_3d') return 3
-  if (metric === 'up_prob_7d') return 7
-  if (metric === 'up_prob_30d') return 30
+  if (metric.endsWith('_3d')) return 3
+  if (metric.endsWith('_7d')) return 7
+  if (metric.endsWith('_30d')) return 30
   return fallback
 }
 

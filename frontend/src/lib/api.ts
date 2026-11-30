@@ -391,6 +391,7 @@ export interface BacktestCreatePayload {
     capital_fraction_per_entry: number
     candidate_mode?: 'top_n' | 'trade_score'
     top_n_metric?: 'trade_score' | 'up_prob_3d' | 'up_prob_7d' | 'up_prob_30d'
+      | 'up_minus_down_3d' | 'up_minus_down_7d' | 'up_minus_down_30d'
     trade_score_scope?: 'independent' | 'combined'
     trade_score_threshold?: number
     max_positions?: number

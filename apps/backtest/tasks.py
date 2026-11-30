@@ -88,6 +88,12 @@ from apps.prediction.tasks_lightgbm import (
 )
 from apps.prediction.tasks_lstm import _predict_with_lstm, _prime_lstm_inference_asset_ids
 from apps.prediction.models_lightgbm import LightGBMModelArtifact
+from .metrics import (
+    DEFAULT_TOP_N_METRIC_BY_HORIZON,
+    DIRECTIONAL_METRIC_PREFIX,
+    TOP_N_METRIC_HORIZON_MAP,
+    VALID_TOP_N_METRICS,
+)
 from .models import BacktestRun, BacktestTrade
 
 
@@ -111,11 +117,6 @@ WEEKDAY_NAME_TO_INDEX = {
 }
 VALID_TRADE_SCORE_SCOPES = {'independent', 'combined'}
 PREDICTION_PAYLOAD_SOURCES = {'heuristic', 'lightgbm', 'lstm'}
-TOP_N_METRIC_HORIZON_MAP = {
-    'up_prob_3d': 3,
-    'up_prob_7d': 7,
-    'up_prob_30d': 30,
-}
 
 
 def _int_env(name, default):
@@ -777,14 +778,33 @@ def _candidate_mode(run):
 def _top_n_metric(run, fallback_horizon):
     params = run.parameters or {}
     metric = str(params.get('top_n_metric') or '').lower()
-    if metric not in {'trade_score', 'up_prob_3d', 'up_prob_7d', 'up_prob_30d'}:
-        metric = {
-            3: 'up_prob_3d',
-            7: 'up_prob_7d',
-            30: 'up_prob_30d',
-        }.get(int(fallback_horizon), 'up_prob_7d')
+    if metric not in VALID_TOP_N_METRICS:
+        metric = DEFAULT_TOP_N_METRIC_BY_HORIZON.get(int(fallback_horizon), 'up_prob_7d')
     metric_horizon = TOP_N_METRIC_HORIZON_MAP.get(metric, int(fallback_horizon))
     return metric, metric_horizon
+
+
+def _is_directional_metric(metric):
+    return str(metric or '').startswith(DIRECTIONAL_METRIC_PREFIX)
+
+
+def _directional_threshold(run):
+    raw = (run.parameters or {}).get('directional_threshold')
+    if raw is None:
+        return None
+    try:
+        value = Decimal(str(raw))
+    except Exception:
+        return None
+    return value if Decimal('-1') <= value <= Decimal('1') else None
+
+
+def _candidate_rank_value(payload, directional):
+    up_probability = _to_decimal_or_none(payload.get('up_probability')) or DECIMAL_0
+    if not directional:
+        return up_probability
+    down_probability = _to_decimal_or_none(payload.get('down_probability')) or DECIMAL_0
+    return up_probability - down_probability
 
 
 def _max_positions(run):
@@ -1854,15 +1874,21 @@ def _get_heuristic_model_context(cache):
     return context
 
 
-def _build_heuristic_candidates(dt, horizon, up_threshold, top_n, cache, trade_decision_policy=None):
+def _build_heuristic_candidates(dt, horizon, up_threshold, top_n, cache, trade_decision_policy=None,
+                                run=None, top_n_metric=None):
+    directional = _is_directional_metric(top_n_metric)
+    directional_threshold = _directional_threshold(run) if run is not None and directional else None
     rows = []
     for asset_id, payload in _build_heuristic_prediction_map(dt, horizon, cache, trade_decision_policy).items():
         up = _to_decimal_or_none(payload.get('up_probability')) or DECIMAL_0
         if up < up_threshold:
             continue
+        rank_value = _candidate_rank_value(payload, directional)
+        if directional_threshold is not None and rank_value < directional_threshold:
+            continue
         rows.append({
             'asset_id': asset_id,
-            'rank_value': up,
+            'rank_value': rank_value,
             'signal_payload': {
                 'strategy': BacktestRun.StrategyType.PREDICTION_THRESHOLD,
                 'prediction_source': 'heuristic',
@@ -1888,8 +1914,11 @@ def _build_heuristic_candidates(dt, horizon, up_threshold, top_n, cache, trade_d
     return rows[:top_n]
 
 
-def _build_lightgbm_candidates(dt, horizon, up_threshold, top_n, cache, trade_decision_policy=None, run=None):
+def _build_lightgbm_candidates(dt, horizon, up_threshold, top_n, cache, trade_decision_policy=None, run=None,
+                               top_n_metric=None):
     mapping = _build_lightgbm_prediction_map(dt, horizon, cache, trade_decision_policy, run=run)
+    directional = _is_directional_metric(top_n_metric)
+    directional_threshold = _directional_threshold(run) if run is not None and directional else None
     # In superset mode the mapping is wider than this run may trade, so the arm's own
     # universe is applied here. Skipping this filter would let a run trade assets its
     # policy excludes -- the exact failure the surface cache key exists to prevent.
@@ -1903,9 +1932,12 @@ def _build_lightgbm_candidates(dt, horizon, up_threshold, top_n, cache, trade_de
         up_prob = _to_decimal_or_none(payload.get('up_probability')) or DECIMAL_0
         if up_prob < up_threshold:
             continue
+        rank_value = _candidate_rank_value(payload, directional)
+        if directional_threshold is not None and rank_value < directional_threshold:
+            continue
         rows.append({
             'asset_id': asset_id,
-            'rank_value': up_prob,
+            'rank_value': rank_value,
             'signal_payload': {
                 'strategy': BacktestRun.StrategyType.PREDICTION_THRESHOLD,
                 'prediction_source': 'lightgbm',
@@ -1926,6 +1958,9 @@ def _build_lightgbm_candidates(dt, horizon, up_threshold, top_n, cache, trade_de
                 'generated_on_demand': bool(payload.get('generated_on_demand') or False),
             },
         })
+        if directional_threshold is not None:
+            rows[-1]['signal_payload']['directional_threshold'] = float(directional_threshold)
+            rows[-1]['signal_payload']['passed_directional_threshold'] = True
 
     rows.sort(key=lambda row: row['rank_value'], reverse=True)
     return rows[:top_n]
@@ -2021,16 +2056,22 @@ def _pick_candidates(run, dt, cache):
         rows = _build_top_n_trade_score_candidates(run, dt, metric_horizon, up_threshold, top_n, cache)
         cache[cache_key] = rows
     elif prediction_source == 'lightgbm':
-        rows = _build_lightgbm_candidates(dt, metric_horizon, up_threshold, top_n, cache, trade_decision_policy, run=run)
+        rows = _build_lightgbm_candidates(dt, metric_horizon, up_threshold, top_n, cache, trade_decision_policy,
+                                          run=run, top_n_metric=top_n_metric)
         for row in rows:
             row['signal_payload']['top_n_metric'] = top_n_metric
             row['signal_payload']['candidate_mode'] = 'top_n'
         cache[cache_key] = rows
     elif prediction_source == 'lstm':
+        directional = _is_directional_metric(top_n_metric)
+        directional_threshold = _directional_threshold(run) if directional else None
         rows = []
         for asset_id, payload in _build_lstm_prediction_map(dt, metric_horizon, cache, trade_decision_policy, run=run).items():
-            rank_value = _to_decimal_or_none(payload.get('up_probability')) or DECIMAL_0
-            if rank_value < up_threshold:
+            up_probability = _to_decimal_or_none(payload.get('up_probability')) or DECIMAL_0
+            if up_probability < up_threshold:
+                continue
+            rank_value = _candidate_rank_value(payload, directional)
+            if directional_threshold is not None and rank_value < directional_threshold:
                 continue
             rows.append({
                 'asset_id': asset_id,
@@ -2061,7 +2102,8 @@ def _pick_candidates(run, dt, cache):
         rows = rows[:top_n]
         cache[cache_key] = rows
     else:
-        rows = _build_heuristic_candidates(dt, metric_horizon, up_threshold, top_n, cache, trade_decision_policy)
+        rows = _build_heuristic_candidates(dt, metric_horizon, up_threshold, top_n, cache, trade_decision_policy,
+                                           run=run, top_n_metric=top_n_metric)
         for row in rows:
             row['signal_payload']['top_n_metric'] = top_n_metric
             row['signal_payload']['candidate_mode'] = 'top_n'
@@ -2152,6 +2194,11 @@ def _selection_audit_payload(run, row, candidate_rank):
             up_probability = signal_payload.get('combined_up_probability')
         if up_probability is not None:
             payload['passed_up_threshold'] = float(up_probability) >= float(up_threshold)
+
+    directional_threshold = params.get('directional_threshold')
+    if _is_directional_metric(params.get('top_n_metric')) and directional_threshold is not None and rank_value is not None:
+        payload['directional_threshold'] = float(directional_threshold)
+        payload['passed_directional_threshold'] = float(rank_value) >= float(directional_threshold)
 
     if str(signal_payload.get('candidate_mode') or '').lower() == 'trade_score':
         trade_score_threshold = params.get('trade_score_threshold')

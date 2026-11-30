@@ -692,6 +692,9 @@ export function BacktestWorkbenchPage() {
     up_prob_3d: t('backtest.runnerTopNMetricUpProb3d'),
     up_prob_7d: t('backtest.runnerTopNMetricUpProb7d'),
     up_prob_30d: t('backtest.runnerTopNMetricUpProb30d'),
+    up_minus_down_3d: t('backtest.runnerTopNMetricUpMinusDown3d'),
+    up_minus_down_7d: t('backtest.runnerTopNMetricUpMinusDown7d'),
+    up_minus_down_30d: t('backtest.runnerTopNMetricUpMinusDown30d'),
   }
   const topNMetricLabel = topNMetricLabelMap[topNMetric] ?? topNMetric
   const tradeScoreScope = String(selectedParameters.trade_score_scope ?? 'independent')
@@ -881,6 +884,9 @@ export function BacktestWorkbenchPage() {
                     up_prob_3d: 3,
                     up_prob_7d: 7,
                     up_prob_30d: 30,
+                    up_minus_down_3d: 3,
+                    up_minus_down_7d: 7,
+                    up_minus_down_30d: 30,
                   }
                   setRunnerForm((current) => ({
                     ...current,
@@ -893,6 +899,9 @@ export function BacktestWorkbenchPage() {
                 <option value="up_prob_3d">{t('backtest.runnerTopNMetricUpProb3d')}</option>
                 <option value="up_prob_7d">{t('backtest.runnerTopNMetricUpProb7d')}</option>
                 <option value="up_prob_30d">{t('backtest.runnerTopNMetricUpProb30d')}</option>
+                <option value="up_minus_down_3d">{t('backtest.runnerTopNMetricUpMinusDown3d')}</option>
+                <option value="up_minus_down_7d">{t('backtest.runnerTopNMetricUpMinusDown7d')}</option>
+                <option value="up_minus_down_30d">{t('backtest.runnerTopNMetricUpMinusDown30d')}</option>
               </select>
             </label>
           )}

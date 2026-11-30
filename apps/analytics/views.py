@@ -30,6 +30,11 @@ from .serializers import (
     SignalEventSerializer,
 )
 from apps.backtest.models import BacktestRun
+from apps.backtest.metrics import (
+    DIRECTIONAL_METRIC_PREFIX,
+    TOP_N_METRIC_HORIZON_MAP,
+    VALID_TOP_N_METRICS as VALID_DASHBOARD_TOP_N_METRICS,
+)
 from apps.backtest.tasks import _macro_rank_multiplier
 from apps.markets.models import Asset, OHLCV
 from apps.factors.models import FactorScore
@@ -65,13 +70,7 @@ DASHBOARD_CANDIDATE_FILTER_KEYS = {
 }
 VALID_DASHBOARD_PREDICTION_SOURCES = {'heuristic', 'lightgbm', 'lstm'}
 VALID_DASHBOARD_CANDIDATE_MODES = {'top_n', 'trade_score'}
-VALID_DASHBOARD_TOP_N_METRICS = {'trade_score', 'up_prob_3d', 'up_prob_7d', 'up_prob_30d'}
 VALID_DASHBOARD_TRADE_SCORE_SCOPES = {'independent', 'combined'}
-TOP_N_METRIC_HORIZON_MAP = {
-    'up_prob_3d': 3,
-    'up_prob_7d': 7,
-    'up_prob_30d': 30,
-}
 
 
 def _parse_bool(value):
@@ -215,6 +214,18 @@ def _combine_candidate_scores(rows):
     }
 
 
+def _dashboard_rank_value(row, top_n_metric):
+    if top_n_metric == 'trade_score':
+        return row['trade_score']
+    if str(top_n_metric).startswith(DIRECTIONAL_METRIC_PREFIX):
+        up_probability = row['up_probability']
+        down_probability = row['down_probability']
+        if up_probability is None or down_probability is None:
+            return None
+        return up_probability - down_probability
+    return row['up_probability']
+
+
 def _selected_candidates(candidates, limit):
     """Order by rank and truncate. ``None`` ranks sort last, as they did under ``_pick_candidates``."""
     candidates.sort(key=lambda item: (item['rank_value'] is None, item['rank_value'] or Decimal('0')), reverse=True)
@@ -300,14 +311,15 @@ def _build_dashboard_candidate_rows(latest_date, candidate_config):
                 item['signal_payload']['macro_rank_multiplier'] = multiplier
         candidates = _selected_candidates(candidates, candidate_config['max_positions'])
     else:
-        rank_field = 'trade_score' if candidate_config['top_n_metric'] == 'trade_score' else 'up_probability'
+        top_n_metric = candidate_config['top_n_metric']
         for asset_id, row in source_map.items():
             if row['up_probability'] is None or row['up_probability'] < up_threshold:
                 continue
-            if row[rank_field] is None:
+            rank_value = _dashboard_rank_value(row, top_n_metric)
+            if rank_value is None:
                 continue
             payload = _candidate_signal_payload(row, source, candidate_config, horizon)
-            candidates.append({'asset_id': asset_id, 'rank_value': row[rank_field], 'signal_payload': payload})
+            candidates.append({'asset_id': asset_id, 'rank_value': rank_value, 'signal_payload': payload})
         candidates = _selected_candidates(candidates, candidate_config['top_n'])
 
     missing = len([asset_id for asset_id in universe_ids if asset_id not in source_map])
