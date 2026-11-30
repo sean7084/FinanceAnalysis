@@ -1067,6 +1067,12 @@ HEURISTIC_INDICATOR_SIGNATURES = (
 # latest_momentum(n_days=5), each read at as_of and at the 3/5/10-session lag dates.
 # latest_rs_score uses a direct object query and is not supported by the candidate
 # prefetch helper, so it is deliberately not listed here.
+#
+# Do NOT expand this set without re-measuring. Adding RETURN_3/5/10D,
+# RELATIVE_VOLUME_5/20D, REALIZED_VOLATILITY_5D, BBANDS/20 and SMA/50/60 cut the
+# same-date query count 8,217 -> 5,058 but raised the pass 22.5 s -> 71.8 s
+# (BBANDS/SMA alone: 28.3 s), because every signature runs a correlated
+# ArraySubquery over the whole eligible list for each of the 18 prime dates.
 LIGHTGBM_INDICATOR_SIGNATURES = (
     ('RSI', 'timeperiod', 14, 1),
     ('MOM_5D', 'n_days', 5, 1),
