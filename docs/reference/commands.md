@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-11-22T17:09:10Z_
+_Generated: 2026-11-30T11:46:11Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -252,7 +252,7 @@ Probe TuShare endpoint entitlement and write a dated markdown sheet.
 
 | Option | Takes | Default | Required | Help |
 | --- | --- | --- | --- | --- |
-| `--interfaces` | value | `fund_adj,fund_div,fund_share,index_dailybasic,index_weight,yc_cb,shibor,monetary_policy` |  | Comma-separated interface names to probe. |
+| `--interfaces` | value | `fund_adj,fund_div,fund_share,index_dailybasic,index_daily,index_weight,fund_basic,yc_cb,shibor,monetary_policy` |  | Comma-separated interface names to probe. |
 | `--out` | value | &mdash; |  | Report path (default docs/reports/tushare-entitlement-<date>.md). |
 | `--days` | value | `10` |  | Look-back window for the probe query (default 10). |
 | `--dry-run` | flag | `False` |  | Print the table without writing the report. |
