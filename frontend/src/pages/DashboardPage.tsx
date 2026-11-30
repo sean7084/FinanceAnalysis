@@ -61,6 +61,15 @@ function rankingMetricLabel(filters: DashboardCandidateFilters, t: (key: string)
   if (filters.candidateMode === 'trade_score' || filters.topNMetric === 'trade_score') {
     return t('trade.tradeScore')
   }
+  if (filters.topNMetric === 'up_minus_down_3d') {
+    return t('backtest.runnerTopNMetricUpMinusDown3d')
+  }
+  if (filters.topNMetric === 'up_minus_down_7d') {
+    return t('backtest.runnerTopNMetricUpMinusDown7d')
+  }
+  if (filters.topNMetric === 'up_minus_down_30d') {
+    return t('backtest.runnerTopNMetricUpMinusDown30d')
+  }
   if (filters.topNMetric === 'up_prob_3d') {
     return `${t('comparison.upProbability')} 3D`
   }
@@ -385,6 +394,10 @@ export function DashboardPage() {
                 <option value="trade_score">{t('backtest.runnerTopNMetricTradeScore')}</option>
                 <option value="up_prob_3d">{t('backtest.runnerTopNMetricUpProb3d')}</option>
                 <option value="up_prob_7d">{t('backtest.runnerTopNMetricUpProb7d')}</option>
+                <option value="up_prob_30d">{t('backtest.runnerTopNMetricUpProb30d')}</option>
+                <option value="up_minus_down_3d">{t('backtest.runnerTopNMetricUpMinusDown3d')}</option>
+                <option value="up_minus_down_7d">{t('backtest.runnerTopNMetricUpMinusDown7d')}</option>
+                <option value="up_minus_down_30d">{t('backtest.runnerTopNMetricUpMinusDown30d')}</option>
                 <option value="up_prob_30d">{t('backtest.runnerTopNMetricUpProb30d')}</option>
               </select>
             </label>
