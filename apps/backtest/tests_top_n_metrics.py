@@ -1,4 +1,6 @@
 from datetime import date
+from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase
 
@@ -9,7 +11,7 @@ from apps.backtest.metrics import (
 )
 from apps.backtest.models import BacktestRun
 from apps.backtest.serializers import BacktestRunSerializer
-from apps.backtest.tasks import _top_n_metric
+from apps.backtest.tasks import _build_lightgbm_candidates, _top_n_metric
 
 
 class TopNMetricContractTests(SimpleTestCase):
@@ -76,3 +78,58 @@ class TopNMetricSerializerTests(TestCase):
             ))
             self.assertFalse(serializer.is_valid())
             self.assertIn('parameters', serializer.errors)
+
+
+class DirectionalCandidateRankingTests(SimpleTestCase):
+    MAPPING = {
+        1: {'up_probability': 0.80, 'down_probability': 0.70},
+        2: {'up_probability': 0.60, 'down_probability': 0.10},
+    }
+
+    def _candidates(self, metric, directional_threshold=None, top_n=1):
+        cache = {
+            'prediction_universe': 'arm',
+            'universe_policy': 'default',
+            'st_layer': True,
+            'pit_index_codes': ['000905.SH'],
+        }
+        run = BacktestRun(parameters={
+            'top_n_metric': metric,
+            'directional_threshold': directional_threshold,
+        })
+        with patch('apps.backtest.tasks._build_lightgbm_prediction_map', return_value=self.MAPPING):
+            return _build_lightgbm_candidates(
+                date(2024, 9, 30), 7, Decimal('0.45'), top_n, cache, None, run=run,
+                top_n_metric=metric,
+            )
+
+    def test_directional_metric_ranks_by_up_minus_down(self):
+        rows = self._candidates('up_minus_down_7d')
+        self.assertEqual([row['asset_id'] for row in rows], [2])
+        self.assertEqual(rows[0]['rank_value'], Decimal('0.5'))
+
+    def test_up_prob_metric_keeps_the_legacy_order(self):
+        rows = self._candidates('up_prob_7d')
+        self.assertEqual([row['asset_id'] for row in rows], [1])
+
+    def test_directional_threshold_filters_on_the_directional_score(self):
+        rows = self._candidates('up_minus_down_7d', directional_threshold=0.3)
+        self.assertEqual([row['asset_id'] for row in rows], [2])
+        self.assertIn('passed_directional_threshold', rows[0]['signal_payload'])
+        self.assertTrue(rows[0]['signal_payload']['passed_directional_threshold'])
+
+    def test_up_threshold_still_applies_to_p_up(self):
+        mapping = {3: {'up_probability': 0.40, 'down_probability': 0.0}}
+        cache = {
+            'prediction_universe': 'arm',
+            'universe_policy': 'default',
+            'st_layer': True,
+            'pit_index_codes': ['000905.SH'],
+        }
+        run = BacktestRun(parameters={'top_n_metric': 'up_minus_down_7d'})
+        with patch('apps.backtest.tasks._build_lightgbm_prediction_map', return_value=mapping):
+            rows = _build_lightgbm_candidates(
+                date(2024, 9, 30), 7, Decimal('0.45'), 1, cache, None, run=run,
+                top_n_metric='up_minus_down_7d',
+            )
+        self.assertEqual(rows, [])
