@@ -1659,7 +1659,21 @@ def _get_selected_lstm_model_version(run, cache):
 
 
 def _get_lightgbm_runtime(run, horizon, cache):
-    model_artifact = _get_selected_lightgbm_artifact(run, horizon)
+    params = run.parameters or {}
+    artifact_id = _to_int_or_none(params.get('lightgbm_model_artifact_id'))
+    artifact_version = str(params.get('lightgbm_model_artifact_version') or '').strip()
+    # Key on the parameters, not the resolved id: the is_active fallback is itself
+    # a DB lookup, so resolving first would still query once per asset.
+    selection_key = (
+        'lightgbm_runtime_selection', horizon, artifact_id, artifact_version,
+        artifact_id is None and not artifact_version,
+    )
+    if selection_key in cache:
+        model_artifact = cache[selection_key]
+    else:
+        model_artifact = _get_selected_lightgbm_artifact(run, horizon)
+        cache[selection_key] = model_artifact
+
     runtime_key = ('lightgbm_runtime', horizon, model_artifact.id)
     if runtime_key in cache:
         return cache[runtime_key]
