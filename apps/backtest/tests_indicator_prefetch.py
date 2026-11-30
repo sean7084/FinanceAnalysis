@@ -46,5 +46,9 @@ class LightGBMIndicatorPrimingTests(TestCase):
             self.assertEqual(call.args[0], [1])
             self.assertEqual(
                 call.args[2],
-                (('RSI', 'timeperiod', 14, 1), ('MOM_5D', 'n_days', 5, 1)),
+                (
+                    ('RSI', 'timeperiod', 14, 1),
+                    ('MOM_5D', 'n_days', 5, 1),
+                    ('RS_SCORE', None, None, 1),
+                ),
             )
