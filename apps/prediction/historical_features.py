@@ -458,17 +458,10 @@ def latest_sma(asset_id, as_of, timeperiod=60, default=None, cache=None):
 
 def latest_rs_score(asset_id, as_of, default=Decimal('0.5'), cache=None):
     _asset, current_trade_date, position_map = _asset_trading_context(asset_id, as_of, cache=cache)
-    cache_entry = _cache_key('latest_rs_score_indicator', int(asset_id), str(as_of))
-    if cache is not None and cache_entry in cache:
-        indicator = cache[cache_entry]
-    else:
-        indicator = TechnicalIndicator.objects.filter(
-            asset_id=asset_id,
-            indicator_type='RS_SCORE',
-            timestamp__lt=_session_upper_bound(as_of),
-        ).order_by('-timestamp').first()
-        if cache is not None:
-            cache[cache_entry] = indicator
+    rows = _matching_indicator_rows(
+        asset_id, as_of, 'RS_SCORE', limit=1, cache=cache,
+    )
+    indicator = rows[0] if rows else None
 
     if indicator is None:
         return _to_decimal(default, default)

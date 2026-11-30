@@ -43,6 +43,7 @@ from apps.analytics.technical_staleness import (
     trading_date_positions,
 )
 from apps.prediction.historical_features import (
+    _asset_trading_context,
     latest_momentum,
     latest_realized_volatility,
     latest_relative_volume,
@@ -398,21 +399,6 @@ def _get_recent_ohlcv_rows(asset_id, as_of, limit=30, cache=None):
     if cache is not None:
         cache[cache_entry] = rows
     return rows
-
-
-def _asset_trading_context(asset_id, as_of, cache=None):
-    cache_entry = _runtime_cache_key('asset_trading_context', int(asset_id), str(as_of))
-    if cache is not None and cache_entry in cache:
-        return cache[cache_entry]
-
-    asset = Asset.objects.select_related('market').get(id=asset_id)
-    ordered_trading_dates = ordered_trading_dates_for_asset(asset, as_of)
-    position_map = trading_date_positions(ordered_trading_dates)
-    current_trade_date = latest_official_trade_date(ordered_trading_dates, as_of)
-    resolved = (asset, current_trade_date, position_map)
-    if cache is not None:
-        cache[cache_entry] = resolved
-    return resolved
 
 
 def _rolling_gap_valid_mask(trade_positions, required_points, max_gap):
@@ -842,6 +828,25 @@ def _refresh_ensemble_weights(snapshot_date, lightgbm_results):
         },
     )
 
+def _macro_feature_context(as_of, cache=None):
+    cache_entry = _runtime_cache_key('macro_feature_context', str(as_of))
+    if cache is not None and cache_entry in cache:
+        return cache[cache_entry]
+
+    current_context = MarketContext.objects.filter(
+        context_key='current',
+        is_active=True,
+        starts_at__lte=as_of - timedelta(days=release_lag_days('cn10y_yield')),
+    ).order_by('-starts_at').first()
+    macro_snap = MacroSnapshot.objects.filter(
+        date__lte=as_of - timedelta(days=release_lag_days('pmi_manufacturing')),
+    ).order_by('-date').first()
+    resolved = (current_context, macro_snap)
+    if cache is not None:
+        cache[cache_entry] = resolved
+    return resolved
+
+
 def _extract_features_for_asset(
     asset_id,
     as_of,
@@ -1096,11 +1101,7 @@ def _extract_features_for_asset(
     )
 
     # Phase 12: Macro Context
-    current_context = MarketContext.objects.filter(
-        context_key='current',
-        is_active=True,
-        starts_at__lte=as_of - timedelta(days=release_lag_days('cn10y_yield')),
-    ).order_by('-starts_at').first()
+    current_context, macro_snap = _macro_feature_context(as_of, cache=cache)
 
     phase_to_int = {'RECOVERY': 1, 'OVERHEAT': 2, 'STAGFLATION': 3, 'RECESSION': 0}
     if current_context is None:
@@ -1115,9 +1116,6 @@ def _extract_features_for_asset(
 
     # Legacy v2 artifact compatibility (A5): yield_curve left the v3 training schema
     # (yc_cb entitlement lost, #183) but v2 artifacts still list it.
-    macro_snap = MacroSnapshot.objects.filter(
-        date__lte=as_of - timedelta(days=release_lag_days('pmi_manufacturing')),
-    ).order_by('-date').first()
     if macro_snap is None:
         features['pmi_manufacturing'] = _default_numeric(50.0, missing_value_strategy, preserve_missing=True)
         features['pmi_non_manufacturing'] = _default_numeric(50.0, missing_value_strategy, preserve_missing=True)

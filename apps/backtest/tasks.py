@@ -1064,12 +1064,19 @@ HEURISTIC_INDICATOR_SIGNATURES = (
 )
 
 # Derived from the LightGBM single-asset extractor: latest_rsi(timeperiod=14) and
-# latest_momentum(n_days=5), each read at as_of and at the 3/5/10-session lag dates.
-# latest_rs_score uses a direct object query and is not supported by the candidate
-# prefetch helper, so it is deliberately not listed here.
+# latest_momentum(n_days=5), each read at as_of and at the 3/5/10-session lag dates,
+# plus latest_rs_score (RS_SCORE, no parameter filter) at the same dates. RS_SCORE now
+# goes through _matching_indicator_rows so the candidate prefetch can serve it.
+#
+# Do NOT expand this set without re-measuring. Adding RETURN_3/5/10D,
+# RELATIVE_VOLUME_5/20D, REALIZED_VOLATILITY_5D, BBANDS/20 and SMA/50/60 cut the
+# same-date query count 8,217 -> 5,058 but raised the pass 22.5 s -> 71.8 s
+# (BBANDS/SMA alone: 28.3 s), because every signature runs a correlated
+# ArraySubquery over the whole eligible list for each of the 18 prime dates.
 LIGHTGBM_INDICATOR_SIGNATURES = (
     ('RSI', 'timeperiod', 14, 1),
     ('MOM_5D', 'n_days', 5, 1),
+    ('RS_SCORE', None, None, 1),
 )
 LIGHTGBM_INDICATOR_PRIME_SESSIONS = 18
 
@@ -1659,7 +1666,21 @@ def _get_selected_lstm_model_version(run, cache):
 
 
 def _get_lightgbm_runtime(run, horizon, cache):
-    model_artifact = _get_selected_lightgbm_artifact(run, horizon)
+    params = run.parameters or {}
+    artifact_id = _to_int_or_none(params.get('lightgbm_model_artifact_id'))
+    artifact_version = str(params.get('lightgbm_model_artifact_version') or '').strip()
+    # Key on the parameters, not the resolved id: the is_active fallback is itself
+    # a DB lookup, so resolving first would still query once per asset.
+    selection_key = (
+        'lightgbm_runtime_selection', horizon, artifact_id, artifact_version,
+        artifact_id is None and not artifact_version,
+    )
+    if selection_key in cache:
+        model_artifact = cache[selection_key]
+    else:
+        model_artifact = _get_selected_lightgbm_artifact(run, horizon)
+        cache[selection_key] = model_artifact
+
     runtime_key = ('lightgbm_runtime', horizon, model_artifact.id)
     if runtime_key in cache:
         return cache[runtime_key]
