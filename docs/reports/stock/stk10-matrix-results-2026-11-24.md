@@ -2,6 +2,14 @@
 
 **Descriptive measurement. No verdict and no default changes.**
 
+> **Selection-score caveat (recorded before the score fix landed).** All 18 cells rank
+> candidates by raw `P(UP)` (`apps/backtest/tasks.py:1882-1887`,
+> `rank_value = payload['up_probability']`), while model evaluation uses
+> `P(UP) − P(DOWN)` (`apps/prediction/walk_forward_runner.py:38-47`). The planned
+> selection-score fix adds a separate `up_minus_down_{h}d` metric. **This matrix is therefore
+> not reproducible under that newer metric**; re-measuring under it requires a new
+> registration and a fresh run, not a reinterpretation of these 18 cells.
+
 ## Matrix completion
 
 - 18/18 cells `COMPLETED`; no `runtime_state` remains.
@@ -31,6 +39,53 @@
 | 30 | default | false | same_day_close | 1582 | 3157 | 1016983.64 | 408.49% | 36.88% | 1.15 | 2140 |
 | 30 | default | true | next_day_open | 1583 | 3780 | 1510762.22 | 655.38% | 30.98% | 1.57 | 2140 |
 | 30 | default | true | same_day_close | 1584 | 3667 | 1358236.89 | 579.12% | 35.78% | 1.37 | 2140 |
+
+## Strategy-level conclusion
+
+The benchmark-level permission price (1.45 pp/year) is **not** what the strategy experiences.
+Computed from the 18 runs' `annualized_return` (descriptive; no default changes):
+
+| horizon | execution | permission price<br>(research_full − executable) | ST cost<br>(ex-board − ex-board+ST) |
+| :-- | :-- | --: | --: |
+| 7 | next_day_open | **+0.21 pp** | −0.39 pp |
+| 7 | same_day_close | **−0.12 pp** | −0.53 pp |
+| 3 | next_day_open | +1.68 pp | +0.35 pp |
+| 3 | same_day_close | +1.93 pp | +0.34 pp |
+| 30 | next_day_open | **−2.91 pp** | −2.81 pp |
+| 30 | same_day_close | **−3.91 pp** | −3.97 pp |
+
+Interpretation:
+
+- At the production-consumed **h7**, the board-permission constraint costs approximately
+  **zero** (+0.21 / −0.12 pp; the sign flips with the execution model, so the honest reading
+  is "indistinguishable from zero").
+- At **h3** the constraint costs about **1.8 pp/year**.
+- At **h30** restricting to the executable boards **improves** returns by **3–4 pp/year**.
+- Excluding ST helps at h7 and h30 (−0.4 to −4.0 pp) and slightly hurts at h3 (+0.34 pp).
+- These are strategy results under raw `P(UP)` ranking and the pinned 2026-11-09 fleet. They are
+  not a licence to change the default universe: the preregistration is descriptive and the
+  selection-score caveat above still applies.
+
+## Runtime and memory
+
+Measured from the 18 rows' `started_at` / `completed_at` and `report.lightgbm_runtime`:
+
+- Whole matrix wall: **66.5 h** (2026-11-24 13:43:01 UTC → 2026-11-27 08:13:50 UTC), including
+  one NAS Postgres outage and its resume.
+- Prediction-surface builds: h7 **21.09 h**, h3 **19.10 h**, h30 **19.39 h**;
+  **59.58 h total (2.48 days)** across the three surfaces. The other cells report zero build
+  time because they hit the shared superset surface.
+- Feature extraction inside those builds: h7 58,620 s; h3 54,083 s; h30 54,856 s.
+- Per-run elapsed is 21–23 h because the six cells of a horizon are round-robin interleaved
+  across chunks; it is not per-cell compute.
+- **RSS was not captured by the matrix harness**, so no peak is reported here. The observe-only
+  `db_wedge_watch.py` stayed clean in `pg_stat_activity`; the pre-run 150-session probe measured
+  a flat ~13.9 GiB working set.
+- h30 was interrupted when the NAS Postgres refused connections at `current_index=2020`; it
+  resumed from `runtime_state` without recreating any matrix row.
+
+Full per-run equity curves (2,155 points each) are exported under
+`docs/reports/stock/stk10-equity-curves-2026-11-24/`.
 
 ## Benchmark-level quantities
 
