@@ -376,10 +376,18 @@ def detect_etf_signal_gap(ctx):
     eligible cross-section is non-empty. Replaying the sessions between the two
     watermarks would write a trade history that never happened; the generator
     re-reads the newest eligible snapshot itself, so one occurrence heals it.
+
+    The current watermark excludes ``SHADOW`` because the signal page does: see
+    ``ETFRotationSignalViewSet.get_queryset``, which filters SHADOW out by default
+    and is what ``freshness`` reads through. A detector with a wider definition
+    would report NO_GAP while the page stays red -- a SHADOW row on the target
+    date masks the missing production signal it is a shadow *of*.
     """
     target = ETFFeatureSnapshot.objects.filter(is_eligible=True).aggregate(
         newest=Max('date'))['newest']
-    current = ETFRotationSignal.objects.aggregate(newest=Max('date'))['newest']
+    current = (ETFRotationSignal.objects
+               .exclude(signal_type=ETFRotationSignal.SignalType.SHADOW)
+               .aggregate(newest=Max('date'))['newest'])
     if target is None:
         return SeriesGap('etf_rotation_signal', KIND_DATES, detail='no eligible snapshot to rank')
     if current is None:

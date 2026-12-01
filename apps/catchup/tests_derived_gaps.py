@@ -153,6 +153,20 @@ class EtfSignalGapTests(EtfSeedMixin, TestCase):
         self.seed_signal(OPEN_DAYS[3])
         self.assertTrue(detectors.detect_etf_signal_gap(self.ctx).is_empty)
 
+    def test_a_shadow_signal_on_the_target_date_does_not_satisfy_the_gap(self):
+        # The signal page hides SHADOW by default
+        # (ETFRotationSignalViewSet.get_queryset) and freshness reads through it,
+        # so a shadow row leaves the page red. A detector that counted it would
+        # report NO_GAP against exactly that red page.
+        self.seed_features([OPEN_DAYS[2]])
+        self.seed_signal(OPEN_DAYS[0])
+        self.seed_signal(OPEN_DAYS[2], signal_type='SHADOW')
+        gap = detectors.detect_etf_signal_gap(self.ctx)
+        self.assertEqual(gap.missing_dates, (OPEN_DAYS[2],))
+        # A production row at the target date still clears it, shadow or not.
+        self.seed_signal(OPEN_DAYS[2])
+        self.assertTrue(detectors.detect_etf_signal_gap(self.ctx).is_empty)
+
     def test_nothing_to_rank_or_nothing_to_compare_is_empty(self):
         self.assertTrue(detectors.detect_etf_signal_gap(self.ctx).is_empty)
         self.seed_features([OPEN_DAYS[2]])
@@ -293,3 +307,30 @@ class DerivedLayerCatchUpTests(EtfSeedMixin, TestCase):
         fundamentals = self.outcome_for(rows, 'fundamentals')
         self.assertEqual(capital_flow.estimated_calls, 40)
         self.assertEqual(fundamentals.estimated_calls, 39)
+
+    def test_capped_series_debit_the_parent_budget_exactly_once(self):
+        # The wrapper's spend() is the only guarantee that a capped series cannot
+        # hide its spend from the run total. Both integration assertions above
+        # pass unchanged if the parent is never debited (or debited twice), so
+        # pin the parent's accounting directly.
+        self.seed_complete_ohlcv()
+        self.seed_capital_flow(OPEN_DAYS[:-1])
+        self.seed_fundamentals(OPEN_DAYS[:-1])
+        captured = {}
+
+        class RecordingBudget(service.Budget):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                captured['budget'] = self
+
+        with patch('apps.catchup.service.Budget', RecordingBudget):
+            rows = self.run_catch_up(series=['capital_flow', 'fundamentals'])
+        capital_flow = self.outcome_for(rows, 'capital_flow')
+        fundamentals = self.outcome_for(rows, 'fundamentals')
+        # Under their own caps, not the run budget: 40 calls then 39.
+        self.assertEqual(capital_flow.estimated_calls, 40)
+        self.assertEqual(fundamentals.estimated_calls, 39)
+        spent = capital_flow.estimated_calls + fundamentals.estimated_calls
+        budget = captured['budget']
+        self.assertEqual(budget.spent_calls, spent)
+        self.assertEqual(budget.remaining_calls, 200 - spent)
