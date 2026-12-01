@@ -35,8 +35,9 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from django.conf import settings
-from django.db.models import Count
+from django.db.models import Count, Max
 
+from apps.etf_rotation.models import ETFDaily, ETFFeatureSnapshot, ETFRotationSignal
 from apps.factors.models import CapitalFlowSnapshot, FundamentalFactorSnapshot
 from apps.macro.models import MacroSnapshot
 from apps.markets.models import BenchmarkIndexDaily, ExchangeTradingCalendar, OHLCV
@@ -338,4 +339,54 @@ def detect_prediction_gap(ctx):
     return SeriesGap(
         'predictions', KIND_REPLAY, missing_dates=dates, estimated_calls=0,
         detail=f'{len(dates)} trading dates with missing stored predictions',
+    )
+
+
+def detect_etf_features_gap(ctx):
+    """The feature job's newest stored snapshot, not its beat watermark.
+
+    ``compute-etf-features-daily`` publishes at cold start, so ``last_run_at``
+    stays fresh while the snapshot table freezes at the last real run -- and
+    ``replay.py`` documents that publication is not success. After the 2026-11-29
+    outage the bars were repaired to 11-27 while the snapshots stopped at 11-20,
+    and the watermark detector returned ``NO_GAP`` forever.
+
+    Deliberately unfiltered on ``is_eligible``: this asks whether the job produced
+    rows. The eligible cross-section is the signal detector's question, and
+    filtering here would report a permanent unrepairable gap on a day the whole
+    pool is ineligible.
+    """
+    bar_max = ETFDaily.objects.aggregate(newest=Max('date'))['newest']
+    feature_max = ETFFeatureSnapshot.objects.aggregate(newest=Max('date'))['newest']
+    if bar_max is None or feature_max is None:
+        # An empty feed is feed_health's job, and a gap no repair can close would
+        # block every dependent series forever.
+        return SeriesGap('etf_features', KIND_REPLAY, detail='no ETF bars or snapshots')
+    missing = tuple(day for day in ctx.open_dates if feature_max < day <= bar_max)
+    return SeriesGap(
+        'etf_features', KIND_REPLAY, missing_dates=missing, estimated_calls=0,
+        detail=f'features end {feature_max}, bars end {bar_max}',
+    )
+
+
+def detect_etf_signal_gap(ctx):
+    """One as-of unit -- never one per missed session.
+
+    Same source as ``signals.resolve_trade_date``: the newest session whose
+    eligible cross-section is non-empty. Replaying the sessions between the two
+    watermarks would write a trade history that never happened; the generator
+    re-reads the newest eligible snapshot itself, so one occurrence heals it.
+    """
+    target = ETFFeatureSnapshot.objects.filter(is_eligible=True).aggregate(
+        newest=Max('date'))['newest']
+    current = ETFRotationSignal.objects.aggregate(newest=Max('date'))['newest']
+    if target is None:
+        return SeriesGap('etf_rotation_signal', KIND_DATES, detail='no eligible snapshot to rank')
+    if current is None:
+        return SeriesGap('etf_rotation_signal', KIND_DATES, detail='no stored signal to compare')
+    if current >= target:
+        return SeriesGap('etf_rotation_signal', KIND_DATES, detail=f'signal current through {current}')
+    return SeriesGap(
+        'etf_rotation_signal', KIND_DATES, missing_dates=(target,), estimated_calls=0,
+        detail=f'newest eligible snapshot {target} has no signal',
     )
