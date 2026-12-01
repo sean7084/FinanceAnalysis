@@ -17,6 +17,7 @@ import logging
 from django.conf import settings
 from django.db.models import Count, Q
 
+from apps.analytics.freshness import ReasonCode
 from apps.etf_rotation.models import (
     ETFDaily,
     ETFFeatureSnapshot,
@@ -155,26 +156,26 @@ def feed_health():
         return {'outcome': 'OK', 'created': False, **diagnostics}
 
     if diagnostics['benchmark_missing']:
-        reason_code = 'benchmark_missing'
+        reason_code = ReasonCode.BENCHMARK_MISSING
         message = (
             f'The benchmark {diagnostics["benchmark_code"]} has no rows at all; the '
             f'relative-strength features cannot be computed for any session.'
         )
     elif diagnostics['feature_missing']:
-        reason_code = 'feature_missing'
+        reason_code = ReasonCode.FEATURE_MISSING
         message = (
             'No eligible ETFFeatureSnapshot exists, so the signal job has no cross-section '
             'to rank; run compute_etf_features for the window.'
         )
     elif benchmark_lag:
-        reason_code = 'benchmark_lag'
+        reason_code = ReasonCode.BENCHMARK_LAG
         message = (
             f'The benchmark {diagnostics["benchmark_code"]} is {benchmark_lag} session(s) '
             f'behind the newest ETF bar ({diagnostics["latest_benchmark_date"]} vs '
             f'{newest_bar.isoformat()}); the relative-strength features cannot be computed.'
         )
     else:
-        reason_code = 'feature_lag'
+        reason_code = ReasonCode.FEATURE_LAG
         message = (
             f'The newest eligible feature snapshot is {feature_lag} session(s) behind the '
             f'newest ETF bar ({diagnostics["latest_snapshot_date"]} vs '

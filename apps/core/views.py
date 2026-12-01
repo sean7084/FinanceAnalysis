@@ -258,12 +258,15 @@ def _contract_payload():
 
 
 class SystemInfoViewSet(ViewSet):
-    """Read-only introspection of the date contract and the limits of stored data.
+    """Read-only introspection of the date contract, stored-data limits, and data freshness.
 
-    No serializer: both actions return a plain dict of scalars, matching the
+    No serializer: every action returns a plain dict of scalars, matching the
     ``ETFRotationSignalViewSet.freshness`` shape. ``date_contract`` reads module
     constants and issues no queries; ``data_limits`` probes extents and is cached,
-    because the OHLCV earliest bound is a sequential scan.
+    because the OHLCV earliest bound is a sequential scan. ``freshness`` defers both
+    the query work and the caching to ``apps.analytics.freshness`` -- the report is
+    shared with the ``*/5`` alert loop, which must see the same verdict this endpoint
+    serves.
     """
 
     def get_queryset(self):
@@ -282,3 +285,11 @@ class SystemInfoViewSet(ViewSet):
             cache.set(DATA_LIMITS_CACHE_KEY, payload, ttl)
         payload = {**payload, 'contract': _contract_payload()}
         return Response(payload)
+
+    @action(detail=False, methods=['get'], url_path='freshness')
+    def freshness(self, request):
+        # Imported per call, like the ETF freshness action: apps.core is infrastructure and
+        # should not depend on an analysis app's import graph just to expose one read.
+        from apps.analytics.freshness import freshness_report
+
+        return Response(freshness_report())
