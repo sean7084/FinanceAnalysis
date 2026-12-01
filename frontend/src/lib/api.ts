@@ -1279,3 +1279,160 @@ export async function fetchDateContract(): Promise<DateContractDto> {
 export async function fetchDataLimits(): Promise<DataLimitsDto> {
   return await apiGet<DataLimitsDto>('/system/data-limits/')
 }
+
+// --- System freshness -------------------------------------------------------
+//
+// `GET /system/freshness/` is computed on read by `apps/analytics/freshness.py`
+// and cached for `STOCK_FRESHNESS_CACHE_SECONDS` (900 s). One entry per domain,
+// in a stable order; `status` is the whole point of the endpoint, so it is a
+// union rather than a bare string.
+
+export type FreshnessStatus = 'ok' | 'stale' | 'missing' | 'not_due' | 'unknown'
+
+export interface FreshnessDomainDto {
+  key: string
+  label: string
+  // The newest stored watermark; `null` when the domain has no rows at all.
+  latest: string | null
+  // The session the watermark should be level with (iso date), `null` only when
+  // the calendar itself could not answer.
+  expected: string | null
+  // Sessions behind `expected`. For `macro` this is natural days, not sessions.
+  lag_sessions: number | null
+  stale_after_sessions: number
+  status: FreshnessStatus
+  // '' when the domain is healthy; otherwise a stable code (`ohlcv_lag`,
+  // `prediction_truncated`, ...). `unknown` verdicts carry `probe_failed` or
+  // `calendar_unknown`.
+  reason_code: string
+  // Free-form per-domain evidence; `etf_signal` carries `model_version` and
+  // `last_attempt`, the two prediction domains carry a coverage block.
+  detail: Record<string, unknown>
+}
+
+export interface FreshnessReportDto {
+  generated_at: string
+  as_of: string
+  domains: FreshnessDomainDto[]
+}
+
+export async function fetchSystemFreshness(): Promise<FreshnessReportDto> {
+  return await apiGet<FreshnessReportDto>('/system/freshness/')
+}
+
+// --- Backfill (catch-up) ----------------------------------------------------
+//
+// `CatchUpRun` audit rows, the zero-quota gap survey, the series registry, and
+// the bounded trigger. The survey is memoised server-side for
+// `CATCHUP_SURVEY_CACHE_SECONDS`; its `as_of`/`generated_at` describe when the
+// verdicts were computed, `served_at` is the request instant, and `cached` says
+// whether the payload was reused.
+
+export interface CatchUpRunDto {
+  id: number
+  series: string
+  triggered_by: string
+  outcome: string
+  cause: string
+  gap_start: string | null
+  gap_end: string | null
+  repaired_dates: string[]
+  units_done: number
+  units_remaining: number
+  estimated_calls: number
+  detail: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface CatchUpRunsQuery {
+  page?: number
+  pageSize?: number
+  series?: string
+  outcome?: string
+  triggeredBy?: string
+}
+
+// One survey verdict. `units_remaining` is `null` for `PROBE_FAILED` -- the
+// detector raised, so the count is unknown rather than zero, and a page that
+// rendered 0 would be claiming completeness from an exception.
+export interface CatchUpGapEntryDto {
+  series: string
+  priority: number
+  layer: string
+  depends_on: string[]
+  outcome: string
+  gap_start: string | null
+  gap_end: string | null
+  units_remaining: number | null
+  estimated_calls: number
+  detail: string
+}
+
+export interface CatchUpGapSurveyDto {
+  as_of: string
+  generated_at: string
+  served_at: string
+  cached: boolean
+  lock_holder: string | null
+  domains: CatchUpGapEntryDto[]
+}
+
+export interface CatchUpSeriesDto {
+  name: string
+  priority: number
+  layer: string
+  depends_on: string[]
+  cost_shape: string
+  calls_per_unit: number
+  detector_class: string
+  beat_task_name: string | null
+  // Always present; `null` on a branch where no series caps its own share of
+  // the run budget yet.
+  max_calls_per_run: number | null
+}
+
+// 202 body. The budgets are the effective ones after the server-side clamp,
+// not what a caller asked for.
+export interface CatchUpTriggerDto {
+  task_id: string | null
+  max_calls: number
+  max_seconds: number
+}
+
+export interface CatchUpTriggerBody {
+  max_calls?: number
+  max_seconds?: number
+}
+
+export async function fetchCatchUpRuns(query: CatchUpRunsQuery = {}): Promise<Paginated<CatchUpRunDto>> {
+  const params = new URLSearchParams({ page_size: String(query.pageSize ?? 50) })
+  if (query.page) {
+    params.set('page', String(query.page))
+  }
+  if (query.series) {
+    params.set('series', query.series)
+  }
+  if (query.outcome) {
+    params.set('outcome', query.outcome)
+  }
+  if (query.triggeredBy) {
+    params.set('triggered_by', query.triggeredBy)
+  }
+  return await apiGet<Paginated<CatchUpRunDto>>(`/catchup/runs/?${params.toString()}`)
+}
+
+export async function fetchCatchUpGaps(): Promise<CatchUpGapSurveyDto> {
+  return await apiGet<CatchUpGapSurveyDto>('/catchup/runs/gaps/')
+}
+
+export async function fetchCatchUpSeries(): Promise<CatchUpSeriesDto[]> {
+  return await apiGet<CatchUpSeriesDto[]>('/catchup/series/')
+}
+
+// The 409 (a pass is already running) and the 429 (the 6/hour scope) arrive as
+// `ApiRequestError` with their status intact; the page tells the three outcomes
+// apart by status rather than by parsing the message.
+export async function triggerCatchUp(body: CatchUpTriggerBody = {}): Promise<CatchUpTriggerDto> {
+  return await apiPost<CatchUpTriggerDto>('/catchup/runs/trigger/', body)
+}

@@ -1,5 +1,5 @@
 import { Suspense, lazy, type ReactElement } from 'react'
-import { createBrowserRouter, RouterProvider } from 'react-router-dom'
+import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
 import { TableSkeleton } from './components/layout/TableSkeleton'
 import { useI18n } from './useI18n'
@@ -13,8 +13,10 @@ const AlertCenterPage = lazy(() => import('./pages/AlertCenterPage').then((m) =>
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const DataLimitsPage = lazy(() => import('./pages/DataLimitsPage').then((m) => ({ default: m.DataLimitsPage })))
 const ModelMonitoringPage = lazy(() => import('./pages/ModelMonitoringPage').then((m) => ({ default: m.ModelMonitoringPage })))
-const EtfRotationPage = lazy(() => import('./pages/EtfRotationPage').then((m) => ({ default: m.EtfRotationPage })))
+const EtfModelsPage = lazy(() => import('./pages/EtfModelsPage').then((m) => ({ default: m.EtfModelsPage })))
+const EtfUniversePage = lazy(() => import('./pages/EtfUniversePage').then((m) => ({ default: m.EtfUniversePage })))
 const EtfBacktestWorkbenchPage = lazy(() => import('./pages/EtfBacktestWorkbenchPage').then((m) => ({ default: m.EtfBacktestWorkbenchPage })))
+const BackfillPage = lazy(() => import('./pages/BackfillPage').then((m) => ({ default: m.BackfillPage })))
 
 function withSuspense(element: ReactElement) {
   return <Suspense fallback={<RouteLoadingFallback />}>{element}</Suspense>
@@ -41,9 +43,22 @@ const router = createBrowserRouter([
       { path: 'macro', element: withSuspense(<MacroContextPage />) },
       { path: 'models', element: withSuspense(<ModelMonitoringPage />) },
       { path: 'backtest', element: withSuspense(<BacktestWorkbenchPage />) },
-      { path: 'etf', element: withSuspense(<EtfRotationPage />) },
+      // `/etf` is a prefix of three real routes and no longer a page itself, so a
+      // bare `/etf` (a bookmark, a typo) redirects to the dashboard. The two
+      // parameter routes below catch `/etf/<typo>` and `/etf/<typo>/<more>`; the
+      // real `/etf/...` pages outrank them because static segments score higher.
+      // They are spelled as parameters rather than one `etf/*` splat because
+      // apps/core/tests_frontend.py derives a measured-route prefix from every
+      // literal `path:` and a `*` prefix would match none. None of the three is
+      // wrapped in `withSuspense`: the route count there counts page wrappers.
+      { path: 'etf', element: <Navigate to="/" replace /> },
+      { path: 'etf/:rest', element: <Navigate to="/" replace /> },
+      { path: 'etf/:rest/*', element: <Navigate to="/" replace /> },
+      { path: 'etf/models', element: withSuspense(<EtfModelsPage />) },
+      { path: 'etf/universe', element: withSuspense(<EtfUniversePage />) },
       { path: 'etf/backtest', element: withSuspense(<EtfBacktestWorkbenchPage />) },
       { path: 'alerts', element: withSuspense(<AlertCenterPage />) },
+      { path: 'backfill', element: withSuspense(<BackfillPage />) },
       { path: 'settings', element: withSuspense(<SettingsPage />) },
       { path: 'data-limits', element: withSuspense(<DataLimitsPage />) },
     ],

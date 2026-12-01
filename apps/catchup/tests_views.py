@@ -476,6 +476,22 @@ class BackfillApiTests(TestCase):
         # A subset under the full-survey key would render as a complete registry.
         self.assertIsNone(cache.get(service.SURVEY_CACHE_KEY))
 
+    def test_a_non_dict_cache_entry_is_a_miss_and_gets_overwritten(self):
+        """An intermediate build cached a bare list; ``{**list}`` 500s the page.
+
+        The hit path must only trust the documented payload shape, and the
+        subsequent write must replace the stale value rather than leave it for
+        the next request inside the same TTL.
+        """
+        self.seed_healthy()
+        cache.set(service.SURVEY_CACHE_KEY, ['not', 'a', 'payload'], 60)
+
+        response = self.survey()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['cached'])
+        self.assertIsInstance(cache.get(service.SURVEY_CACHE_KEY), dict)
+
     def test_a_raising_detector_is_isolated_to_its_own_verdict(self):
         self.seed_healthy()
         real_detect = service._detect

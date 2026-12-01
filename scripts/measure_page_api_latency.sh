@@ -9,8 +9,8 @@ set -euo pipefail
 #   ITERATIONS=20 LABEL=warm-before bash scripts/measure_page_api_latency.sh
 #   ITERATIONS=3  COLD=1 LABEL=cold-before bash scripts/measure_page_api_latency.sh
 #
-# The endpoint list is a map of the nine routed pages in App.tsx onto the exact
-# query strings their fetch functions build. It goes stale whenever the SPA
+# The endpoint list is a map of the thirteen routed pages in App.tsx onto the
+# exact query strings their fetch functions build. It goes stale whenever the SPA
 # changes a request shape, which is what made the original Dashboard group wrong
 # for a release: it kept timing the seven calls `fetchDashboardDataLegacy` makes
 # while `fetchDashboardData` had moved to a single `/dashboard/stocks/summary/`.
@@ -144,11 +144,16 @@ OHLCV_BASE="/ohlcv/?asset=$ASSET_ID&ordering=-date&page_size=1000"
 # page|label|path -- page groups sum into the per-page budget. Each group mirrors
 # one routed page in frontend/src/App.tsx.
 ENDPOINTS=(
-	# Dashboard: fetchDashboardData is now a single summary call, and
-	# fetchDashboardStocks is the candidate table. The seven calls the legacy
-	# helper still makes are not on the load path.
+	# Dashboard: fetchDashboardData is a single summary call, fetchDashboardStocks
+	# is the candidate table, and the ETF summary plus the freshness panel add five
+	# more mounts. The seven calls the legacy helper still makes are not on the
+	# load path.
 	'Dashboard|summary|/dashboard/stocks/summary/'
 	"Dashboard|stocks (candidate filters)|$DASHBOARD_STOCKS"
+	'Dashboard|latest ETF signal|/etf/signals/latest/'
+	'Dashboard|ETF signal freshness|/etf/signals/freshness/'
+	'Dashboard|open ETF positions|/etf/positions/?status=OPEN&ordering=-entry_date&page_size=50'
+	'Dashboard|freshness report|/system/freshness/'
 	# Indicator Board: fetchDashboardStocks with no candidateFilters, so the
 	# request skips inference and pays for the wide row over the whole universe.
 	'Indicator Board|stocks (no candidate filter)|/dashboard/stocks/?prediction_horizon=7&page_size=120'
@@ -168,13 +173,18 @@ ENDPOINTS=(
 	'Models|ensemble weights|/ensemble-weights/?page_size=20'
 	'Models|feature importance|/lightgbm-models/feature-importance-trends/?limit_models=5&top_n=5'
 	'Backtest|runs|/backtest/?page_size=100'
-	# ETF Rotation: three useApiResource mounts fire together on open. The latest
-	# signal 404s when the daily job has produced nothing, and an empty result set
-	# still costs the query, so it belongs on the load path either way. The
-	# universe tab is a click, not a mount, so it is not measured here.
-	'ETF|latest signal|/etf/signals/latest/'
-	'ETF|open positions|/etf/positions/?status=OPEN&ordering=-entry_date&page_size=50'
-	'ETF|runs (alpha sort)|/etf/backtests/?page_size=5&sort=alpha'
+	# ETF Models: four useApiResource mounts fire together on open -- the latest
+	# signal (404s when the daily job has produced nothing, and an empty result set
+	# still costs the query), the recent-signal ledger page, the closed legs the
+	# realised-PnL summary sums, and the alpha-sorted leaderboard whose first row
+	# the comparison chart follows.
+	'ETF Models|latest signal|/etf/signals/latest/'
+	'ETF Models|signal history|/etf/signals/?page_size=10'
+	'ETF Models|closed positions|/etf/positions/?status=CLOSED&page_size=20'
+	'ETF Models|runs (alpha sort)|/etf/backtests/?page_size=5&sort=alpha'
+	# ETF Universe: one paginated read of the rankable pool (the page opens on
+	# "rankable only").
+	'ETF Universe|universe (rankable page 1)|/etf/universe/?page_size=20&page=1&is_rankable=true'
 	# ETF Workbench: one request on open. The page starts with no selected row, so
 	# the retrieve -- the only place `report.runtime_state` lives, and the request a
 	# running row makes every 5s -- is priced below rather than charged to the mount.
@@ -190,6 +200,11 @@ ENDPOINTS=(
 	# read probes fourteen tables; the cached read is what a warm page load sees.
 	'Data Limits|data limits|/system/data-limits/'
 	'Data Limits|date contract|/system/date-contract/'
+	# Backfill: the memoised gap survey (60 s TTL), the audit-trail page, and the
+	# series registry. The trigger POST is a click, not a mount, so it is not here.
+	'Backfill|run history|/catchup/runs/?page_size=200'
+	'Backfill|gap survey|/catchup/runs/gaps/'
+	'Backfill|series registry|/catchup/series/'
 )
 
 if [[ -n "$BACKTEST_ID" ]]; then
@@ -199,10 +214,10 @@ else
 	echo "note: no backtest runs found; skipping trades/comparison_curve" >&2
 fi
 
-# The ETF curve is the payload the dashboard plots without a click, and it is the
+# The ETF curve is the payload the models page plots without a click, and it is the
 # one detail response that carries thousands of points per series.
 if [[ -n "$ETF_BACKTEST_ID" ]]; then
-	ENDPOINTS+=("ETF|comparison curve|/etf/backtests/$ETF_BACKTEST_ID/comparison_curve/")
+	ENDPOINTS+=("ETF Models|comparison curve|/etf/backtests/$ETF_BACKTEST_ID/comparison_curve/")
 	ENDPOINTS+=("ETF Workbench|run detail (polled every 5s)|/etf/backtests/$ETF_BACKTEST_ID/")
 else
 	echo "note: no ETF backtest rows found; skipping etf comparison_curve" >&2
@@ -359,7 +374,8 @@ lines += [
 # even though it makes no API call, because its cost is the SPA shell.
 BUDGETS = {page: 3.0 for page in (
     'Dashboard', 'Indicator Board', 'Stock Detail', 'Macro Context', 'Models',
-    'Backtest', 'ETF', 'ETF Workbench', 'Alert Center', 'Settings', 'Data Limits',
+    'Backtest', 'ETF Models', 'ETF Universe', 'ETF Workbench', 'Alert Center',
+    'Settings', 'Data Limits', 'Backfill',
 )}
 
 for page, items in pages.items():

@@ -136,14 +136,23 @@ layout and lazy-loaded through `React.lazy` + `Suspense`.
 
 | Path | Page | Purpose |
 | --- | --- | --- |
-| `/` | `DashboardPage` | Composite stock board: factors, indicators, sentiment, dual-model trade decisions |
+| `/` | `DashboardPage` | Freshness panel, ETF summary, composite stock board: factors, indicators, sentiment, dual-model trade decisions |
 | `/indicator-board` | `IndicatorBoardPage` | All-stocks technical indicator board |
 | `/stock/:symbol` | `StockDetailPage` | Single-asset detail with candlestick and probability charts |
 | `/macro` | `MacroContextPage` | Macro snapshots and inferred market regime |
 | `/models` | `ModelMonitoringPage` | Model registry, artifacts, ensemble weights, feature importance |
 | `/backtest` | `BacktestWorkbenchPage` | Run creation, rolling batches, comparison curves, trade detail |
+| `/etf` | — | Redirect to `/`; the ETF page was split into the two routes below |
+| `/etf/models` | `EtfModelsPage` | Selected ETFs, full ranking, strategy parameters, realised ledger, equity comparison |
+| `/etf/universe` | `EtfUniversePage` | The rankable ETF directory with search and paging |
+| `/etf/backtest` | `EtfBacktestWorkbenchPage` | ETF rule-backtest creation, progress, pause/resume, server-side sorting |
+| `/backfill` | `BackfillPage` | Catch-up gap survey, run history, series registry, one bounded trigger |
 | `/alerts` | `AlertCenterPage` | Live WebSocket stream plus `/alert-events/` history |
-| `/settings` | `SettingsPage` | Display language |
+| `/settings` | `SettingsPage` | Display language and the date contract |
+
+Thirteen routes render a page (each wrapped in `withSuspense`); `/etf` is a
+`<Navigate to="/" replace />` and deliberately not wrapped, because
+`apps/core/tests_frontend.py` counts page wrappers rather than URL entries.
 
 > `pages/ScreenerPage.tsx` was removed in v0.1.17. It was never routed — nothing
 > imported it — and its only live code was a credential-presence check, so the
@@ -163,10 +172,15 @@ src/
   lib/
     api.ts                    HTTP client and all endpoint calls
     dashboardCandidateFilters.ts   Dashboard filter bundle <-> URL search params
+    emptyValues.ts            Module-level empty DTO constants (stable identity for memos)
+    format.ts                 Shared number / timestamp / path formatting for pages
   hooks/
     useAlertsSocket.ts        WebSocket alert stream
   components/
-    layout/AppShell.tsx           Chrome, navigation
+    layout/AppShell.tsx           Chrome, grouped navigation
+    layout/ParamTable.tsx         Caption + key/value table for strategy knobs
+    freshness/FreshnessPanel.tsx  One card per freshness domain
+    etf/EtfSummary.tsx            Dashboard ETF KPIs and open positions
     charts/CandlestickChart.tsx        lightweight-charts
     charts/ProbabilityChart.tsx        recharts
     charts/BacktestComparisonChart.tsx recharts

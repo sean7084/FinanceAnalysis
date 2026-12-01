@@ -243,7 +243,11 @@ def survey_gaps(*, as_of=None, series=None, refresh=False):
     cacheable = not injected and not series
     if cacheable and not refresh:
         cached_payload = cache.get(SURVEY_CACHE_KEY)
-        if cached_payload is not None:
+        # An intermediate build of this branch cached a bare list of domains under
+        # this key; ``{**list}`` raises TypeError and would 500 the page for up to
+        # one TTL after a deploy. Anything that is not the documented dict is a
+        # miss, and the write below overwrites it.
+        if isinstance(cached_payload, dict):
             return {**cached_payload, 'cached': True}
     domains = _survey(as_of, series)
     payload = {

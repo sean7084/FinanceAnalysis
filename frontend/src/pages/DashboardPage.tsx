@@ -3,7 +3,15 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   fetchDashboardData,
   fetchDashboardStocks,
+  fetchEtfLatestSignal,
+  fetchEtfOpenPositions,
+  fetchEtfSignalFreshness,
+  fetchSystemFreshness,
   type DashboardStockRowDto,
+  type EtfPositionDto,
+  type EtfSignalDto,
+  type EtfSignalFreshnessDto,
+  type FreshnessReportDto,
 } from '../lib/api'
 import {
   buildDashboardSearchParams,
@@ -16,7 +24,10 @@ import {
   type DashboardCandidateFilters,
   type TopNMetric,
 } from '../lib/dashboardCandidateFilters'
+import { EtfSummary } from '../components/etf/EtfSummary'
+import { FreshnessPanel } from '../components/freshness/FreshnessPanel'
 import { TableSkeleton } from '../components/layout/TableSkeleton'
+import { EMPTY_POSITIONS } from '../lib/emptyValues'
 import { useApiResource } from '../hooks/useApiResource'
 import { useI18n } from '../useI18n'
 
@@ -155,6 +166,34 @@ export function DashboardPage() {
     [appliedPredictionHorizon, appliedCandidateLimit, searchKey],
   )
 
+  // The freshness report is its own resource for the same reason summary and
+  // rows are separate: a freshness failure must not blank the KPI cards, and
+  // the panel must not hold the table back.
+  const freshnessResource = useApiResource<FreshnessReportDto>(
+    'system/freshness',
+    () => fetchSystemFreshness(),
+  )
+  // The ETF summary's three reads. They are mounted here, not inside the
+  // component, because the latency harness derives measured routes by grepping
+  // `pages/*Page.tsx` only -- a fetch hidden in a component would escape it.
+  const etfSignalResource = useApiResource<EtfSignalDto | null>(
+    'etf/signals/latest',
+    () => fetchEtfLatestSignal(),
+  )
+  const etfPositionsResource = useApiResource<EtfPositionDto[]>(
+    'etf/positions/open',
+    () => fetchEtfOpenPositions(50),
+  )
+  // Freshness is a second, cheap endpoint because the signal row alone cannot say how far
+  // its as-of date trails the newest eligible feature snapshot.
+  const etfFreshnessResource = useApiResource<EtfSignalFreshnessDto | null>(
+    'etf/signals/freshness',
+    () => fetchEtfSignalFreshness(),
+  )
+
+  const etfLoading = etfSignalResource.loading || etfPositionsResource.loading
+  const etfLoadFailed = etfSignalResource.error !== null || etfPositionsResource.error !== null
+
   const dashboard = summaryResource.data ?? {
     macroPhase: 'N/A',
     predictionSignals: 0,
@@ -286,6 +325,21 @@ export function DashboardPage() {
         <h2>{t('dash.title')}</h2>
         <p>{t('dash.desc')}</p>
       </header>
+
+      <FreshnessPanel report={freshnessResource.data} />
+      {freshnessResource.error && (
+        <p className="status disconnected">{t('freshness.loadError')}</p>
+      )}
+
+      <EtfSummary
+        signal={etfSignalResource.data ?? null}
+        positions={etfPositionsResource.data ?? EMPTY_POSITIONS}
+        freshness={etfFreshnessResource.data ?? null}
+        loading={etfLoading}
+      />
+      {etfLoadFailed && (
+        <p className="status disconnected">{t('etf.dash.loadError')}</p>
+      )}
 
       <div className="metric-grid">
         {translatedMetrics.map((m) => (
