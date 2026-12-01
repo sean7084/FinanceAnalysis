@@ -774,6 +774,13 @@ REST_FRAMEWORK = {
     # writes and its CSRF enforcement would 403 them.
     'DEFAULT_AUTHENTICATION_CLASSES': [],
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    # Only the catch-up trigger action opts into ScopedRateThrottle; every other
+    # endpoint stays unthrottled. The app has no authentication, so six passes an
+    # hour bounds anonymous TuShare spend at 6 x CATCHUP_MAX_CALLS_PER_RUN calls
+    # per hour -- the rate lives here so the operational knob is not in a view.
+    'DEFAULT_THROTTLE_RATES': {
+        'catchup-trigger': '6/hour',
+    },
 }
 
 # CACHING

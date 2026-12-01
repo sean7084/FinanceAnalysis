@@ -14,6 +14,7 @@ from drf_spectacular.views import (
 )
 
 from apps.core.views import SystemInfoViewSet, spa_fallback
+from apps.catchup.views import CatchUpRunViewSet, CatchUpSeriesViewSet
 from apps.markets.views import MarketViewSet, AssetViewSet, OHLCVViewSet
 from apps.analytics.views import (
     TechnicalIndicatorViewSet,
@@ -99,6 +100,11 @@ router.register(r'developer/changelog', ChangelogEntryViewSet, basename='develop
 # Read-only introspection of the date contract and stored-data limits. Not a model
 # viewset: it has no queryset, so the router needs an explicit basename.
 router.register(r'system', SystemInfoViewSet, basename='system')
+# The backfill surface: the audit trail, the live survey and the one-click trigger.
+# ``catchup/series`` is a registry viewset with no queryset, so it needs an explicit
+# basename for the same reason ``system`` does.
+router.register(r'catchup/runs', CatchUpRunViewSet, basename='catchup-run')
+router.register(r'catchup/series', CatchUpSeriesViewSet, basename='catchup-series')
 
 urlpatterns = [
     # Bare origin serves the SPA shell. Registered first so `/` never falls

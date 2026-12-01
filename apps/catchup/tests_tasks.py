@@ -23,6 +23,15 @@ class CatchUpTaskTests(TestCase):
         mocked.assert_called_once_with(max_calls=10, max_seconds=20,
                                        trigger=CatchUpRun.Trigger.BEAT)
 
+    def test_task_passes_an_explicit_trigger_through(self):
+        # The backfill page queues this same entry; without the pass-through its
+        # audit rows would claim the hourly beat spent the quota.
+        with patch('apps.catchup.tasks.run_catch_up', return_value=[]) as mocked:
+            catch_up_missed_runs.run(max_calls=10, max_seconds=20,
+                                     trigger=CatchUpRun.Trigger.API)
+        mocked.assert_called_once_with(max_calls=10, max_seconds=20,
+                                       trigger=CatchUpRun.Trigger.API)
+
     def test_task_returns_summary_string(self):
         row = CatchUpRun(series='etf_daily', triggered_by='beat', outcome='OK')
         with patch('apps.catchup.tasks.run_catch_up', return_value=[row]):

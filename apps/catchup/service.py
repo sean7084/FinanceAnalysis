@@ -46,6 +46,15 @@ LOCK_MARGIN_SECONDS = 300
 # that runs long is stopped by the budget rather than by the worker's hard limit.
 TIME_MARGIN_SECONDS = 60
 
+# The survey never writes a row, so this value exists only to label the context a
+# detector sees -- it is deliberately not a ``CatchUpRun.Trigger`` choice.
+SURVEY_TRIGGER = 'survey'
+
+# Prefix for a downstream verdict computed against a calendar this function could
+# not repair. Without it the page would present those verdicts as equally
+# trustworthy as the ones taken against a complete calendar.
+CALENDAR_INCOMPLETE_PREFIX = 'calendar incomplete, verdict unreliable: '
+
 
 class _StopCatchUp(Exception):
     """Raised internally to abandon the rest of this run.
@@ -171,6 +180,85 @@ def run_catch_up(*, as_of=None, series=None, max_calls=None, max_seconds=None,
 
 def _selected(descriptor, series):
     return not series or descriptor.name in set(series)
+
+
+def survey_gaps(*, as_of=None, series=None):
+    """Every selected series' detector verdict, taken without repairing anything.
+
+    ``run_catch_up(dry_run=True)`` looks like a survey and is not one. It takes
+    ``LOCK_KEY`` for the whole pass, so it holds off the hourly beat; and while a
+    real pass is in flight its ``cache.add`` fails and the dry run answers ``[]``,
+    which a page would render as "no gaps" -- the one answer this function must
+    never guess. Detection needs none of that machinery, so this mirrors the
+    two-phase shape of ``run_catch_up`` (calendar first, then open dates) and
+    stops before the budget, the repairs and the audit rows.
+
+    Zero provider calls and zero writes: the result is a property of the database
+    being read, not an action taken on it.
+    """
+    as_of = as_of or session_today()
+    ctx = CatchUpContext(
+        as_of=as_of, open_dates=(), window_start=calendar_scan_start(as_of),
+        dry_run=True, trigger=SURVEY_TRIGGER,
+    )
+    memo = {}
+    survey = []
+    calendar = registry.BY_NAME[registry.CALENDAR_SERIES]
+    calendar_incomplete = False
+    if _selected(calendar, series):
+        gap = _detect(calendar, ctx, memo)
+        calendar_incomplete = not gap.is_empty
+        survey.append(_survey_entry(calendar, ctx, gap))
+    ctx = _with_open_dates(ctx)
+    if not ctx.open_dates:
+        logger.warning('no open trading dates up to %s; downstream verdicts cannot '
+                       'see any session', as_of)
+    for descriptor in registry.ordered(series):
+        if descriptor.name == registry.CALENDAR_SERIES:
+            continue
+        entry = _survey_entry(descriptor, ctx, _detect(descriptor, ctx, memo))
+        if calendar_incomplete:
+            entry['detail'] = f'{CALENDAR_INCOMPLETE_PREFIX}{entry["detail"]}'
+        survey.append(entry)
+    return survey
+
+
+def _survey_entry(descriptor, ctx, gap):
+    """One JSON-ready verdict, narrowed to what is actually due.
+
+    ``outcome`` speaks the ``CatchUpRun.Outcome`` vocabulary so the page reuses
+    one badge set; PARTIAL is what a repair aimed at this gap would return, since
+    a survey never claims work it did not do. ``_without_unclosed_session`` is
+    what keeps a still-trading session out of the count: between 08:00 and 15:00
+    Beijing every detector reports today as missing, and reporting that as a hole
+    would make the page red for seven hours a day on healthy data.
+    """
+    narrowed = _without_unclosed_session(gap, ctx)
+    if narrowed.is_empty:
+        outcome = CatchUpRun.Outcome.NO_GAP
+        units_remaining = 0
+        estimated_calls = 0
+        detail = narrowed.detail or 'complete'
+        if not gap.is_empty:
+            detail = f'{ctx.as_of} has not closed trading; the nightly sync owns it'
+    else:
+        outcome = CatchUpRun.Outcome.PARTIAL
+        units_remaining = narrowed.unit_count
+        estimated_calls = narrowed.estimated_calls
+        detail = narrowed.detail
+    gap_start, gap_end = narrowed.span
+    return {
+        'series': descriptor.name,
+        'priority': descriptor.priority,
+        'layer': descriptor.layer,
+        'depends_on': list(descriptor.depends_on),
+        'outcome': outcome,
+        'gap_start': gap_start,
+        'gap_end': gap_end,
+        'units_remaining': units_remaining,
+        'estimated_calls': estimated_calls,
+        'detail': detail,
+    }
 
 
 def _with_open_dates(ctx):
