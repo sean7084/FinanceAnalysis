@@ -17,11 +17,15 @@ data catches up the report goes green by itself and nothing has to be deleted.
 
 Two rules keep it from becoming noise:
 
-* **A domain is not due until its beat entry has had time to run.** Between midnight and a
-  domain's due instant the *previous* session is what should be on hand, so the comparison
-  target is the session before the expected one. Without that gate every domain reports stale
-  for the four hours the nightly chain takes, and an alert nobody can act on is an alert
-  nobody reads.
+* **A domain is not due until its beat entry has had time to run the morning after the
+  session it writes.** Every writer for session D runs on D+1 (00:10-04:15), so the due
+  instant is anchored to ``expected + 1 day``; until then the *previous* session is what
+  should be on hand, and the comparison target is the session before the expected one.
+  Anchoring to the expected session's own morning would put the due instant hours in the
+  past by the time that session closes at 15:00, and every domain whose writer runs
+  overnight would read stale from the close until the writer caught up. Without the gate
+  every domain reports stale for the four hours the nightly chain takes, and an alert
+  nobody can act on is an alert nobody reads.
 * **Sessions come from the exchange calendar**, through ``apps.core.timez`` and
   ``apps.analytics.technical_staleness``. ``timezone.localdate()`` would name the in-progress
   session from 08:00 onward and roughly double the false-positive window.
@@ -143,10 +147,11 @@ DOMAIN_STALE_AFTER_SESSIONS = {
     'macro': MACRO_MAX_AGE_DAYS,
 }
 
-#: Beijing wall-clock instant after which the domain must hold the expected session.
-#: Each mirrors one ``CELERY_BEAT_SCHEDULE`` entry; the entry is named beside it so a
-#: schedule change is checked against this table. ``None`` means age-based only (macro),
-#: which is why macro never reports ``not_due``.
+#: Beijing wall-clock instant *on the morning after* the expected session by which the
+#: domain must hold that session's rows. Every beat entry that writes a session runs between
+#: 00:10 and 04:15 on that same morning; the entry is named beside each time so a schedule
+#: change is checked against this table. ``None`` means age-based only (macro), which is why
+#: macro never reports ``not_due``.
 DOMAIN_DUE_TIMES = {
     # sync-a-shares-daily-from-tushare (00:10) -> 01:00
     'stock_ohlcv': time(1, 0),
@@ -166,8 +171,8 @@ DOMAIN_DUE_TIMES = {
     'etf_benchmark': time(1, 30),
     # compute-etf-features-daily (01:20) -> 02:30
     'etf_features': time(2, 30),
-    # generate-etf-rotation-signal-daily (03:45) -> 04:00
-    'etf_signal': time(4, 0),
+    # generate-etf-rotation-signal-daily (03:45) -> 04:05
+    'etf_signal': time(4, 5),
     # sync-macro-data-monthly is monthly; age-based, no due instant.
     'macro': None,
 }
@@ -265,8 +270,9 @@ def _resolve_as_of(as_of):
             raise ValueError('freshness_report(as_of=...) requires an aware datetime or a date')
         return as_of
     if isinstance(as_of, date):
-        # The end of that Beijing day: after every close and after every due instant, which
-        # is the only reading of "as of Wednesday" that a freshness verdict can use.
+        # The end of that Beijing day: after the close, before the next morning's due
+        # instants. "As of Wednesday" therefore reads Wednesday's close state -- Wednesday's
+        # rows are current, and the writers that fill them overnight are not late yet.
         return datetime.combine(as_of, time(23, 59), tzinfo=SESSION_TZ)
     raise TypeError('freshness_report(as_of=...) accepts an aware datetime or a date')
 
@@ -285,9 +291,11 @@ def _build_report(now):
         session = latest_official_trade_date(dates, session - timedelta(days=1))
     expected = latest_official_trade_date(dates, session) if session is not None else None
 
+    universe = _UniverseOnce()
     domains = [
         _domain_entry(
             key, now=now, today=today, dates=dates, positions=positions, expected=expected,
+            universe=universe,
         )
         for key in DOMAIN_ORDER
     ]
@@ -298,9 +306,16 @@ def _build_report(now):
     }
 
 
-def _domain_entry(key, *, now, today, dates, positions, expected):
+def _domain_entry(key, *, now, today, dates, positions, expected, universe):
     due_time = DOMAIN_DUE_TIMES[key]
-    due_at = None if due_time is None else datetime.combine(today, due_time, tzinfo=SESSION_TZ)
+    # The writer for session D runs on the morning of D+1 (all due times are before 15:00,
+    # so this never lands inside the expected session itself). Anchoring to the expected
+    # session's own morning -- already in the past once that session closes at 15:00 -- made
+    # every overnight writer's domain read stale from the close until it ran.
+    if due_time is None or expected is None:
+        due_at = None
+    else:
+        due_at = datetime.combine(expected + timedelta(days=1), due_time, tzinfo=SESSION_TZ)
     due = due_at is None or now >= due_at
 
     if key == 'macro':
@@ -346,10 +361,15 @@ def _domain_entry(key, *, now, today, dates, positions, expected):
         else:
             status, reason_code = 'ok', ''
 
-    # Only a domain whose lag check passed has a date worth measuring: a missing watermark
-    # has no coverage, and the universe lookup is not free enough to run blind.
-    if key in PREDICTION_COVERAGE_SOURCES and status in ('ok', 'not_due'):
-        coverage, error = _prediction_coverage(PREDICTION_COVERAGE_SOURCES[key], latest)
+    # Only a domain that is due *and* level has a date worth measuring: before the due
+    # instant the hourly reconcile may legitimately be part-way through backfilling today's
+    # rows, and measuring then would page at 15:45 on a normal evening repair. A missing
+    # watermark has no coverage either, and the universe lookup is not free enough to run
+    # blind.
+    if key in PREDICTION_COVERAGE_SOURCES and status == 'ok':
+        coverage, error = _prediction_coverage(
+            PREDICTION_COVERAGE_SOURCES[key], latest, universe,
+        )
         if error is None:
             detail.update(coverage)
             ratio = coverage.get('coverage_ratio')
@@ -419,14 +439,49 @@ def _sessions_behind(positions, latest, target):
     return 0 if distance is None else distance
 
 
-def _prediction_coverage(source, trade_date):
+class _UniverseOnce:
+    """One report build's point-in-time universe, resolved at most once per date.
+
+    ``gaps_for_date`` resolves the universe itself when it is not handed one, and that
+    resolution scans ``OHLCV`` for the date without an index. The two prediction domains
+    usually measure the same date, so the build resolves it once and passes it to both. A
+    failed resolution is cached too: it becomes a per-domain verdict, not another scan.
+    """
+
+    def __init__(self):
+        self._trade_date = None
+        self._universe = None
+        self._error = None
+
+    def get(self, trade_date):
+        if trade_date != self._trade_date:
+            # Deferred: the reconciliation module pulls the whole PIT-universe stack, which
+            # only the two prediction domains need -- and only after their lag check passed.
+            from apps.markets.benchmarking import effective_universe_tradeable_assets
+
+            self._trade_date = trade_date
+            self._universe = None
+            self._error = None
+            try:
+                self._universe = effective_universe_tradeable_assets(
+                    trade_date,
+                    context=f'Prediction reconciliation for {trade_date}',
+                )
+            except Exception as exc:  # noqa: BLE001 - the caller records the failure as a verdict
+                self._error = exc
+        if self._error is not None:
+            raise self._error
+        return self._universe
+
+
+def _prediction_coverage(source, trade_date, universe):
     """Stored-versus-universe coverage of one prediction date, or why it is unknowable."""
-    # Deferred: the reconciliation module pulls the whole PIT-universe stack, which only the
-    # two prediction domains need -- and only after their lag check passed.
     from apps.prediction.reconciliation import gaps_for_date
 
     try:
-        gap = gaps_for_date(trade_date, sources=(source,))[0]
+        gap = gaps_for_date(
+            trade_date, sources=(source,), universe=universe.get(trade_date),
+        )[0]
     except Exception as exc:  # noqa: BLE001 - an unresolvable universe is a verdict, not a crash
         logger.warning('Prediction coverage for %s on %s failed: %s', source, trade_date, exc)
         return None, _error_text(exc)

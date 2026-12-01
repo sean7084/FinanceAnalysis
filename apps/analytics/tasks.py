@@ -1369,6 +1369,11 @@ def _freshness_domain(report, key):
 
 
 def _data_stale_message(rule, domain):
+    if domain['status'] == 'missing':
+        return (
+            f"{rule.name}: {domain['label']} has no stored rows at all "
+            f"(expected {domain['expected']}, reason {domain['reason_code']})."
+        )
     unit = 'natural day(s)' if domain['key'] == 'macro' else 'session(s)'
     return (
         f"{rule.name}: {domain['label']} is {domain['lag_sessions']} {unit} behind "
@@ -1416,7 +1421,11 @@ def check_alert_rules():
             if freshness is None:
                 continue
             domain = _freshness_domain(freshness, rule.indicator_type)
-            if domain is None or domain['status'] != 'stale':
+            # ``missing`` pages as well as ``stale``: a table that stops advancing entirely
+            # (truncate, failed migration) never runs a lag check, and that total-loss case
+            # is exactly what this report exists to catch. ``reason_code`` and a ``None``
+            # ``lag_sessions`` let the two be told apart downstream.
+            if domain is None or domain['status'] not in ('stale', 'missing'):
                 continue
             event = AlertEvent.objects.create(
                 alert_rule=rule,

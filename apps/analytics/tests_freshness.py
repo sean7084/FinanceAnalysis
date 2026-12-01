@@ -199,7 +199,10 @@ class FreshnessReportTests(FreshnessFixture):
             self.assertIsNone(entry['latest'])
 
     def test_every_domain_is_ok_when_all_watermarks_are_current(self):
-        report = self.report(_at(D, 23))
+        # 05:00 on the morning after ``D``: the expected session is still ``D`` and every
+        # overnight writer is due. At ``D 23:00`` the same rows read ``not_due`` -- the
+        # writers are not late yet -- which is the gate's whole purpose.
+        report = self.report(_at(NEXT, 5))
 
         statuses = {entry['key']: entry['status'] for entry in report['domains']}
         self.assertEqual(statuses, {key: 'ok' for key in freshness.DOMAIN_ORDER})
@@ -210,7 +213,7 @@ class FreshnessReportTests(FreshnessFixture):
         """The 01:35-03:45 window the old page banner cried wolf in.
 
         The newest signal is a session old. At 02:00 that is the correct state -- today's
-        03:45 job has not run yet -- while after the 04:00 due instant the same row is a
+        03:45 job has not run yet -- while after the 04:05 due instant the same row is a
         genuine lag. Comparing against the *expected* session before the due instant is what
         made the old banner report stale every single night.
         """
@@ -224,9 +227,29 @@ class FreshnessReportTests(FreshnessFixture):
         self.assertEqual(_domain(later, 'stock_predictions')['status'], 'not_due')
         self.assertEqual(_domain(later, 'stock_lightgbm_predictions')['status'], 'not_due')
 
-        after = self.report(_at(NEXT, 4, 1))
+        after = self.report(_at(NEXT, 4, 10))
         self.assertEqual(_domain(after, 'etf_signal')['status'], 'stale')
         self.assertEqual(_domain(after, 'etf_signal')['reason_code'], freshness.ReasonCode.SIGNAL_LAG)
+
+    def test_after_the_close_the_due_instant_still_belongs_to_the_next_morning(self):
+        """16:00 on a trading day: the session closed, its overnight writers have not run.
+
+        Anchoring ``due_at`` to the expected session's own calendar day put the instant
+        (01:00-04:15) hours in the past by 16:00, so these three domains read ``stale``
+        from ~15:25 until their writers ran -- a red ``etf_signal`` for ~12 hours every
+        trading day. The due instant belongs to ``expected + 1 day``.
+        """
+        ETFRotationSignal.objects.update(date=date(2026, 6, 29))
+        PredictionResult.objects.update(date=date(2026, 6, 29))
+        LightGBMPrediction.objects.update(date=date(2026, 6, 29))
+
+        report = self.report(_at(D, 16))
+
+        for key in ('etf_signal', 'stock_predictions', 'stock_lightgbm_predictions'):
+            domain = _domain(report, key)
+            self.assertEqual(domain['status'], 'not_due', key)
+            self.assertEqual(domain['lag_sessions'], 0, key)
+            self.assertEqual(domain['expected'], D.isoformat(), key)
 
     def test_a_factor_score_two_sessions_behind_is_stale_and_one_behind_is_ok(self):
         FactorScore.objects.all().delete()
@@ -235,7 +258,7 @@ class FreshnessReportTests(FreshnessFixture):
             mode=FactorScore.FactorMode.COMPOSITE,
         )
 
-        two_behind = self.report(_at(D, 23))
+        two_behind = self.report(_at(NEXT, 5))
         self.assertEqual(_domain(two_behind, 'stock_factor_scores')['status'], 'stale')
         self.assertEqual(
             _domain(two_behind, 'stock_factor_scores')['reason_code'],
@@ -244,14 +267,14 @@ class FreshnessReportTests(FreshnessFixture):
         self.assertEqual(_domain(two_behind, 'stock_factor_scores')['lag_sessions'], 2)
 
         FactorScore.objects.update(date=date(2026, 6, 29))
-        one_behind = self.report(_at(D, 23))
+        one_behind = self.report(_at(NEXT, 5))
         self.assertEqual(_domain(one_behind, 'stock_factor_scores')['status'], 'ok')
         self.assertEqual(_domain(one_behind, 'stock_factor_scores')['lag_sessions'], 1)
 
     def test_stock_ohlcv_is_stale_after_one_missing_session(self):
         OHLCV.objects.filter(date=D).update(date=date(2026, 6, 29))
 
-        report = self.report(_at(D, 23))
+        report = self.report(_at(NEXT, 5))
 
         self.assertEqual(_domain(report, 'stock_ohlcv')['status'], 'stale')
         self.assertEqual(
@@ -261,10 +284,12 @@ class FreshnessReportTests(FreshnessFixture):
 
     def test_a_truncated_prediction_sweep_is_stale_even_with_no_lag(self):
         # 10 of 20 is half the universe on a date whose lag is zero -- the shape a sweep
-        # leaves when it runs out of time, and the one no lag check can see.
+        # leaves when it runs out of time, and the one no lag check can see. Measured at
+        # the D+1 05:00 clock: before the due instant a half-written date is a reconcile
+        # in progress, not a verdict.
         PredictionResult.objects.filter(asset__in=self.assets[10:]).delete()
 
-        domain = _domain(self.report(_at(D, 23)), 'stock_predictions')
+        domain = _domain(self.report(_at(NEXT, 5)), 'stock_predictions')
         self.assertEqual(domain['status'], 'stale')
         self.assertEqual(domain['reason_code'], freshness.ReasonCode.PREDICTION_TRUNCATED)
         self.assertEqual(domain['lag_sessions'], 0)
@@ -276,7 +301,7 @@ class FreshnessReportTests(FreshnessFixture):
         # sweep that died.
         PredictionResult.objects.filter(asset=self.assets[0]).delete()
 
-        domain = _domain(self.report(_at(D, 23)), 'stock_predictions')
+        domain = _domain(self.report(_at(NEXT, 5)), 'stock_predictions')
         self.assertEqual(domain['status'], 'ok')
         self.assertEqual(domain['detail']['coverage_ratio'], 0.95)
 
@@ -302,6 +327,16 @@ class FreshnessReportTests(FreshnessFixture):
         self.assertEqual(domain['stale_after_sessions'], freshness.MACRO_MAX_AGE_DAYS)
         self.assertEqual(domain['detail']['basis'], 'natural_days')
 
+    def test_a_shadow_signal_does_not_satisfy_the_etf_signal_domain(self):
+        # The shadow book exists for the ML rematch. A production signal that never ran
+        # must not look fresh because a parallel book published on the same date.
+        ETFRotationSignal.objects.update(signal_type=ETFRotationSignal.SignalType.SHADOW)
+
+        domain = _domain(self.report(_at(NEXT, 5)), 'etf_signal')
+
+        self.assertIsNone(domain['latest'])
+        self.assertEqual(domain['status'], 'missing')
+
     def test_etf_signal_detail_carries_the_last_attempt_and_model_version(self):
         ETFRotationSignalRun.objects.create(
             date=D, signal_type=ETFRotationSignalRun.SignalType.WEEKLY,
@@ -316,23 +351,59 @@ class FreshnessReportTests(FreshnessFixture):
         self.assertEqual(domain['detail']['last_attempt']['outcome'], 'REFUSED')
         self.assertEqual(domain['detail']['last_attempt']['reason_code'], 'blind_cross_section')
 
+    def test_a_health_run_does_not_become_the_etf_signal_domain_last_attempt(self):
+        # ``HEALTH`` rows are the feed checker's ledger, not an attempt at the signal.
+        # The health row is pinned newest, so the exclusion is what the probe proves.
+        weekly = ETFRotationSignalRun.objects.create(
+            date=D, signal_type=ETFRotationSignalRun.SignalType.WEEKLY,
+            outcome=ETFRotationSignalRun.Outcome.REFUSED, message='refused',
+        )
+        health = ETFRotationSignalRun.objects.create(
+            date=D, signal_type=ETFRotationSignalRun.SignalType.HEALTH,
+            outcome=ETFRotationSignalRun.Outcome.FEED_STALE, message='feed health',
+        )
+        ETFRotationSignalRun.objects.filter(pk=weekly.pk).update(created_at=_at(D, 22))
+        ETFRotationSignalRun.objects.filter(pk=health.pk).update(created_at=_at(D, 23))
+
+        domain = _domain(self.report(_at(NEXT, 5)), 'etf_signal')
+
+        self.assertEqual(domain['detail']['last_attempt']['signal_type'], 'WEEKLY')
+        self.assertEqual(domain['detail']['last_attempt']['outcome'], 'REFUSED')
+
+    def test_coverage_is_not_measured_when_the_lag_check_failed(self):
+        # A stale watermark already fails the domain; the coverage scan (an unindexed
+        # OHLCV read for the universe) must not run on top of it. Both prediction tables
+        # are behind so neither domain reaches the coverage step.
+        PredictionResult.objects.update(date=date(2026, 6, 26))
+        LightGBMPrediction.objects.update(date=date(2026, 6, 26))
+
+        with patch('apps.prediction.reconciliation.gaps_for_date') as gaps:
+            report = self.report(_at(NEXT, 5))
+
+        gaps.assert_not_called()
+        for key in ('stock_predictions', 'stock_lightgbm_predictions'):
+            domain = _domain(report, key)
+            self.assertEqual(domain['status'], 'stale', key)
+            self.assertEqual(domain['reason_code'], freshness.ReasonCode.PREDICTION_LAG, key)
+            self.assertNotIn('coverage_ratio', domain['detail'], key)
+
     def test_an_injected_instant_is_never_written_to_the_cache(self):
         self.report(_at(D, 23))
         self.assertIsNone(cache.get(freshness.FRESHNESS_CACHE_KEY))
 
     def test_the_report_is_cached_and_refresh_bypasses_the_read(self):
-        with patch('django.utils.timezone.now', return_value=_at(D, 23)):
+        with patch('django.utils.timezone.now', return_value=_at(NEXT, 5)):
             fresh = freshness.freshness_report()
 
         # Repairing the data must not change what the cache serves ...
         FactorScore.objects.update(date=date(2026, 6, 26))
-        with patch('django.utils.timezone.now', return_value=_at(D, 23)):
+        with patch('django.utils.timezone.now', return_value=_at(NEXT, 5)):
             cached = freshness.freshness_report()
         self.assertEqual(cached, fresh)
         self.assertEqual(_domain(cached, 'stock_factor_scores')['status'], 'ok')
 
         # ... and ``refresh`` is the caller's way past the cache.
-        with patch('django.utils.timezone.now', return_value=_at(D, 23)):
+        with patch('django.utils.timezone.now', return_value=_at(NEXT, 5)):
             refreshed = freshness.freshness_report(refresh=True)
         self.assertNotEqual(refreshed, fresh)
         self.assertEqual(_domain(refreshed, 'stock_factor_scores')['status'], 'stale')
@@ -354,10 +425,10 @@ class FreshnessReportTests(FreshnessFixture):
 class FreshnessScheduleTests(SimpleTestCase):
     """The due times are a contract with the beat table, so drift must fail here."""
 
-    #: The generic floor is 20 minutes. ``etf_signal`` is the one tighter gap: its beat entry
-    #: runs at 03:45 and its due time is 04:00. The assertion still fails if that job moves
-    #: earlier, which is the failure mode this table exists to catch.
-    MINIMUM_GRACE = {'etf_signal': timedelta(minutes=15)}
+    #: Every due time must leave its beat entry at least this much time to run. The
+    #: assertion fails when an entry moves *later* (the margin shrinks below the floor);
+    #: a job moved earlier only widens the margin.
+    MINIMUM_GRACE = timedelta(minutes=20)
 
     def _entry_instant(self, entry_name):
         schedule = settings.CELERY_BEAT_SCHEDULE[entry_name]['schedule']
@@ -382,7 +453,7 @@ class FreshnessScheduleTests(SimpleTestCase):
             due_minutes = due.hour * 60 + due.minute
             grace = timedelta(minutes=due_minutes) - self._entry_instant(entry_name)
             self.assertGreaterEqual(
-                grace, self.MINIMUM_GRACE.get(domain, timedelta(minutes=20)),
+                grace, self.MINIMUM_GRACE,
                 f'{domain}: due {due} leaves only {grace} after {entry_name}; move the job '
                 'earlier or the due time later, or the report alarms while the job is still '
                 'allowed to be running',
@@ -452,7 +523,7 @@ class DataStaleAlertTests(FreshnessFixture):
         self._stale_factor_scores()
         self._stale_indicators()
 
-        result = self._run(_at(D, 23))
+        result = self._run(_at(NEXT, 5))
 
         self.assertIn('Triggered 2 alert events', result)
         events = AlertEvent.objects.filter(
@@ -470,6 +541,29 @@ class DataStaleAlertTests(FreshnessFixture):
         self.assertEqual(factor_event.metadata['expected'], D.isoformat())
         self.assertIn('Composite factor scores', factor_event.message)
 
+    def test_a_domain_with_zero_rows_pages_and_says_missing(self):
+        # A table that stops advancing entirely never runs a lag check, so the alert has to
+        # fire on ``missing`` -- that total-loss shape is what this feature exists to catch.
+        FactorScore.objects.all().delete()
+
+        result = self._run(_at(NEXT, 5))
+
+        self.assertIn('Triggered 1 alert event', result)
+        event = AlertEvent.objects.get(
+            alert_rule__condition_type=AlertRule.ConditionType.DATA_STALE,
+        )
+        self.assertEqual(event.metadata['domain'], 'stock_factor_scores')
+        self.assertEqual(event.metadata['reason_code'], freshness.ReasonCode.MISSING_ROWS)
+        self.assertIsNone(event.metadata['lag_sessions'])
+        self.assertIsNone(event.trigger_value)
+        self.assertIn('has no stored rows', event.message)
+
+        # One event per rule per poll cycle: the next poll inside the 60-minute cooldown
+        # does not page again.
+        second = self._run(_at(NEXT, 5, 30))
+        self.assertIn('Triggered 0 alert events', second)
+        self.assertEqual(AlertEvent.objects.count(), 1)
+
     def test_check_alert_rules_is_silent_when_no_domain_is_stale(self):
         result = self._run(_at(NEXT, 2))
 
@@ -478,7 +572,7 @@ class DataStaleAlertTests(FreshnessFixture):
 
     def test_a_recovered_domain_needs_no_cleanup_and_pages_no_second_time(self):
         self._stale_factor_scores()
-        self._run(_at(D, 23))
+        self._run(_at(NEXT, 5))
         self.assertEqual(AlertEvent.objects.count(), 1)
 
         # Recovery: the next factor run writes the expected session. No verdict row exists
@@ -492,7 +586,7 @@ class DataStaleAlertTests(FreshnessFixture):
         rule.last_triggered_at = _at(D, 21)
         rule.save(update_fields=['last_triggered_at'])
 
-        result = self._run(_at(D, 23))
+        result = self._run(_at(NEXT, 5))
 
         self.assertIn('Triggered 0 alert events', result)
         self.assertEqual(AlertEvent.objects.count(), 1)
