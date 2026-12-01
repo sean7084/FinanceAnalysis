@@ -736,6 +736,76 @@ class FundamentalSnapshotBackfillCommandTests(TestCase):
         self.assertIn('stale same-announcement roe rows detected, reprocessing', output.getvalue())
         self.assertNotIn('already complete, skipped', output.getvalue())
 
+    @override_settings(FUNDAMENTAL_BACKFILL_REQUEST_SLEEP_SECONDS=0)
+    @patch('apps.factors.management.commands.backfill_fundamental_snapshots.ts.pro_api')
+    def test_incomplete_assets_are_ordered_ahead_of_complete_ones(self, mock_pro_api):
+        # A capped run must walk the backlog, not re-read the same ts_code head
+        # forever. "Incomplete" here is the command's own judgment: an asset with
+        # every bar date covered and no null core field is skipped, so anything
+        # else has to sort first.
+        class StubPro:
+            def daily_basic(self, **kwargs):
+                return pd.DataFrame([
+                    {'trade_date': '20240415', 'pe': 8.5, 'pe_ttm': 8.8, 'pb': 1.1, 'total_share': 100.0, 'float_share': 60.0, 'free_share': 55.0, 'total_mv': 1050.0, 'circ_mv': 577.5},
+                    {'trade_date': '20240430', 'pe': 9.0, 'pe_ttm': 9.3, 'pb': 1.2, 'total_share': 100.0, 'float_share': 62.0, 'free_share': 57.0, 'total_mv': 1100.0, 'circ_mv': 627.0},
+                    {'trade_date': '20240515', 'pe': 9.4, 'pe_ttm': 9.7, 'pb': 1.3, 'total_share': 100.0, 'float_share': 64.0, 'free_share': 58.0, 'total_mv': 1150.0, 'circ_mv': 667.0},
+                ])
+
+            def fina_indicator(self, **kwargs):
+                return pd.DataFrame([
+                    {'ann_date': '20231030', 'end_date': '20230930', 'roe': 8.0},
+                ])
+
+        mock_pro_api.return_value = StubPro()
+        complete_dates = [
+            timezone.datetime(2024, 4, 15).date(),
+            timezone.datetime(2024, 4, 30).date(),
+            timezone.datetime(2024, 5, 15).date(),
+        ]
+        FundamentalFactorSnapshot.objects.bulk_create([
+            FundamentalFactorSnapshot(
+                asset=self.asset, date=trade_date,
+                pe=Decimal('8.5'), pe_ttm=Decimal('8.8'), pb=Decimal('1.1'),
+                free_share=Decimal('55.0'), circ_mv=Decimal('577.5'), roe=Decimal('0.08'),
+            )
+            for trade_date in complete_dates
+        ])
+        incomplete = Asset.objects.create(
+            market=self.market, symbol='600444', ts_code='600444.SH',
+            name='Incomplete Asset',
+        )
+        for trade_date in complete_dates:
+            OHLCV.objects.create(
+                asset=incomplete,
+                date=trade_date,
+                open=Decimal('10'),
+                high=Decimal('11'),
+                low=Decimal('9'),
+                close=Decimal('10.5'),
+                adj_close=Decimal('10.5'),
+                volume=1000000,
+                amount=Decimal('10500000'),
+            )
+
+        def run_once():
+            output = StringIO()
+            call_command(
+                'backfill_fundamental_snapshots',
+                start_date='2024-04-01',
+                end_date='2024-05-31',
+                limit_assets=1,
+                stdout=output,
+            )
+            return output.getvalue()
+
+        first = run_once()
+        second = run_once()
+        # 600444 was the only incomplete asset, so it goes first despite the
+        # lower ts_code sorting last; the second run has nothing incomplete left
+        # and settles on the complete one.
+        self.assertIn('[1] 600444.SH: upserted 3 fundamental snapshots', first)
+        self.assertIn('[1] 600333.SH: already complete, skipped', second)
+
 
 class CapitalFlowSnapshotBackfillCommandTests(TestCase):
     def setUp(self):
@@ -940,6 +1010,55 @@ class CapitalFlowSnapshotBackfillCommandTests(TestCase):
         self.assertEqual(row.margin_balance_change_5d, Decimal('300.0'))
         self.assertEqual(AssetMarginDetailSnapshot.objects.filter(asset=self.asset).count(), 6)
         self.assertIn('capital_rows=1', output.getvalue())
+
+    @override_settings(TUSHARE_TOKEN='test-token', CAPITAL_FLOW_BACKFILL_REQUEST_SLEEP_SECONDS=0)
+    @patch('apps.factors.management.commands.backfill_capital_flow_snapshots.ts.pro_api')
+    def test_limited_runs_walk_the_backlog_instead_of_reprocessing_the_same_head(self, mock_pro_api):
+        # A capped run must make progress on a backlog: uncovered assets sort
+        # first, so once one has a row in the window the next run moves past it
+        # instead of re-reading the same ts_code head of the alphabet forever.
+        class EmptyPro:
+            def moneyflow(self, **kwargs):
+                return pd.DataFrame()
+
+            def margin_detail(self, **kwargs):
+                return pd.DataFrame()
+
+        mock_pro_api.return_value = EmptyPro()
+        other = Asset.objects.create(
+            market=self.market,
+            symbol='600666',
+            ts_code='600666.SH',
+            name='Backlogged Asset',
+        )
+        for trade_date in self.trading_dates:
+            OHLCV.objects.create(
+                asset=other,
+                date=trade_date,
+                open=Decimal('10'),
+                high=Decimal('11'),
+                low=Decimal('9'),
+                close=Decimal('10.5'),
+                adj_close=Decimal('10.5'),
+                volume=1000000,
+                amount=Decimal('10500000'),
+            )
+
+        def run_once():
+            output = StringIO()
+            call_command(
+                'backfill_capital_flow_snapshots',
+                start_date='2024-04-01',
+                end_date='2024-04-08',
+                limit_assets=1,
+                stdout=output,
+            )
+            return output.getvalue()
+
+        first = run_once()
+        second = run_once()
+        self.assertIn('[1] 600555.SH: upserted', first)
+        self.assertIn('[1] 600666.SH: upserted', second)
 
 
 @override_settings(TUSHARE_TOKEN='test-token')
