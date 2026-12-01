@@ -3,8 +3,8 @@ import { useI18n } from '../../useI18n'
 /**
  * A caption + key/value table for one group of strategy knobs.
  *
- * Shared by the ETF model panel and the backfill registry; a knob the backend
- * adds later arrives as a row rather than as a frontend change.
+ * Used by the ETF model panel on `/etf/models`; a knob the backend adds later
+ * arrives as a row rather than as a frontend change.
  */
 export function ParamTable({
   caption,

@@ -149,8 +149,10 @@ layout and lazy-loaded through `React.lazy` + `Suspense`.
 | `/backfill` | `BackfillPage` | Catch-up gap survey, run history, series registry, one bounded trigger |
 | `/alerts` | `AlertCenterPage` | Live WebSocket stream plus `/alert-events/` history |
 | `/settings` | `SettingsPage` | Display language and the date contract |
+| `/data-limits` | `DataLimitsPage` | Stored data extents, model thresholds, ETF coverage counts |
 
-Thirteen routes render a page (each wrapped in `withSuspense`); `/etf` is a
+Thirteen routes render a page (each wrapped in `withSuspense`), and the table
+lists those thirteen pages plus the `/etf` redirect row. `/etf` is a
 `<Navigate to="/" replace />` and deliberately not wrapped, because
 `apps/core/tests_frontend.py` counts page wrappers rather than URL entries.
 

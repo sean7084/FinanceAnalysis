@@ -145,7 +145,7 @@ OHLCV_BASE="/ohlcv/?asset=$ASSET_ID&ordering=-date&page_size=1000"
 # one routed page in frontend/src/App.tsx.
 ENDPOINTS=(
 	# Dashboard: fetchDashboardData is a single summary call, fetchDashboardStocks
-	# is the candidate table, and the ETF summary plus the freshness panel add five
+	# is the candidate table, and the ETF summary plus the freshness panel add four
 	# more mounts. The seven calls the legacy helper still makes are not on the
 	# load path.
 	'Dashboard|summary|/dashboard/stocks/summary/'
