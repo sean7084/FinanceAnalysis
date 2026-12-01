@@ -97,6 +97,15 @@ start_detached() {
 	echo "  started $name -> $log"
 }
 
+# Beat publishes every entry whose last_run_at is overdue the moment it starts, so after a
+# long outage the whole nightly ETF chain fires in one second -- on 2026-11-29 the features
+# job read a panel before the bars of the preceding week landed and the signal ranked a
+# cross-section six sessions stale. Advance the watermarks of the four entries catch_up can
+# repair, so beat waits for each one's next scheduled occurrence; catch_up --trigger startup
+# below then owns the repair, in dependency order rather than in firing order. This needs the
+# database, which every launcher here assumes is reachable (it is not started by this script).
+"$PYTHON_BIN" "$PROJECT_ROOT/manage.py" settle_beat_watermarks
+
 start_detached beat env -C "$PROJECT_ROOT" bash scripts/run_celery_beat.sh
 for queues in $STACK_CELERY_QUEUES; do
 	start_detached "worker-${queues//,/-}" env -C "$PROJECT_ROOT" \

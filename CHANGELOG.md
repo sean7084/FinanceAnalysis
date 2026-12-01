@@ -2,6 +2,10 @@
 
 ### Unreleased
 
+#### Fixed:
+
+- **ETF nightly chain no longer races itself after a cold start.** `generate_etf_rotation_signal` now guards the date it resolves from the feature table: when the resolved cross-section trails the newest `ETFDaily` bar it raises `feature_lag` — or, with the shipping default, logs the lag and still writes — reproducing 2026-11-29, when beat published every overdue entry in one second after 9.6 days down and the signal ranked a cross-section six sessions stale. `ETF_SIGNAL_REQUIRE_FRESH_FEATURES` ships `False` (log-only, no run row: `REFUSED` keeps meaning "no signal was written") so the rollout observes three trading nights before flipping; `--allow-stale-features` overrides, and an explicit `--date` is never guarded. A new `settle_beat_watermarks` command advances `last_run_at` for the four ETF entries catch-up can repair (24 h minimum age, `--dry-run`/`--json`, old values printed before writing), wired into `scripts/restart_cold_stack.sh` before beat starts so `catch_up --trigger startup` owns the repair in dependency order. The other three ETF entries are deliberately not settled (feed health is observation, the shadow book has no consumer while `ETF_ML_SHADOW_MODEL` is empty, the position ledger must not be delayed).
+
 #### Docs:
 
 - **Selection-score control backtest: `up_minus_down_7d` stays opt-in, serving default unchanged.** Run 1587 re-ran 1571's parameters verbatim except `top_n_metric` (and single-arm prediction universe) over 2018-01-02..2026-11-20, artifact 47 pinned, 15.40 h wall. B: annualized **16.18% vs 17.61%** (−1.44 pp), max drawdown **25.02% vs 27.03%** (−2.01 pp), trades **3,215 vs 3,251** (−1.1%). Pre-declared rule: **(a) failed, (b)(c) passed** → metric remains optional, default not flipped; G7 not exercised. Trade payloads prove the directional score was the ranking key (`rank_value == P(UP)−P(DOWN)` on first and last trades). Ledger 85→87 (`401088c82b94` A restatement, `d98113a3880d` B). Report: `docs/reports/stock/score-metric-control-2026-11-30.md`. Refs #240.

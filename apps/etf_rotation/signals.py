@@ -29,6 +29,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from apps.etf_rotation import rotation_engine as engine
+from apps.etf_rotation import signal_runs
 from apps.etf_rotation.backtest_engine import DatabaseDataSource
 from apps.etf_rotation.models import (
     ETFDaily,
@@ -93,12 +94,16 @@ def build_config(max_positions=None, momentum_lookback=None) -> engine.RotationC
     )
 
 
-def resolve_trade_date(trade_date=None, *, source=None) -> date:
+def resolve_trade_date(trade_date=None, *, source=None, allow_stale=False) -> date:
     """Explicit date, else the newest session whose eligible cross-section is non-empty.
 
     Not ``timezone.localdate()``: on a non-trading day or a day the feature job has not
     reached yet, the engine would answer "fully defensive" for a reason that has nothing to
     do with momentum, and the row would be indistinguishable from a genuine market call.
+
+    A date resolved here (rather than passed) also has to be current: see
+    :func:`_check_feature_freshness`. An explicit ``trade_date`` returns before that check, so
+    a historical replay can never be refused -- the bypass is structural, not a second flag.
     """
     if trade_date not in (None, ''):
         day = _as_date(trade_date)
@@ -116,6 +121,7 @@ def resolve_trade_date(trade_date=None, *, source=None) -> date:
     )
     for day in candidates:
         if len(reader.snapshots(day)):
+            _check_feature_freshness(day, allow_stale=allow_stale)
             return day
     raise SignalGenerationError(
         'ETFFeatureSnapshot has no eligible row with a rankable cross-section'
@@ -123,6 +129,51 @@ def resolve_trade_date(trade_date=None, *, source=None) -> date:
         'run compute_etf_features for the window, or pass --date for a covered session.',
         reason_code='no_eligible_rows',
     )
+
+
+def _check_feature_freshness(day, *, allow_stale=False) -> None:
+    """A resolved cross-section older than the newest bar is the cold-start race.
+
+    The nightly ETF chain is ordered on the clock -- bars 00:45, benchmark 01:05, features
+    01:20, signal 03:45 CST -- but beat does not enforce that order. On 2026-11-29 the box
+    came back after 9.6 days down and ``DatabaseScheduler`` published every overdue entry in
+    the same second, so the signal job ranked a cross-section six sessions behind the bars it
+    never saw and wrote a plan for a market that no longer existed.
+
+    ``ETF_SIGNAL_REQUIRE_FRESH_FEATURES`` ships False, which makes this log-only: the lag is
+    logged for three trading nights and the signal is still written, because refusing before
+    the rollout is observed would trade one silent defect for another. Flip it to refuse once
+    those nights show no ``feature_lag`` line. ``--allow-stale-features`` bypasses both modes
+    for an operator who wants the plan anyway.
+
+    Both sides empty is not a lag: ``_session_count_after`` counts zero when there is no bar
+    or the snapshot is already the newest session, and those cases belong to
+    ``no_eligible_rows`` and feed health, not to this guard.
+    """
+    if allow_stale:
+        return
+    latest_bar = signal_runs.latest_bar_date()
+    # Same definition and query as signal_runs.feature_lag_sessions: distinct bar dates in
+    # (snapshot_date, bar_max]. Imported rather than copied so the two can never disagree.
+    lag = signal_runs._session_count_after(day, latest_bar)
+    if lag <= 0:
+        return
+    message = (
+        f'the resolved feature snapshot {day} is {lag} session(s) behind the newest ETFDaily '
+        f'bar {latest_bar}: the nightly chain ran out of order, so ranking this cross-section '
+        'would write a plan on a stale market.'
+    )
+    if getattr(settings, 'ETF_SIGNAL_REQUIRE_FRESH_FEATURES', False):
+        raise SignalGenerationError(
+            message,
+            reason_code='feature_lag',
+            diagnostics={
+                'latest_snapshot_date': day.isoformat(),
+                'latest_bar_date': latest_bar.isoformat(),
+                'feature_lag_sessions': lag,
+            },
+        )
+    logger.error(message)
 
 
 def load_snapshots(trade_date, *, source=None) -> pd.DataFrame:
@@ -501,7 +552,7 @@ def _whole_pool_unscorable(snapshots, scored, model_type: str, day) -> str:
 def generate_rotation_signal(*, signal_type: str = 'MONTHLY', model_type: str = 'RULE',
                              trade_date=None, max_positions=None, momentum_lookback=None,
                              dry_run: bool = False, model_version: str | None = None,
-                             arm: str = '') -> dict:
+                             arm: str = '', allow_stale_features: bool = False) -> dict:
     """Rank one session's pool, persist the plan, and return a summary dict.
 
     The one date's pipeline: resolve the date -> read the point-in-time cross-section ->
@@ -514,6 +565,9 @@ def generate_rotation_signal(*, signal_type: str = 'MONTHLY', model_type: str = 
     a shadow arm measures a candidate without activating it (see :func:`pinned_predictors`);
     the pinned key is recorded in ``metadata['model_versions']`` so the row names exactly what
     scored it.
+
+    ``allow_stale_features`` is the operator's override for the freshness guard on a resolved
+    date; it does not apply to an explicit ``trade_date``, which is a replay.
     """
     signal_type = str(signal_type or '').strip().upper()
     model_type = str(model_type or '').strip().upper()
@@ -532,7 +586,7 @@ def generate_rotation_signal(*, signal_type: str = 'MONTHLY', model_type: str = 
         )
 
     source = DatabaseDataSource()
-    day = resolve_trade_date(trade_date, source=source)
+    day = resolve_trade_date(trade_date, source=source, allow_stale=allow_stale_features)
     snapshots = load_snapshots(day, source=source)
     config = build_config(max_positions=max_positions, momentum_lookback=momentum_lookback)
     pinned = {}

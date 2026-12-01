@@ -1,7 +1,7 @@
 """Write the ETF rotation signal for one trade date, overwriting any earlier one.
 
 Thin wrapper over :func:`apps.etf_rotation.signals.generate_rotation_signal`, which holds the
-pool read, the ranking and the persistence. Two things the command owns, and only those:
+pool read, the ranking and the persistence. Three things the command owns, and only those:
 
 * Re-running a date is safe. The signal is upserted on the model's
   ``unique_together = ('date', 'signal_type')`` key, so a second run overwrites the first
@@ -10,6 +10,14 @@ pool read, the ranking and the persistence. Two things the command owns, and onl
   ``ETFRotationPosition`` legs are rebuilt from the new plan, so no leg from the old ranking
   stays attached to the signal.
 * ``--dry-run`` computes everything, including the weight-sum check, and writes nothing.
+* A date resolved from the feature table must not trail the newest ETFDaily bar. The chain's
+  clock order (bars -> benchmark -> features -> signal) is a convention beat does not enforce:
+  after the 2026-11-29 cold start every overdue entry published in the same second and the
+  signal ranked a cross-section six sessions stale. The guard lives on the resolution path in
+  ``signals``, so an explicit ``--date`` (a replay) never runs it. ``ETF_SIGNAL_REQUIRE_FRESH_FEATURES``
+  ships False -- log the lag, still write -- so the defect can be observed for three trading
+  nights before the setting is flipped to a refusal; ``--allow-stale-features`` is the
+  per-run override.
 
 The return value is the summary dict, which is what
 ``tasks.generate_etf_rotation_signal_daily`` forwards to the Celery result backend.
@@ -88,6 +96,12 @@ class Command(BaseCommand):
         parser.add_argument(
             '--dry-run', action='store_true', help='Score, rank, verify and report; write nothing.',
         )
+        parser.add_argument(
+            '--allow-stale-features', action='store_true',
+            help='Rank the resolved cross-section even when it trails the newest ETFDaily bar. '
+                 'Only matters when --date is omitted (an explicit date is never guarded); '
+                 'needed once ETF_SIGNAL_REQUIRE_FRESH_FEATURES is on, a no-op while it is off.',
+        )
 
     def handle(self, *args, **options) -> dict:
         started = time.monotonic()
@@ -101,6 +115,7 @@ class Command(BaseCommand):
                 dry_run=options['dry_run'],
                 model_version=options['model_version'],
                 arm=options['arm'],
+                allow_stale_features=options['allow_stale_features'],
             )
         except signals.SignalGenerationError as error:
             self._record(options, ETFRotationSignalRun.Outcome.REFUSED, started, error=error)
