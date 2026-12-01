@@ -7,12 +7,30 @@ what happened on 2026-11-29 (9.6 days down): bars, benchmark, features and signa
 ranked a cross-section six sessions stale. The clock order the chain depends on held for none
 of them because there was no clock order to hold.
 
-This command settles the four entries a catch-up series can repair, so beat waits for each
-entry's next scheduled occurrence instead. ``scripts/restart_cold_stack.sh`` calls it before
-starting beat, and ``manage.py catch_up --trigger startup`` then owns the repair -- in the
-registry's dependency order, not in the order the overdue entries happened to fire.
+This command settles the mapped entries whose catch-up series can repair the missed fires
+from the data, so beat waits for each entry's next scheduled occurrence instead.
+``scripts/restart_cold_stack.sh`` calls it before starting beat, and ``manage.py catch_up
+--trigger startup`` then owns the repair -- in the registry's dependency order, not in the
+order the overdue entries happened to fire.
 
-Deliberately not settled:
+Whether settling an entry is safe is read from ``apps.catchup.registry.BY_NAME`` at run
+time, never assumed from the mapping below or from a PR merge order. Two kinds of mapped
+series are refused, each with its own status:
+
+* ``series_missing`` -- the series is not registered, so nothing on the branch that is
+  running can repair the missed sessions. Today that is ``etf_rotation_signal``, which
+  arrives together with the catch-up series that repairs it.
+* ``watermark_driven`` -- the descriptor is ``detector_class == 'B'``. A class-B detector
+  answers from ``PeriodicTask.last_run_at``, the exact field this command writes, so
+  settling the entry would make the gap look fresh to the very series meant to repair it.
+  ``etf_features`` is class B on this branch, so ``compute-etf-features-daily`` is left
+  unsettled; once the data-level detector replaces its watermark detector the class changes
+  and this command starts settling it on its own.
+
+Class ``A`` (row-presence) and ``C`` (cross-sectional count) detectors read the data, so an
+advanced watermark cannot hide the gap from them; those entries settle as before.
+
+Deliberately not settled (absent from the mapping entirely):
 
 * ``check-etf-rotation-feed-health-daily`` is a pure observation. An early fire is harmless and
   informative -- it reports the true state of the feed.
@@ -29,8 +47,12 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 from django_celery_beat.models import PeriodicTask
 
+from apps.catchup import registry
+
 #: beat entry -> catch-up series that repairs what the missed fires would have produced. Kept
-#: as data so "what did this settle, and why is it safe?" is answerable from this file alone.
+#: as data so "what does this settle, and against which series?" is answerable from this file
+#: alone. Whether settling is *safe* is not answerable here: the registry's descriptor decides
+#: (see the module docstring), so the guard holds whichever PR lands first.
 SETTLE_AS = {
     'sync-etf-daily-bars-daily': 'etf_daily',
     'sync-etf-benchmark-index-daily': 'benchmark_index',
@@ -43,6 +65,8 @@ FRESH = 'fresh'
 NEVER_RAN = 'never_run'
 DISABLED = 'disabled'
 MISSING = 'missing'
+SERIES_MISSING = 'series_missing'
+WATERMARK_DRIVEN = 'watermark_driven'
 
 
 class Command(BaseCommand):
@@ -91,7 +115,7 @@ class Command(BaseCommand):
             elif previous > cutoff:
                 status = FRESH
             else:
-                status = SETTLE
+                status = self._settle_status(series)
             rows.append({
                 'beat_entry': name,
                 'repaired_by': series,
@@ -99,6 +123,21 @@ class Command(BaseCommand):
                 'previous_last_run_at': previous.isoformat() if previous else None,
             })
         return rows
+
+    @staticmethod
+    def _settle_status(series):
+        """SETTLE only when the mapped series can still see the gap after the write.
+
+        A class-B detector reads the beat watermark itself, and an unregistered series has
+        no detector at all; in both cases advancing ``last_run_at`` would hide the gap until
+        the next real fire instead of letting catch-up repair it.
+        """
+        descriptor = registry.BY_NAME.get(series)
+        if descriptor is None:
+            return SERIES_MISSING
+        if descriptor.detector_class == 'B':
+            return WATERMARK_DRIVEN
+        return SETTLE
 
     def _settle(self, plan, now):
         for row in plan:
