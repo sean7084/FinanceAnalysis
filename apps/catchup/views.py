@@ -14,6 +14,8 @@ real fix is API authentication, which is a separate decision for the whole
 project; these guardrails only bound the damage a missing one can do.
 """
 
+from collections.abc import Mapping
+
 from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
@@ -21,8 +23,6 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
-
-from apps.core.timez import session_today
 
 from . import registry, service
 from .models import CatchUpRun
@@ -40,13 +40,16 @@ def _clamped_budget(payload, field, ceiling):
     The ceiling is the settings value, never the request: a body may ask for a
     shorter or smaller pass (an operator in a hurry), but enlarging one from an
     unauthenticated POST would let the endpoint amplify provider spend.
+    ``OverflowError`` is caught alongside the obvious pair because a JSON body of
+    ``1e999`` parses to ``float('inf')`` and ``int(inf)`` raises it -- an
+    uncaught exception here would 500 an unauthenticated endpoint.
     """
     raw = payload.get(field)
     if raw in (None, ''):
         return int(ceiling), None
     try:
         value = int(raw)
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         return None, f'{field} must be an integer'
     return min(max(value, 1), int(ceiling)), None
 
@@ -78,19 +81,29 @@ class CatchUpRunViewSet(viewsets.ReadOnlyModelViewSet):
         with ``units_remaining`` ``null`` -- when that series' detector raised and
         the entry reports the error instead of a verdict.
 
-        ``lock_holder`` is read here on every request, outside the payload
-        ``service.survey_gaps`` memoises: a cached holder would let the page claim
-        a pass is running after it finished. It is read, never probed by taking
-        and releasing the lock: an acquire/release pair would briefly block the
-        hourly beat, and a survey that skipped while a pass ran would be answering
-        "no gaps" by omission.
+        ``as_of`` and ``generated_at`` are the survey payload's own stamps, served
+        from whatever payload the cache holds: they describe when the verdicts
+        were computed, not when this request was answered. ``cached`` says whether
+        this response reused a memoised payload, and ``served_at`` is this
+        request's own instant, the only request-time clock in the body.
+
+        ``lock_holder`` is read here on every request, after ``survey_gaps``
+        returns and outside the payload it memoises: a cached holder would let the
+        page claim a pass is running after it finished, while a holder read before
+        a slow cache-miss survey would miss a pass that started during it. It is
+        read, never probed by taking and releasing the lock: an acquire/release
+        pair would briefly block the hourly beat, and a survey that skipped while
+        a pass ran would be answering "no gaps" by omission.
         """
-        as_of = session_today()
+        survey = service.survey_gaps()
+        holder = cache.get(service.LOCK_KEY)
         return Response({
-            'as_of': as_of.isoformat(),
-            'generated_at': timezone.now().isoformat(timespec='seconds'),
-            'lock_holder': cache.get(service.LOCK_KEY),
-            'domains': service.survey_gaps(),
+            'as_of': survey['as_of'].isoformat(),
+            'generated_at': survey['generated_at'].isoformat(timespec='seconds'),
+            'served_at': timezone.now().isoformat(timespec='seconds'),
+            'cached': survey['cached'],
+            'lock_holder': holder,
+            'domains': survey['domains'],
         })
 
     @action(detail=False, methods=['post'], url_path='trigger',
@@ -103,12 +116,23 @@ class CatchUpRunViewSet(viewsets.ReadOnlyModelViewSet):
         in ``run_catch_up`` remains the real mutual exclusion. It is the honest
         answer to a caller who asked while a pass was running, and the body names
         the holder so the page can explain which pass is ahead of it.
+
+        A body that is not a JSON object (a list, a bare string, ``null``) is a
+        400 rather than a silent default: the request was not the shape this
+        endpoint documents, and answering 202 to it would report that a pass was
+        queued with budgets the caller never supplied.
         """
+        payload = request.data
+        if not isinstance(payload, Mapping):
+            return Response(
+                {'detail': 'request body must be a JSON object'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         max_calls, error = _clamped_budget(
-            request.data, 'max_calls', settings.CATCHUP_MAX_CALLS_PER_RUN)
+            payload, 'max_calls', settings.CATCHUP_MAX_CALLS_PER_RUN)
         if error is None:
             max_seconds, error = _clamped_budget(
-                request.data, 'max_seconds', settings.CATCHUP_MAX_SECONDS_PER_RUN)
+                payload, 'max_seconds', settings.CATCHUP_MAX_SECONDS_PER_RUN)
         if error is not None:
             return Response({'detail': error}, status=status.HTTP_400_BAD_REQUEST)
 

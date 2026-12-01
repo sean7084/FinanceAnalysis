@@ -202,7 +202,8 @@ def _selected(descriptor, series):
 
 
 def survey_gaps(*, as_of=None, series=None, refresh=False):
-    """Every selected series' detector verdict, taken without repairing anything.
+    """The whole page payload: the survey's ``as_of``, ``generated_at``, ``cached``
+    flag and one verdict per selected series -- taken without repairing anything.
 
     ``run_catch_up(dry_run=True)`` looks like a survey and is not one. It takes
     ``LOCK_KEY`` for the whole pass, so it holds off the hourly beat; and while a
@@ -212,15 +213,22 @@ def survey_gaps(*, as_of=None, series=None, refresh=False):
     two-phase shape of ``run_catch_up`` (calendar first, then open dates) and
     stops before the budget, the repairs and the audit rows.
 
-    The full survey is memoised under ``SURVEY_CACHE_KEY`` for
+    The full payload is memoised under ``SURVEY_CACHE_KEY`` for
     ``CATCHUP_SURVEY_CACHE_SECONDS`` because ``gaps/`` is a page-load path and the
     OHLCV leg aggregates a 60-session window by date, which the ``(asset, date)``
-    index cannot serve. ``refresh=True`` bypasses the cache read but still writes,
-    so a caller forcing a fresh look leaves the next page load the same answer. An
-    injected ``as_of`` and a narrowed ``series`` are never cached: a payload built
-    for a simulated clock, or for part of the registry, must not be served to a
-    page asking about all of today. The repair lock is never part of the payload;
-    the view reads it on every request.
+    index cannot serve. ``as_of`` and ``generated_at`` live *inside* that payload
+    so they describe when the verdicts were computed, never the instant a request
+    happened to read them: a request-time restamp would assert a scan that never
+    happened, and at the 08:00 Beijing boundary it would pair the new session with
+    verdicts built for the previous one. ``cached`` describes this call, so it is
+    overwritten on a cache hit rather than trusted from the stored payload.
+
+    ``refresh=True`` bypasses the cache read but still writes, so a caller forcing
+    a fresh look leaves the next page load the same answer. An injected ``as_of``
+    and a narrowed ``series`` are never cached: a payload built for a simulated
+    clock, or for part of the registry, must not be served to a page asking about
+    all of today. The repair lock is never part of the payload; the view reads it
+    on every request, after this function returns.
 
     Each descriptor is isolated: a detector that raises yields a ``PROBE_FAILED``
     entry for that series alone, because one series whose prerequisites are absent
@@ -234,15 +242,21 @@ def survey_gaps(*, as_of=None, series=None, refresh=False):
     as_of = as_of or session_today()
     cacheable = not injected and not series
     if cacheable and not refresh:
-        cached = cache.get(SURVEY_CACHE_KEY)
-        if cached is not None:
-            return cached
-    survey = _survey(as_of, series)
+        cached_payload = cache.get(SURVEY_CACHE_KEY)
+        if cached_payload is not None:
+            return {**cached_payload, 'cached': True}
+    domains = _survey(as_of, series)
+    payload = {
+        'as_of': as_of,
+        'generated_at': timezone.now(),
+        'cached': False,
+        'domains': domains,
+    }
     if cacheable:
         ttl = _survey_cache_seconds()
         if ttl > 0:
-            cache.set(SURVEY_CACHE_KEY, survey, ttl)
-    return survey
+            cache.set(SURVEY_CACHE_KEY, payload, ttl)
+    return payload
 
 
 def _survey_cache_seconds():
@@ -267,8 +281,14 @@ def _survey(as_of, series):
             calendar_incomplete = True
             survey.append(_failed_survey_entry(calendar, error))
         else:
-            calendar_incomplete = not gap.is_empty
-            survey.append(_survey_entry(calendar, ctx, gap))
+            # The flag must describe the same gap the calendar's own entry is built
+            # from -- the narrowed one. A raw hole consisting only of the still
+            # trading ``as_of`` renders that entry as NO_GAP ("the nightly sync owns
+            # it"); deriving the flag from the raw gap would keep prefixing every
+            # downstream row "calendar incomplete", contradicting the row above it.
+            narrowed = _without_unclosed_session(gap, ctx)
+            calendar_incomplete = not narrowed.is_empty
+            survey.append(_survey_entry(calendar, ctx, gap, narrowed))
     ctx = _with_open_dates(ctx)
     if not ctx.open_dates:
         logger.warning('no open trading dates up to %s; downstream verdicts cannot '
@@ -302,7 +322,7 @@ def _probe(descriptor, ctx, memo):
         return None, exc
 
 
-def _survey_entry(descriptor, ctx, gap):
+def _survey_entry(descriptor, ctx, gap, narrowed=None):
     """One JSON-ready verdict, narrowed to what is actually due.
 
     ``outcome`` speaks the ``CatchUpRun.Outcome`` vocabulary so the page reuses
@@ -310,9 +330,13 @@ def _survey_entry(descriptor, ctx, gap):
     a survey never claims work it did not do. ``_without_unclosed_session`` is
     what keeps a still-trading session out of the count: between 08:00 and 15:00
     Beijing every detector reports today as missing, and reporting that as a hole
-    would make the page red for seven hours a day on healthy data.
+    would make the page red for seven hours a day on healthy data. Callers that
+    already narrowed the gap (the calendar, which also derives the
+    ``calendar_incomplete`` flag from the narrowed form) pass it in so the entry
+    and the flag cannot disagree.
     """
-    narrowed = _without_unclosed_session(gap, ctx)
+    if narrowed is None:
+        narrowed = _without_unclosed_session(gap, ctx)
     if narrowed.is_empty:
         outcome = CatchUpRun.Outcome.NO_GAP
         units_remaining = 0

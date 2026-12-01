@@ -14,6 +14,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.catchup import registry, service
@@ -45,6 +46,9 @@ SERIES_URL = '/api/v1/catchup/series/'
 
 SURVEY_KEYS = {'series', 'priority', 'layer', 'depends_on', 'outcome', 'gap_start',
                'gap_end', 'units_remaining', 'estimated_calls', 'detail'}
+# ``as_of``/``generated_at`` describe when the verdicts were computed and come from
+# the memoised payload; ``served_at`` is the only request-time stamp.
+GAPS_KEYS = {'as_of', 'generated_at', 'served_at', 'cached', 'lock_holder', 'domains'}
 SERIES_KEYS = {'name', 'priority', 'layer', 'depends_on', 'cost_shape',
                'calls_per_unit', 'detector_class', 'beat_task_name',
                'max_calls_per_run'}
@@ -144,15 +148,14 @@ class BackfillApiTests(TestCase):
     def survey(self, *, closed=True):
         """The gaps endpoint as the page calls it, pinned to the fixture date.
 
-        The view no longer injects ``as_of`` into ``survey_gaps`` -- an injected
-        instant is never cached, and the page-load path must be -- so the service
-        clock is pinned here as well, or the cached survey would be built for the
-        real today against a fixture calendar that ends at ``AS_OF``.
+        The view injects no clock of its own -- ``as_of`` and ``generated_at`` come
+        from the survey payload, which the service builds -- so only the service
+        clocks are pinned here, or the cached survey would be built for the real
+        today against a fixture calendar that ends at ``AS_OF``.
         """
         closed_patch = patch('apps.catchup.service.session_has_closed',
                              return_value=closed)
-        with patch('apps.catchup.views.session_today', return_value=AS_OF), \
-                patch('apps.catchup.service.session_today', return_value=AS_OF), \
+        with patch('apps.catchup.service.session_today', return_value=AS_OF), \
                 closed_patch:
             return self.client.get(GAPS_URL)
 
@@ -213,9 +216,12 @@ class BackfillApiTests(TestCase):
         response = self.survey()
         self.assertEqual(response.status_code, 200)
         body = response.json()
+        self.assertEqual(set(body), GAPS_KEYS)
         self.assertEqual(body['as_of'], AS_OF.isoformat())
         self.assertIsNone(body['lock_holder'])
+        self.assertFalse(body['cached'])
         self.assertIn('generated_at', body)
+        self.assertIn('served_at', body)
 
         domains = body['domains']
         self.assertEqual([entry['series'] for entry in domains],
@@ -292,6 +298,50 @@ class BackfillApiTests(TestCase):
         third = self.survey()
         self.assertIsNone(third.json()['lock_holder'])
 
+    def test_the_lock_holder_is_read_after_the_survey_returns(self):
+        # On a cache miss the survey can take seconds. A holder read before it
+        # would report a pass that started during the survey as absent (and one
+        # that finished during it as still running), so the read must come after.
+        calls = []
+
+        def fake_survey():
+            calls.append('survey')
+            return {'as_of': AS_OF, 'generated_at': timezone.now(),
+                    'cached': False, 'domains': []}
+
+        def fake_cache_get(key):
+            calls.append(('lock', key))
+            return None
+
+        with patch('apps.catchup.views.service.survey_gaps',
+                   side_effect=fake_survey), \
+                patch('apps.catchup.views.cache') as view_cache:
+            view_cache.get.side_effect = fake_cache_get
+            response = self.client.get(GAPS_URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(calls, ['survey', ('lock', service.LOCK_KEY)])
+
+    def test_a_cached_survey_serves_its_own_as_of_and_generated_at(self):
+        self.seed_healthy()
+        first = self.survey().json()
+        self.assertFalse(first['cached'])
+
+        # The next request belongs to the following session -- exactly the state
+        # the 08:00 Beijing boundary creates inside one cache TTL. The payload
+        # must keep the session its verdicts were computed for, not restamp
+        # itself with the new one, and must say it was served from the cache.
+        with patch('apps.catchup.service.session_today',
+                   return_value=AS_OF + timedelta(days=1)), \
+                patch('apps.catchup.service.session_has_closed', return_value=True):
+            second = self.client.get(GAPS_URL).json()
+
+        self.assertTrue(second['cached'])
+        self.assertEqual(second['as_of'], AS_OF.isoformat())
+        self.assertEqual(second['generated_at'], first['generated_at'])
+        self.assertEqual(second['domains'], first['domains'])
+        self.assertIn('served_at', second)
+
     def test_gaps_skips_the_still_trading_session(self):
         self.seed_healthy()
         BenchmarkIndexDaily.objects.filter(trade_date=AS_OF).delete()
@@ -327,12 +377,34 @@ class BackfillApiTests(TestCase):
                 self.assertTrue(
                     entry['detail'].startswith(service.CALENDAR_INCOMPLETE_PREFIX))
 
+    def test_a_calendar_missing_only_the_still_trading_session_is_not_incomplete(self):
+        self.seed_healthy()
+        # The raw calendar probe sees one hole -- today -- and the calendar row is
+        # rendered from the narrowed gap as NO_GAP ("the nightly sync owns it").
+        # The completeness flag must come from that same narrowed gap, or every
+        # downstream row would claim the calendar is incomplete while the row
+        # above it says there is no gap.
+        ExchangeTradingCalendar.objects.filter(trade_date=AS_OF).delete()
+
+        entries = self.entries_by_series(self.survey(closed=False))
+
+        calendar_entry = entries[registry.CALENDAR_SERIES]
+        self.assertEqual(calendar_entry['outcome'], CatchUpRun.Outcome.NO_GAP)
+        self.assertIn('has not closed trading', calendar_entry['detail'])
+        for name, entry in entries.items():
+            if name == registry.CALENDAR_SERIES:
+                continue
+            with self.subTest(series=name):
+                self.assertFalse(
+                    entry['detail'].startswith(service.CALENDAR_INCOMPLETE_PREFIX))
+
     def test_survey_is_a_pure_read(self):
         self.seed_healthy()
 
         with patch.object(service, 'cache') as service_cache, \
                 patch('apps.catchup.repairs.call_command') as repair_command:
-            entries = service.survey_gaps(as_of=AS_OF)
+            survey = service.survey_gaps(as_of=AS_OF)
+        entries = survey['domains']
 
         service_cache.add.assert_not_called()
         service_cache.set.assert_not_called()
@@ -343,9 +415,10 @@ class BackfillApiTests(TestCase):
     def test_survey_can_be_limited_to_a_subset(self):
         self.seed_healthy()
 
-        entries = service.survey_gaps(as_of=AS_OF, series=['benchmark_index'])
+        survey = service.survey_gaps(as_of=AS_OF, series=['benchmark_index'])
 
-        self.assertEqual([entry['series'] for entry in entries], ['benchmark_index'])
+        self.assertEqual([entry['series'] for entry in survey['domains']],
+                         ['benchmark_index'])
 
     def test_the_full_survey_is_cached_and_refresh_bypasses_the_read(self):
         self.seed_healthy()
@@ -358,12 +431,17 @@ class BackfillApiTests(TestCase):
             # ... and ``refresh`` is the caller's way past the cache.
             refreshed = service.survey_gaps(refresh=True)
 
-        self.assertEqual(cached, fresh)
+        self.assertFalse(fresh['cached'])
+        self.assertTrue(cached['cached'])
+        self.assertFalse(refreshed['cached'])
+        self.assertEqual(cached['domains'], fresh['domains'])
         self.assertEqual(
-            {entry['series']: entry for entry in cached}['benchmark_index']['outcome'],
+            {entry['series']: entry for entry in cached['domains']}
+            ['benchmark_index']['outcome'],
             CatchUpRun.Outcome.NO_GAP)
         self.assertEqual(
-            {entry['series']: entry for entry in refreshed}['benchmark_index']['outcome'],
+            {entry['series']: entry for entry in refreshed['domains']}
+            ['benchmark_index']['outcome'],
             CatchUpRun.Outcome.PARTIAL)
         self.assertIsNotNone(cache.get(service.SURVEY_CACHE_KEY))
 
@@ -407,8 +485,7 @@ class BackfillApiTests(TestCase):
                 raise RuntimeError('boom ' * 400)
             return real_detect(descriptor, ctx, memo)
 
-        with patch('apps.catchup.views.session_today', return_value=AS_OF), \
-                patch('apps.catchup.service.session_today', return_value=AS_OF), \
+        with patch('apps.catchup.service.session_today', return_value=AS_OF), \
                 patch('apps.catchup.service.session_has_closed', return_value=True), \
                 patch.object(service, '_detect', side_effect=fail_one), \
                 self.assertLogs('apps.catchup.service', level='WARNING') as logs:
@@ -442,7 +519,8 @@ class BackfillApiTests(TestCase):
         with patch('apps.catchup.service.session_today', return_value=AS_OF), \
                 patch.object(service, '_detect', side_effect=fail_calendar), \
                 self.assertLogs('apps.catchup.service', level='WARNING'):
-            entries = {entry['series']: entry for entry in service.survey_gaps()}
+            survey = service.survey_gaps()
+        entries = {entry['series']: entry for entry in survey['domains']}
 
         self.assertEqual(entries[registry.CALENDAR_SERIES]['outcome'],
                          service.SURVEY_PROBE_FAILED)
@@ -500,6 +578,31 @@ class BackfillApiTests(TestCase):
         response = self.client.post(TRIGGER_URL, {'max_calls': 'plenty'}, format='json')
 
         self.assertEqual(response.status_code, 400)
+        delay.assert_not_called()
+
+    @patch('apps.catchup.views.catch_up_missed_runs.delay')
+    def test_trigger_rejects_an_infinite_budget(self, delay):
+        # ``1e999`` parses to ``float('inf')`` and ``int(inf)`` raises
+        # OverflowError; an uncaught one would 500 an unauthenticated endpoint.
+        response = self.client.post(
+            TRIGGER_URL, '{"max_calls": 1e999}', content_type='application/json')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {'detail': 'max_calls must be an integer'})
+        delay.assert_not_called()
+
+    @patch('apps.catchup.views.catch_up_missed_runs.delay')
+    def test_trigger_rejects_a_body_that_is_not_a_json_object(self, delay):
+        # A JSON list or bare string has no fields to read; answering 202 would
+        # report a pass queued with budgets the caller never supplied.
+        for body in ('[1, 2]', '"x"'):
+            with self.subTest(body=body):
+                response = self.client.post(
+                    TRIGGER_URL, body, content_type='application/json')
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(),
+                                 {'detail': 'request body must be a JSON object'})
         delay.assert_not_called()
 
     @patch('apps.catchup.views.catch_up_missed_runs.delay')
