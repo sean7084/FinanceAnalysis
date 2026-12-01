@@ -77,16 +77,26 @@ class Command(BaseCommand):
             raise CommandError('end-date must be on or after start-date.')
 
         symbols = [token.strip() for token in str(options['symbols'] or '').split(',') if token.strip()]
-        # Uncovered assets first: with a --limit-assets cap, a plain ts_code
-        # ordering re-processes the same head of the list every run and the
-        # backlog never converges. PostgreSQL orders false before true, so an
-        # asset falls behind the untouched ones once it has a row in the window
-        # -- the cursor is the data, not a checkpoint file.
+        # Uncovered assets with bars first: with a --limit-assets cap, a plain
+        # ts_code ordering re-processes the same head of the list every run and
+        # the backlog never converges. PostgreSQL orders false before true, so an
+        # asset falls behind the untouched ones once it has a row in the window,
+        # and dropping the leading '-' would put bar-less assets first.
+        #
+        # Assets with no OHLCV rows in the window are skipped by the loop below
+        # and can never gain a row, so they stay uncovered forever -- and would
+        # permanently occupy the head of the slice if they sorted with the rest.
+        # The leading descending bar flag pushes them behind every asset this
+        # command can actually repair: the cursor is still the data, not a
+        # checkpoint file.
         covered = CapitalFlowSnapshot.objects.filter(
             asset=OuterRef('pk'), date__gte=start_date, date__lte=end_date,
         )
-        assets = (Asset.objects.annotate(_covered=Exists(covered))
-                  .order_by('_covered', 'ts_code'))
+        bars = OHLCV.objects.filter(
+            asset=OuterRef('pk'), date__gte=start_date, date__lte=end_date,
+        )
+        assets = (Asset.objects.annotate(_covered=Exists(covered), _has_bars=Exists(bars))
+                  .order_by('-_has_bars', '_covered', 'ts_code'))
         if symbols:
             assets = assets.filter(symbol__in=symbols)
 

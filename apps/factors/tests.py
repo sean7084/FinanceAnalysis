@@ -1060,6 +1060,41 @@ class CapitalFlowSnapshotBackfillCommandTests(TestCase):
         self.assertIn('[1] 600555.SH: upserted', first)
         self.assertIn('[1] 600666.SH: upserted', second)
 
+    @override_settings(TUSHARE_TOKEN='test-token', CAPITAL_FLOW_BACKFILL_REQUEST_SLEEP_SECONDS=0)
+    @patch('apps.factors.management.commands.backfill_capital_flow_snapshots.ts.pro_api')
+    def test_barless_assets_do_not_occupy_the_limited_slice(self, mock_pro_api):
+        class EmptyPro:
+            def moneyflow(self, **kwargs):
+                return pd.DataFrame()
+
+            def margin_detail(self, **kwargs):
+                return pd.DataFrame()
+
+        mock_pro_api.return_value = EmptyPro()
+        # 600000.SH sorts first by ts_code but has no OHLCV rows in the window, so
+        # the loop skips it without writing a single CapitalFlowSnapshot row: it
+        # stays uncovered forever. Ordered alongside the rest it would permanently
+        # head a --limit-assets slice and stall the backlog on an asset this
+        # command can never repair.
+        Asset.objects.create(
+            market=self.market,
+            symbol='600000',
+            ts_code='600000.SH',
+            name='Bar-less Asset',
+        )
+
+        output = StringIO()
+        call_command(
+            'backfill_capital_flow_snapshots',
+            start_date='2024-04-01',
+            end_date='2024-04-08',
+            limit_assets=1,
+            stdout=output,
+        )
+        text = output.getvalue()
+        self.assertIn('[1] 600555.SH: upserted', text)
+        self.assertNotIn('600000.SH', text)
+
 
 @override_settings(TUSHARE_TOKEN='test-token')
 class FundamentalSnapshotMarketCapBackfillCommandTests(TestCase):
