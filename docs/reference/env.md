@@ -6,7 +6,7 @@
 
 # Environment Variable Reference
 
-_Generated: 2026-12-01T16:31:54Z_
+_Generated: 2026-12-01T17:31:16Z_
 
 `.env` at the repository root is the only env file the native stack needs; `manage.py` sets `DJANGO_READ_DOT_ENV_FILE=True` when it exists. OS environment variables take precedence over `.env` values.
 
@@ -14,8 +14,8 @@ _Generated: 2026-12-01T16:31:54Z_
 
 | Variable | Type | Default | In `.env.example` | Read at |
 | --- | --- | --- | --- | --- |
-| `ALERTS_ENABLE_SMS` | `bool` | `False` | yes | base.py:871 |
-| `ALERT_NOTIFY_EMAILS` | `list` | `[]` | yes | base.py:875 |
+| `ALERTS_ENABLE_SMS` | `bool` | `False` | yes | base.py:878 |
+| `ALERT_NOTIFY_EMAILS` | `list` | `[]` | yes | base.py:882 |
 | `ARTIFACT_LOCAL_CACHE_ROOT` | `str` | `str(BASE_DIR)` | **no** | base.py:524 |
 | `ARTIFACT_S3_ACCESS_KEY_ID` | `str` | `''` | yes | base.py:527 |
 | `ARTIFACT_S3_ADDRESSING_STYLE` | `str` | `'path'` | yes | base.py:530 |
@@ -47,22 +47,22 @@ _Generated: 2026-12-01T16:31:54Z_
 | `DB_TCP_KEEPALIVE_COUNT` | `int` | `3` | yes | base.py:177 |
 | `DB_TCP_KEEPALIVE_IDLE_SECONDS` | `int` | `30` | yes | base.py:175 |
 | `DB_TCP_KEEPALIVE_INTERVAL_SECONDS` | `int` | `10` | yes | base.py:176 |
-| `DEFAULT_FROM_EMAIL` | `str` | `'noreply@armillary.local'` | yes | base.py:817 |
+| `DEFAULT_FROM_EMAIL` | `str` | `'noreply@armillary.local'` | yes | base.py:824 |
 | `DJANGO_ALLOWED_HOSTS` | `list` | `['localhost', '0.0.0.0', '127.0.0.1', '192.168.31.30']` | yes | local.py:9 |
 | `DJANGO_DEBUG` | `bool` | `False` | yes | base.py:45 |
 | `DJANGO_EMAIL_BACKEND` | `str` | `'django.core.mail.backends.console.EmailBackend'` | yes | local.py:17 |
 | `DJANGO_READ_DOT_ENV_FILE` | `bool` | `False` | yes | base.py:33 |
 | `DJANGO_SECRET_KEY` | `str` | `'django-insecure-local-secret-key'` | yes | local.py:7 |
-| `DJANGO_VITE_DEV_MODE` | `bool` | `False` | yes | base.py:854 |
-| `DJANGO_VITE_DEV_SERVER_HOST` | `str` | `'localhost'` | yes | base.py:858 |
-| `DJANGO_VITE_DEV_SERVER_PORT` | `int` | `5173` | yes | base.py:859 |
+| `DJANGO_VITE_DEV_MODE` | `bool` | `False` | yes | base.py:861 |
+| `DJANGO_VITE_DEV_SERVER_HOST` | `str` | `'localhost'` | yes | base.py:865 |
+| `DJANGO_VITE_DEV_SERVER_PORT` | `int` | `5173` | yes | base.py:866 |
 | `DQ_PREFETCH_CHUNK_ASSETS` | `int` | `25` | **no** | base.py:535 |
-| `EMAIL_BACKEND` | `str` | `'django.core.mail.backends.console.EmailBackend'` | yes | base.py:813 |
-| `EMAIL_HOST` | `str` | `'localhost'` | yes | base.py:838 |
-| `EMAIL_HOST_PASSWORD` | `str` | `''` | yes | base.py:842 |
-| `EMAIL_HOST_USER` | `str` | `''` | yes | base.py:841 |
-| `EMAIL_PORT` | `str` | `587` | yes | base.py:839 |
-| `EMAIL_USE_TLS` | `bool` | `True` | yes | base.py:840 |
+| `EMAIL_BACKEND` | `str` | `'django.core.mail.backends.console.EmailBackend'` | yes | base.py:820 |
+| `EMAIL_HOST` | `str` | `'localhost'` | yes | base.py:845 |
+| `EMAIL_HOST_PASSWORD` | `str` | `''` | yes | base.py:849 |
+| `EMAIL_HOST_USER` | `str` | `''` | yes | base.py:848 |
+| `EMAIL_PORT` | `str` | `587` | yes | base.py:846 |
+| `EMAIL_USE_TLS` | `bool` | `True` | yes | base.py:847 |
 | `ETF_BENCHMARK_CODE` | `str` | `'H00905.CSI'` | **no** | base.py:475 |
 | `ETF_COMMISSION_RATE` | `float` | `0.0003` | **no** | base.py:505 |
 | `ETF_DEDUP_TRACK_INDEX` | `bool` | `True` | **no** | base.py:438 |
@@ -112,8 +112,8 @@ _Generated: 2026-12-01T16:31:54Z_
 | `PREDICTION_MIN_COVERAGE_RATIO` | `float` | `0.9` | yes | base.py:584 |
 | `PREDICTION_RECONCILE_LOOKBACK_TRADING_DAYS` | `int` | `5` | yes | base.py:567 |
 | `PREDICTION_RECONCILE_MAX_ASSETS_PER_RUN` | `int` | `250` | yes | base.py:574 |
-| `REDIS_URL` | `str` | `'redis://localhost:6379/1'` | yes | base.py:784, base.py:806 |
-| `SMS_WEBHOOK_URL` | `str` | `''` | yes | base.py:872 |
+| `REDIS_URL` | `str` | `'redis://localhost:6379/1'` | yes | base.py:791, base.py:813 |
+| `SMS_WEBHOOK_URL` | `str` | `''` | yes | base.py:879 |
 | `STOCK_FRESHNESS_CACHE_SECONDS` | `int` | `900` | yes | base.py:589 |
 | `TUSHARE_TOKEN` | `str` | `None` | yes | base.py:38 |
 
