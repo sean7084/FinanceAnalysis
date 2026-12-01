@@ -6,7 +6,7 @@
 
 # Environment Variable Reference
 
-_Generated: 2026-11-19T16:32:41Z_
+_Generated: 2026-12-01T16:31:54Z_
 
 `.env` at the repository root is the only env file the native stack needs; `manage.py` sets `DJANGO_READ_DOT_ENV_FILE=True` when it exists. OS environment variables take precedence over `.env` values.
 
@@ -14,8 +14,8 @@ _Generated: 2026-11-19T16:32:41Z_
 
 | Variable | Type | Default | In `.env.example` | Read at |
 | --- | --- | --- | --- | --- |
-| `ALERTS_ENABLE_SMS` | `bool` | `False` | yes | base.py:860 |
-| `ALERT_NOTIFY_EMAILS` | `list` | `[]` | yes | base.py:864 |
+| `ALERTS_ENABLE_SMS` | `bool` | `False` | yes | base.py:871 |
+| `ALERT_NOTIFY_EMAILS` | `list` | `[]` | yes | base.py:875 |
 | `ARTIFACT_LOCAL_CACHE_ROOT` | `str` | `str(BASE_DIR)` | **no** | base.py:524 |
 | `ARTIFACT_S3_ACCESS_KEY_ID` | `str` | `''` | yes | base.py:527 |
 | `ARTIFACT_S3_ADDRESSING_STYLE` | `str` | `'path'` | yes | base.py:530 |
@@ -27,11 +27,11 @@ _Generated: 2026-11-19T16:32:41Z_
 | `BACKTEST_PAYLOAD_CACHE_SECONDS` | `int` | `3600` | yes | base.py:542 |
 | `BACKTEST_STALE_TASK_MAX_AGE_SECONDS` | `int` | `2400` | yes | base.py:538 |
 | `CAPITAL_FLOW_DAILY_SYNC_LOOKBACK_DAYS` | `int` | `20` | yes | base.py:411 |
-| `CATCHUP_CROSS_SECTION_MIN_RATIO` | `float` | `0.5` | yes | base.py:600 |
-| `CATCHUP_LOCK_SECONDS` | `int` | `1500` | yes | base.py:593 |
-| `CATCHUP_LOOKBACK_TRADING_DAYS` | `int` | `60` | yes | base.py:587 |
-| `CATCHUP_MAX_CALLS_PER_RUN` | `int` | `200` | yes | base.py:588 |
-| `CATCHUP_MAX_SECONDS_PER_RUN` | `int` | `900` | yes | base.py:589 |
+| `CATCHUP_CROSS_SECTION_MIN_RATIO` | `float` | `0.5` | yes | base.py:611 |
+| `CATCHUP_LOCK_SECONDS` | `int` | `1500` | yes | base.py:604 |
+| `CATCHUP_LOOKBACK_TRADING_DAYS` | `int` | `60` | yes | base.py:598 |
+| `CATCHUP_MAX_CALLS_PER_RUN` | `int` | `200` | yes | base.py:599 |
+| `CATCHUP_MAX_SECONDS_PER_RUN` | `int` | `900` | yes | base.py:600 |
 | `CELERY_BROKER_URL` | `str` | `'redis://localhost:6379/0'` | yes | base.py:235 |
 | `CELERY_REDIS_BACKEND_HEALTH_CHECK_INTERVAL` | `int` | `25` | yes | base.py:263 |
 | `CELERY_REDIS_RETRY_ON_TIMEOUT` | `bool` | `True` | yes | base.py:266 |
@@ -47,22 +47,22 @@ _Generated: 2026-11-19T16:32:41Z_
 | `DB_TCP_KEEPALIVE_COUNT` | `int` | `3` | yes | base.py:177 |
 | `DB_TCP_KEEPALIVE_IDLE_SECONDS` | `int` | `30` | yes | base.py:175 |
 | `DB_TCP_KEEPALIVE_INTERVAL_SECONDS` | `int` | `10` | yes | base.py:176 |
-| `DEFAULT_FROM_EMAIL` | `str` | `'noreply@armillary.local'` | yes | base.py:806 |
+| `DEFAULT_FROM_EMAIL` | `str` | `'noreply@armillary.local'` | yes | base.py:817 |
 | `DJANGO_ALLOWED_HOSTS` | `list` | `['localhost', '0.0.0.0', '127.0.0.1', '192.168.31.30']` | yes | local.py:9 |
 | `DJANGO_DEBUG` | `bool` | `False` | yes | base.py:45 |
 | `DJANGO_EMAIL_BACKEND` | `str` | `'django.core.mail.backends.console.EmailBackend'` | yes | local.py:17 |
 | `DJANGO_READ_DOT_ENV_FILE` | `bool` | `False` | yes | base.py:33 |
 | `DJANGO_SECRET_KEY` | `str` | `'django-insecure-local-secret-key'` | yes | local.py:7 |
-| `DJANGO_VITE_DEV_MODE` | `bool` | `False` | yes | base.py:843 |
-| `DJANGO_VITE_DEV_SERVER_HOST` | `str` | `'localhost'` | yes | base.py:847 |
-| `DJANGO_VITE_DEV_SERVER_PORT` | `int` | `5173` | yes | base.py:848 |
+| `DJANGO_VITE_DEV_MODE` | `bool` | `False` | yes | base.py:854 |
+| `DJANGO_VITE_DEV_SERVER_HOST` | `str` | `'localhost'` | yes | base.py:858 |
+| `DJANGO_VITE_DEV_SERVER_PORT` | `int` | `5173` | yes | base.py:859 |
 | `DQ_PREFETCH_CHUNK_ASSETS` | `int` | `25` | **no** | base.py:535 |
-| `EMAIL_BACKEND` | `str` | `'django.core.mail.backends.console.EmailBackend'` | yes | base.py:802 |
-| `EMAIL_HOST` | `str` | `'localhost'` | yes | base.py:827 |
-| `EMAIL_HOST_PASSWORD` | `str` | `''` | yes | base.py:831 |
-| `EMAIL_HOST_USER` | `str` | `''` | yes | base.py:830 |
-| `EMAIL_PORT` | `str` | `587` | yes | base.py:828 |
-| `EMAIL_USE_TLS` | `bool` | `True` | yes | base.py:829 |
+| `EMAIL_BACKEND` | `str` | `'django.core.mail.backends.console.EmailBackend'` | yes | base.py:813 |
+| `EMAIL_HOST` | `str` | `'localhost'` | yes | base.py:838 |
+| `EMAIL_HOST_PASSWORD` | `str` | `''` | yes | base.py:842 |
+| `EMAIL_HOST_USER` | `str` | `''` | yes | base.py:841 |
+| `EMAIL_PORT` | `str` | `587` | yes | base.py:839 |
+| `EMAIL_USE_TLS` | `bool` | `True` | yes | base.py:840 |
 | `ETF_BENCHMARK_CODE` | `str` | `'H00905.CSI'` | **no** | base.py:475 |
 | `ETF_COMMISSION_RATE` | `float` | `0.0003` | **no** | base.py:505 |
 | `ETF_DEDUP_TRACK_INDEX` | `bool` | `True` | **no** | base.py:438 |
@@ -109,10 +109,12 @@ _Generated: 2026-11-19T16:32:41Z_
 | `MACRO_YIELD_BACKFILL_RETRY_SLEEP_SECONDS` | `float` | `65.0` | yes | base.py:409 |
 | `MACRO_YIELD_BACKFILL_WINDOW_MONTHS` | `int` | `36` | yes | base.py:407 |
 | `PREDICTION_GENERATION_LOCK_SECONDS` | `int` | `120` | yes | base.py:578 |
+| `PREDICTION_MIN_COVERAGE_RATIO` | `float` | `0.9` | yes | base.py:584 |
 | `PREDICTION_RECONCILE_LOOKBACK_TRADING_DAYS` | `int` | `5` | yes | base.py:567 |
 | `PREDICTION_RECONCILE_MAX_ASSETS_PER_RUN` | `int` | `250` | yes | base.py:574 |
-| `REDIS_URL` | `str` | `'redis://localhost:6379/1'` | yes | base.py:773, base.py:795 |
-| `SMS_WEBHOOK_URL` | `str` | `''` | yes | base.py:861 |
+| `REDIS_URL` | `str` | `'redis://localhost:6379/1'` | yes | base.py:784, base.py:806 |
+| `SMS_WEBHOOK_URL` | `str` | `''` | yes | base.py:872 |
+| `STOCK_FRESHNESS_CACHE_SECONDS` | `int` | `900` | yes | base.py:589 |
 | `TUSHARE_TOKEN` | `str` | `None` | yes | base.py:38 |
 
 **20** variables are env-overridable but absent from `.env.example`: `ARTIFACT_LOCAL_CACHE_ROOT`, `DQ_PREFETCH_CHUNK_ASSETS`, `ETF_BENCHMARK_CODE`, `ETF_COMMISSION_RATE`, `ETF_DEDUP_TRACK_INDEX`, `ETF_DEFENSIVE_ASSET`, `ETF_LABEL_HORIZON_DAYS`, `ETF_LIQUIDITY_FLOOR_MULTIPLE`, `ETF_MAX_CONCURRENT_BACKTESTS`, `ETF_MAX_PER_CATEGORY`, `ETF_MAX_POSITIONS`, `ETF_MIN_AVG_AMOUNT_YUAN`, `ETF_MIN_COMMISSION`, `ETF_MIN_LISTING_AGE_DAYS`, `ETF_SECONDARY_BENCHMARK_CODES`, `ETF_SLIPPAGE`, `ETF_SYNC_MAX_RETRIES`, `ETF_SYNC_REQUEST_SLEEP_SECONDS`, `ETF_SYNC_RETRY_SLEEP_SECONDS`, `ETF_WEIGHTING`. They all have defaults, so nothing breaks -- but they cannot be discovered from the example file.
