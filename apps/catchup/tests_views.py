@@ -142,10 +142,18 @@ class BackfillApiTests(TestCase):
         ])
 
     def survey(self, *, closed=True):
-        """The gaps endpoint as the page calls it, pinned to the fixture date."""
+        """The gaps endpoint as the page calls it, pinned to the fixture date.
+
+        The view no longer injects ``as_of`` into ``survey_gaps`` -- an injected
+        instant is never cached, and the page-load path must be -- so the service
+        clock is pinned here as well, or the cached survey would be built for the
+        real today against a fixture calendar that ends at ``AS_OF``.
+        """
         closed_patch = patch('apps.catchup.service.session_has_closed',
                              return_value=closed)
-        with patch('apps.catchup.views.session_today', return_value=AS_OF), closed_patch:
+        with patch('apps.catchup.views.session_today', return_value=AS_OF), \
+                patch('apps.catchup.service.session_today', return_value=AS_OF), \
+                closed_patch:
             return self.client.get(GAPS_URL)
 
     def entries_by_series(self, response):
@@ -251,12 +259,38 @@ class BackfillApiTests(TestCase):
         cache.set(service.LOCK_KEY, 'beat', 600)
 
         with patch.object(service, 'cache') as service_cache:
+            service_cache.get.return_value = None
             self.survey()
 
+        # The survey now writes its own payload cache; the lock must never be the
+        # key it touches. Taking it is ``add``, releasing it is ``delete``, and a
+        # ``set`` on LOCK_KEY would refresh a lock this function does not own.
         service_cache.add.assert_not_called()
-        service_cache.set.assert_not_called()
         service_cache.delete.assert_not_called()
+        for cache_set in service_cache.set.call_args_list:
+            self.assertNotEqual(cache_set.args[0], service.LOCK_KEY)
         self.assertEqual(cache.get(service.LOCK_KEY), 'beat')
+
+    def test_the_lock_holder_is_read_live_outside_the_cached_payload(self):
+        self.seed_healthy()
+        first = self.survey()
+        self.assertIsNone(first.json()['lock_holder'])
+
+        # Warm the survey cache, then change the things that must not be cached:
+        # the data (a new hole the cached payload cannot see) and the lock (a pass
+        # that started after the payload was built). The page reads the holder on
+        # every request, so neither direction of the lock can be misreported.
+        BenchmarkIndexDaily.objects.filter(trade_date=OPEN_DAYS[2]).delete()
+        cache.set(service.LOCK_KEY, 'beat', 600)
+
+        second = self.survey()
+        self.assertEqual(second.json()['lock_holder'], 'beat')
+        self.assertEqual(self.entries_by_series(second)['benchmark_index']['outcome'],
+                         CatchUpRun.Outcome.NO_GAP)
+
+        cache.delete(service.LOCK_KEY)
+        third = self.survey()
+        self.assertIsNone(third.json()['lock_holder'])
 
     def test_gaps_skips_the_still_trading_session(self):
         self.seed_healthy()
@@ -312,6 +346,111 @@ class BackfillApiTests(TestCase):
         entries = service.survey_gaps(as_of=AS_OF, series=['benchmark_index'])
 
         self.assertEqual([entry['series'] for entry in entries], ['benchmark_index'])
+
+    def test_the_full_survey_is_cached_and_refresh_bypasses_the_read(self):
+        self.seed_healthy()
+        with patch('apps.catchup.service.session_today', return_value=AS_OF):
+            fresh = service.survey_gaps()
+
+            # A cached page load keeps serving the verdicts it built ...
+            BenchmarkIndexDaily.objects.filter(trade_date=OPEN_DAYS[2]).delete()
+            cached = service.survey_gaps()
+            # ... and ``refresh`` is the caller's way past the cache.
+            refreshed = service.survey_gaps(refresh=True)
+
+        self.assertEqual(cached, fresh)
+        self.assertEqual(
+            {entry['series']: entry for entry in cached}['benchmark_index']['outcome'],
+            CatchUpRun.Outcome.NO_GAP)
+        self.assertEqual(
+            {entry['series']: entry for entry in refreshed}['benchmark_index']['outcome'],
+            CatchUpRun.Outcome.PARTIAL)
+        self.assertIsNotNone(cache.get(service.SURVEY_CACHE_KEY))
+
+    @override_settings(CATCHUP_SURVEY_CACHE_SECONDS=123)
+    def test_the_survey_cache_ttl_comes_from_the_setting(self):
+        self.seed_healthy()
+        with patch('apps.catchup.service.session_today', return_value=AS_OF), \
+                patch.object(service, 'cache') as service_cache:
+            service_cache.get.return_value = None
+            survey = service.survey_gaps()
+
+        service_cache.set.assert_called_once()
+        key, payload, ttl = service_cache.set.call_args.args
+        self.assertEqual(key, service.SURVEY_CACHE_KEY)
+        self.assertEqual(payload, survey)
+        self.assertEqual(ttl, 123)
+
+    def test_an_injected_as_of_is_never_written_to_the_cache(self):
+        self.seed_healthy()
+
+        # A payload built for a simulated clock must never be handed to a page
+        # asking about today; that is why the view injects no ``as_of`` at all.
+        service.survey_gaps(as_of=AS_OF, refresh=True)
+
+        self.assertIsNone(cache.get(service.SURVEY_CACHE_KEY))
+
+    def test_a_narrowed_survey_is_never_cached(self):
+        self.seed_healthy()
+        with patch('apps.catchup.service.session_today', return_value=AS_OF):
+            service.survey_gaps(series=['benchmark_index'], refresh=True)
+
+        # A subset under the full-survey key would render as a complete registry.
+        self.assertIsNone(cache.get(service.SURVEY_CACHE_KEY))
+
+    def test_a_raising_detector_is_isolated_to_its_own_verdict(self):
+        self.seed_healthy()
+        real_detect = service._detect
+
+        def fail_one(descriptor, ctx, memo):
+            if descriptor.name == 'benchmark_index':
+                raise RuntimeError('boom ' * 400)
+            return real_detect(descriptor, ctx, memo)
+
+        with patch('apps.catchup.views.session_today', return_value=AS_OF), \
+                patch('apps.catchup.service.session_today', return_value=AS_OF), \
+                patch('apps.catchup.service.session_has_closed', return_value=True), \
+                patch.object(service, '_detect', side_effect=fail_one), \
+                self.assertLogs('apps.catchup.service', level='WARNING') as logs:
+            response = self.client.get(GAPS_URL)
+
+        self.assertEqual(response.status_code, 200)
+        entries = self.entries_by_series(response)
+        failed = entries['benchmark_index']
+        self.assertEqual(failed['outcome'], service.SURVEY_PROBE_FAILED)
+        self.assertIsNone(failed['units_remaining'])
+        self.assertTrue(failed['detail'].startswith('RuntimeError: boom'))
+        self.assertEqual(len(failed['detail']), service.ERROR_DETAIL_LIMIT)
+        # The other verdicts survive: one bad probe must not hide the page.
+        others = [entry for name, entry in entries.items() if name != 'benchmark_index']
+        self.assertTrue(others)
+        for entry in others:
+            self.assertEqual(entry['outcome'], CatchUpRun.Outcome.NO_GAP)
+        warnings = [record for record in logs.records
+                    if 'benchmark_index' in record.getMessage()]
+        self.assertEqual(len(warnings), 1)
+
+    def test_a_failed_calendar_probe_marks_downstream_verdicts_unreliable(self):
+        self.seed_healthy()
+        real_detect = service._detect
+
+        def fail_calendar(descriptor, ctx, memo):
+            if descriptor.name == registry.CALENDAR_SERIES:
+                raise RuntimeError('calendar unavailable')
+            return real_detect(descriptor, ctx, memo)
+
+        with patch('apps.catchup.service.session_today', return_value=AS_OF), \
+                patch.object(service, '_detect', side_effect=fail_calendar), \
+                self.assertLogs('apps.catchup.service', level='WARNING'):
+            entries = {entry['series']: entry for entry in service.survey_gaps()}
+
+        self.assertEqual(entries[registry.CALENDAR_SERIES]['outcome'],
+                         service.SURVEY_PROBE_FAILED)
+        for name, entry in entries.items():
+            if name == registry.CALENDAR_SERIES:
+                continue
+            self.assertTrue(
+                entry['detail'].startswith(service.CALENDAR_INCOMPLETE_PREFIX))
 
     # --- the trigger -------------------------------------------------------
 

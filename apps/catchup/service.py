@@ -55,6 +55,25 @@ SURVEY_TRIGGER = 'survey'
 # trustworthy as the ones taken against a complete calendar.
 CALENDAR_INCOMPLETE_PREFIX = 'calendar incomplete, verdict unreliable: '
 
+# One key, one survey payload. The page-load ``gaps/`` action runs the OHLCV
+# cross-section detector over a 60-session window, and ``markets_ohlcv.date`` has no
+# index beyond the ``(asset, date)`` uniqueness pair, so that leg is a large scan.
+# 60 s keeps a reload burst from paying it repeatedly while leaving a verdict at
+# most a minute behind a repair. The repair lock is deliberately not in this
+# payload -- see ``CatchUpRunViewSet.gaps``.
+SURVEY_CACHE_KEY = 'catchup_survey_gaps'
+DEFAULT_SURVEY_CACHE_SECONDS = 60
+
+# Survey-only outcome for a detector that raised. Deliberately not a
+# ``CatchUpRun.Outcome``: the survey writes no row, so there is nothing for the
+# choice list to validate, and no repair ever reports it.
+SURVEY_PROBE_FAILED = 'PROBE_FAILED'
+
+# Longest detector error kept in an entry detail. ``_repair_series`` already bounds
+# a failed repair's detail at the same width, so an entry and its audit row truncate
+# identically.
+ERROR_DETAIL_LIMIT = 1000
+
 
 class _StopCatchUp(Exception):
     """Raised internally to abandon the rest of this run.
@@ -182,7 +201,7 @@ def _selected(descriptor, series):
     return not series or descriptor.name in set(series)
 
 
-def survey_gaps(*, as_of=None, series=None):
+def survey_gaps(*, as_of=None, series=None, refresh=False):
     """Every selected series' detector verdict, taken without repairing anything.
 
     ``run_catch_up(dry_run=True)`` looks like a survey and is not one. It takes
@@ -193,10 +212,45 @@ def survey_gaps(*, as_of=None, series=None):
     two-phase shape of ``run_catch_up`` (calendar first, then open dates) and
     stops before the budget, the repairs and the audit rows.
 
-    Zero provider calls and zero writes: the result is a property of the database
-    being read, not an action taken on it.
+    The full survey is memoised under ``SURVEY_CACHE_KEY`` for
+    ``CATCHUP_SURVEY_CACHE_SECONDS`` because ``gaps/`` is a page-load path and the
+    OHLCV leg aggregates a 60-session window by date, which the ``(asset, date)``
+    index cannot serve. ``refresh=True`` bypasses the cache read but still writes,
+    so a caller forcing a fresh look leaves the next page load the same answer. An
+    injected ``as_of`` and a narrowed ``series`` are never cached: a payload built
+    for a simulated clock, or for part of the registry, must not be served to a
+    page asking about all of today. The repair lock is never part of the payload;
+    the view reads it on every request.
+
+    Each descriptor is isolated: a detector that raises yields a ``PROBE_FAILED``
+    entry for that series alone, because one series whose prerequisites are absent
+    -- e.g. ``detect_prediction_gap`` on a database with no PIT membership history
+    -- must not hide the other verdicts this function exists to show.
+
+    Zero provider calls and zero database writes: the result is a property of the
+    database being read, not an action taken on it.
     """
+    injected = as_of is not None
     as_of = as_of or session_today()
+    cacheable = not injected and not series
+    if cacheable and not refresh:
+        cached = cache.get(SURVEY_CACHE_KEY)
+        if cached is not None:
+            return cached
+    survey = _survey(as_of, series)
+    if cacheable:
+        ttl = _survey_cache_seconds()
+        if ttl > 0:
+            cache.set(SURVEY_CACHE_KEY, survey, ttl)
+    return survey
+
+
+def _survey_cache_seconds():
+    return max(int(getattr(settings, 'CATCHUP_SURVEY_CACHE_SECONDS',
+                           DEFAULT_SURVEY_CACHE_SECONDS) or 0), 0)
+
+
+def _survey(as_of, series):
     ctx = CatchUpContext(
         as_of=as_of, open_dates=(), window_start=calendar_scan_start(as_of),
         dry_run=True, trigger=SURVEY_TRIGGER,
@@ -206,9 +260,15 @@ def survey_gaps(*, as_of=None, series=None):
     calendar = registry.BY_NAME[registry.CALENDAR_SERIES]
     calendar_incomplete = False
     if _selected(calendar, series):
-        gap = _detect(calendar, ctx, memo)
-        calendar_incomplete = not gap.is_empty
-        survey.append(_survey_entry(calendar, ctx, gap))
+        gap, error = _probe(calendar, ctx, memo)
+        if error is not None:
+            # An unanswerable calendar is as unverified as an incomplete one: the
+            # downstream verdicts scan dates this function could not confirm.
+            calendar_incomplete = True
+            survey.append(_failed_survey_entry(calendar, error))
+        else:
+            calendar_incomplete = not gap.is_empty
+            survey.append(_survey_entry(calendar, ctx, gap))
     ctx = _with_open_dates(ctx)
     if not ctx.open_dates:
         logger.warning('no open trading dates up to %s; downstream verdicts cannot '
@@ -216,11 +276,30 @@ def survey_gaps(*, as_of=None, series=None):
     for descriptor in registry.ordered(series):
         if descriptor.name == registry.CALENDAR_SERIES:
             continue
-        entry = _survey_entry(descriptor, ctx, _detect(descriptor, ctx, memo))
+        gap, error = _probe(descriptor, ctx, memo)
+        entry = (_failed_survey_entry(descriptor, error) if error is not None
+                 else _survey_entry(descriptor, ctx, gap))
         if calendar_incomplete:
             entry['detail'] = f'{CALENDAR_INCOMPLETE_PREFIX}{entry["detail"]}'
         survey.append(entry)
     return survey
+
+
+def _probe(descriptor, ctx, memo):
+    """The detector's verdict, or ``(None, exc)`` when it raised.
+
+    One series must not take the survey down with it: the page exists to show which
+    series are repairable, and a probe whose prerequisites are missing (e.g. PIT
+    membership history on a fresh database) is exactly one of the answers it should
+    render. ``BaseException`` is deliberately not caught -- an interrupt is an
+    operator action, not a verdict, and swallowing it would keep the survey running
+    through a shutdown.
+    """
+    try:
+        return _detect(descriptor, ctx, memo), None
+    except Exception as exc:  # noqa: BLE001 - one verdict, not the whole survey
+        logger.warning('Catch-up survey probe for %s failed: %s', descriptor.name, exc)
+        return None, exc
 
 
 def _survey_entry(descriptor, ctx, gap):
@@ -258,6 +337,27 @@ def _survey_entry(descriptor, ctx, gap):
         'units_remaining': units_remaining,
         'estimated_calls': estimated_calls,
         'detail': detail,
+    }
+
+
+def _failed_survey_entry(descriptor, exc):
+    """The entry for a detector that raised: unknown, not healthy and not a gap.
+
+    ``units_remaining`` is ``None`` rather than zero because the probe could not
+    count anything; a page that rendered 0 would be claiming completeness from an
+    exception. ``estimated_calls`` stays 0: a failed probe costs no provider calls.
+    """
+    return {
+        'series': descriptor.name,
+        'priority': descriptor.priority,
+        'layer': descriptor.layer,
+        'depends_on': list(descriptor.depends_on),
+        'outcome': SURVEY_PROBE_FAILED,
+        'gap_start': None,
+        'gap_end': None,
+        'units_remaining': None,
+        'estimated_calls': 0,
+        'detail': f'{type(exc).__name__}: {exc}'[:ERROR_DETAIL_LIMIT],
     }
 
 
@@ -353,7 +453,7 @@ def _repair_series(descriptor, ctx, budget, memo):
             units_done=0, units_remaining=gap.unit_count, estimated_calls_spent=0,
             outcome=CatchUpRun.Outcome.FAILED,
             cause=CatchUpRun.Cause.THROTTLED if throttled else '',
-            detail=f'{type(exc).__name__}: {exc}'[:1000]))
+            detail=f'{type(exc).__name__}: {exc}'[:ERROR_DETAIL_LIMIT]))
         if throttled:
             raise _StopCatchUp(row)
         return row

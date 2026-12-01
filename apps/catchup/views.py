@@ -71,16 +71,26 @@ class CatchUpRunViewSet(viewsets.ReadOnlyModelViewSet):
     def gaps(self, request):
         """Every series' current verdict, plus the holder of the repair lock.
 
-        ``lock_holder`` is read, never probed by taking and releasing the lock: an
-        acquire/release pair would briefly block the hourly beat, and a survey
-        that skipped while a pass ran would be answering "no gaps" by omission.
+        Each entry in ``domains`` carries exactly ten keys: ``series``,
+        ``priority``, ``layer``, ``depends_on``, ``outcome``, ``gap_start``,
+        ``gap_end``, ``units_remaining``, ``estimated_calls`` and ``detail``.
+        ``outcome`` is ``NO_GAP``, ``PARTIAL``, or ``PROBE_FAILED`` -- the last
+        with ``units_remaining`` ``null`` -- when that series' detector raised and
+        the entry reports the error instead of a verdict.
+
+        ``lock_holder`` is read here on every request, outside the payload
+        ``service.survey_gaps`` memoises: a cached holder would let the page claim
+        a pass is running after it finished. It is read, never probed by taking
+        and releasing the lock: an acquire/release pair would briefly block the
+        hourly beat, and a survey that skipped while a pass ran would be answering
+        "no gaps" by omission.
         """
         as_of = session_today()
         return Response({
             'as_of': as_of.isoformat(),
             'generated_at': timezone.now().isoformat(timespec='seconds'),
             'lock_holder': cache.get(service.LOCK_KEY),
-            'domains': service.survey_gaps(as_of=as_of),
+            'domains': service.survey_gaps(),
         })
 
     @action(detail=False, methods=['post'], url_path='trigger',
