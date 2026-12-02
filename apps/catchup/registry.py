@@ -20,6 +20,10 @@ the daily dispatcher rather than at an entry named after the series:
 * ``predictions`` -- not a watermark at all. Its beat entry fires hourly and
   self-heals, so ``last_run_at`` is never stale and would hide the very holes this
   exists to find. It uses the data-level ``coverage_gaps`` instead.
+* ``etf_features`` -- a data-level snapshot watermark, not the beat one, for the
+  same reason (beat publishes ``compute-etf-features-daily`` at cold start while
+  the snapshots can freeze). The beat name is kept only so ``classify_cause`` can
+  still separate a beat outage from a provider gap.
 """
 
 from dataclasses import dataclass, replace
@@ -52,6 +56,11 @@ class SeriesDescriptor:
     calls_per_unit: int
     beat_task_name: str | None = None
     detector_class: str = 'A'
+    # Ceiling on the calls one series may spend per run. A per-asset series with
+    # a backlog otherwise spends everything the run has (capital_flow alone took
+    # 180 of 200 calls), the loop breaks at fundamentals and the derived layer is
+    # never visited.
+    max_calls_per_run: int | None = None
 
 
 def _macro_yields_detector(ctx):
@@ -114,12 +123,14 @@ SERIES = (
         depends_on=('trading_calendar', 'ohlcv'),
         detector=detectors.detect_capital_flow_gap, repair=repairs.repair_capital_flow,
         cost_shape=COST_PER_ASSET, calls_per_unit=2, detector_class='C',
+        max_calls_per_run=40,
     ),
     SeriesDescriptor(
         name='fundamentals', priority=55, layer=LAYER_RAW,
         depends_on=('ohlcv',),
         detector=detectors.detect_fundamentals_gap, repair=repairs.repair_fundamentals,
         cost_shape=COST_PER_ASSET, calls_per_unit=3, detector_class='C',
+        max_calls_per_run=40,
     ),
     SeriesDescriptor(
         name='macro_core', priority=70, layer=LAYER_RAW, depends_on=(),
@@ -163,11 +174,13 @@ SERIES = (
     SeriesDescriptor(
         name='etf_features', priority=92, layer=LAYER_DERIVED,
         depends_on=('etf_daily', 'benchmark_index'),
-        detector=detectors.watermark_detector(
-            'etf_features', 'compute-etf-features-daily', grace_days=1, kind=KIND_REPLAY),
+        # Data-level, not the beat watermark: beat published the entry at cold
+        # start, so ``last_run_at`` stayed fresh while the snapshots froze at
+        # 2026-11-20. The beat name is kept only for ``classify_cause``.
+        detector=detectors.detect_etf_features_gap,
         repair=repairs.replay_etf_features,
         cost_shape=COST_LOCAL, calls_per_unit=0,
-        beat_task_name='compute-etf-features-daily', detector_class='B',
+        beat_task_name='compute-etf-features-daily', detector_class='A',
     ),
     SeriesDescriptor(
         name='predictions', priority=95, layer=LAYER_DERIVED,
@@ -179,6 +192,13 @@ SERIES = (
         detector=detectors.detect_prediction_gap, repair=repairs.delegate_predictions,
         cost_shape=COST_LOCAL, calls_per_unit=0,
         beat_task_name='reconcile-prediction-coverage-hourly', detector_class='A',
+    ),
+    SeriesDescriptor(
+        name='etf_rotation_signal', priority=97, layer=LAYER_DERIVED,
+        depends_on=('etf_features',),
+        detector=detectors.detect_etf_signal_gap, repair=repairs.repair_etf_signal,
+        cost_shape=COST_LOCAL, calls_per_unit=0,
+        beat_task_name='generate-etf-rotation-signal-daily', detector_class='A',
     ),
 )
 
