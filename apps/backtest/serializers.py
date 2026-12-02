@@ -53,6 +53,7 @@ class BacktestTradeSerializer(serializers.ModelSerializer):
 class BacktestRunSerializer(serializers.ModelSerializer):
     trades_count = serializers.IntegerField(source='trades.count', read_only=True)
     task_state = serializers.SerializerMethodField()
+    task_age_seconds = serializers.SerializerMethodField()
     has_stale_task_owner = serializers.SerializerMethodField()
 
     def _get_task_owner_state(self, obj):
@@ -65,6 +66,9 @@ class BacktestRunSerializer(serializers.ModelSerializer):
     def get_task_state(self, obj):
         return self._get_task_owner_state(obj)['task_state']
 
+    def get_task_age_seconds(self, obj):
+        return self._get_task_owner_state(obj)['task_age_seconds']
+
     def get_has_stale_task_owner(self, obj):
         return self._get_task_owner_state(obj)['has_stale_task_owner']
 
@@ -72,7 +76,8 @@ class BacktestRunSerializer(serializers.ModelSerializer):
         model = BacktestRun
         fields = [
             'id', 'name', 'strategy_type', 'status',
-            'pending_control_action', 'task_state', 'has_stale_task_owner',
+            'pending_control_action', 'task_state', 'task_age_seconds',
+            'has_stale_task_owner',
             'start_date', 'end_date', 'initial_capital', 'cash', 'final_value',
             'total_return', 'annualized_return', 'max_drawdown', 'sharpe_ratio',
             'win_rate', 'total_trades', 'winning_trades', 'parameters', 'report',
@@ -80,7 +85,8 @@ class BacktestRunSerializer(serializers.ModelSerializer):
             'trades_count',
         ]
         read_only_fields = [
-            'status', 'pending_control_action', 'task_state', 'has_stale_task_owner',
+            'status', 'pending_control_action', 'task_state', 'task_age_seconds',
+            'has_stale_task_owner',
             'cash', 'final_value', 'total_return', 'annualized_return',
             'max_drawdown', 'sharpe_ratio', 'win_rate', 'total_trades',
             'winning_trades', 'report', 'error_message', 'started_at', 'completed_at',
