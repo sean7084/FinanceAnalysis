@@ -6206,6 +6206,93 @@ class SignalRunLedgerTests(_PanelSeedMixin, TestCase):
         self.assertEqual(ETFRotationSignalRun.objects.count(), 0)
 
 
+class FeatureFreshnessGuardTests(_PanelSeedMixin, TestCase):
+    """The nightly chain's clock order is a convention; the guard makes it a data invariant.
+
+    Reproduces 2026-11-29: the box came back after 9.6 days down, beat published bars,
+    benchmark, features and signal in the same second, and the signal resolved a snapshot six
+    sessions behind the bars that were being written in parallel. A date *resolved* from the
+    feature table must not trail the newest ``ETFDaily`` bar; an explicit ``--date`` is a
+    replay and must always pass, because history is not a claim about today.
+    """
+
+    def _stale(self):
+        self.seed()
+        self.compute_at_pool_date()
+        # The seeded panel also carries ten forward sessions of bars, so the resolved
+        # snapshot (D) trails the newest bar (D + 10) exactly like the incident.
+        newest_bar = ETFDaily.objects.order_by('-date').values_list('date', flat=True).first()
+        self.assertEqual(newest_bar, self.days[-1])
+        self.assertGreater(newest_bar, self.pool_date)
+
+    def test_resolved_and_stale_refuses_with_feature_lag_when_the_setting_is_on(self):
+        self._stale()
+        with override_settings(ETF_SIGNAL_REQUIRE_FRESH_FEATURES=True), \
+                self.assertRaises(rotation_signals.SignalGenerationError) as caught:
+            rotation_signals.generate_rotation_signal(model_type='RULE', dry_run=True)
+
+        error = caught.exception
+        self.assertEqual(error.reason_code, 'feature_lag')
+        self.assertEqual(error.diagnostics['latest_snapshot_date'], self.pool_date.isoformat())
+        self.assertEqual(error.diagnostics['latest_bar_date'], self.days[-1].isoformat())
+        self.assertEqual(error.diagnostics['feature_lag_sessions'], 10)
+        self.assertEqual(ETFRotationSignal.objects.count(), 0)
+
+    def test_the_command_writes_one_refused_row_and_nothing_else_when_the_setting_is_on(self):
+        self._stale()
+        with override_settings(ETF_SIGNAL_REQUIRE_FRESH_FEATURES=True), \
+                self.assertRaises(CommandError):
+            call_command('generate_etf_rotation_signal', verbosity=1)
+
+        run = ETFRotationSignalRun.objects.get()
+        self.assertEqual(run.outcome, ETFRotationSignalRun.Outcome.REFUSED)
+        self.assertEqual(run.reason_code, 'feature_lag')
+        self.assertEqual(run.date, self.pool_date)
+        self.assertEqual(run.diagnostics['feature_lag_sessions'], 10)
+        self.assertEqual(ETFRotationSignal.objects.count(), 0)
+
+    def test_resolved_and_stale_only_logs_when_the_setting_is_off(self):
+        self._stale()
+        with self.assertLogs('apps.etf_rotation.signals', level='ERROR') as captured:
+            summary = rotation_signals.generate_rotation_signal(model_type='RULE')
+
+        self.assertIn(self.pool_date.isoformat(), captured.output[0])
+        self.assertIn(self.days[-1].isoformat(), captured.output[0])
+        self.assertIn('10 session(s)', captured.output[0])
+        self.assertEqual(summary['date'], self.pool_date.isoformat())
+        self.assertTrue(ETFRotationSignal.objects.filter(date=self.pool_date).exists())
+        # REFUSED keeps meaning "no signal was written", so the log-only mode writes no row.
+        self.assertFalse(ETFRotationSignalRun.objects.filter(
+            outcome=ETFRotationSignalRun.Outcome.REFUSED).exists())
+
+    def test_allow_stale_features_bypasses_both_modes(self):
+        self._stale()
+        for setting in (True, False):
+            with self.subTest(setting=setting), override_settings(
+                    ETF_SIGNAL_REQUIRE_FRESH_FEATURES=setting):
+                summary = call_command(
+                    'generate_etf_rotation_signal', allow_stale_features=True, verbosity=0)
+                self.assertEqual(summary['date'], self.pool_date.isoformat())
+        self.assertEqual(ETFRotationSignal.objects.filter(date=self.pool_date).count(), 1)
+
+    def test_an_explicit_date_never_runs_the_guard(self):
+        self._stale()
+        with override_settings(ETF_SIGNAL_REQUIRE_FRESH_FEATURES=True):
+            summary = call_command(
+                'generate_etf_rotation_signal', date=self.pool_date.isoformat(), verbosity=0)
+        self.assertEqual(summary['date'], self.pool_date.isoformat())
+        self.assertEqual(
+            ETFRotationSignalRun.objects.get().outcome, ETFRotationSignalRun.Outcome.OK)
+
+    def test_a_resolved_and_current_cross_section_never_fires(self):
+        self._stale()
+        # Once the bars the outage was missing land, the snapshot is the newest session.
+        ETFDaily.objects.filter(date__gt=self.pool_date).delete()
+        with override_settings(ETF_SIGNAL_REQUIRE_FRESH_FEATURES=True):
+            summary = rotation_signals.generate_rotation_signal(model_type='RULE', dry_run=True)
+        self.assertEqual(summary['date'], self.pool_date.isoformat())
+
+
 class FeedHealthTests(TestCase):
     """A lagging benchmark or feature run becomes a FEED_STALE row within one beat cycle."""
 

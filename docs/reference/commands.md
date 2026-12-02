@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-01T15:28:25Z_
+_Generated: 2026-12-02T01:54:45Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -14,7 +14,7 @@ Every command also accepts the standard Django options (`--version`, `-v/--verbo
 
 `<dynamic-date>` marks a default computed from the current day rather than a fixed constant. Every dynamic default derives from `timezone.localdate()` -- the Beijing calendar date, taken from Django's active timezone and never from the host clock -- so all commands share one reference today. The exact offset from that reference is not published, because it is a property of the command rather than of this sheet. Read the `Help` column for the intended semantics, or the command source for the precise expression.
 
-**65** project commands across **9** apps.
+**66** project commands across **9** apps.
 
 
 ## `apps.analytics`
@@ -232,6 +232,17 @@ Catch up on the data holes an outage left behind. Beat never replays a missed oc
 | `--json` | flag | `False` |  | Machine-readable output. |
 
 
+### `settle_beat_watermarks`
+
+Advance the last_run_at of the ETF beat entries catch-up can repair, so a cold start does not publish the overdue nightly chain in one second.
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--min-age-hours` | value | `24` |  | Settle an entry only when its last_run_at is older than this many hours. Default 24: a midday restart must not skip the coming night's chain. |
+| `--dry-run` | flag | `False` |  | Print the plan; write nothing. |
+| `--json` | flag | `False` |  | Machine-readable output. |
+
+
 ## `apps.core`
 
 
@@ -351,6 +362,7 @@ Rank the point-in-time ETF pool and write the rotation signal for one date.
 | `--momentum-lookback` | value | &mdash; |  | Momentum horizon in sessions, e.g. 60 -> mom_60d. Default: 60; the nearest stored horizon is substituted and recorded in metadata when it is absent. |
 | `--model-version` | value | &mdash; |  | Pin one READY ML artifact instead of resolving the active one. Needed to run a shadow arm without activating the model. |
 | `--dry-run` | flag | `False` |  | Score, rank, verify and report; write nothing. |
+| `--allow-stale-features` | flag | `False` |  | Rank the resolved cross-section even when it trails the newest ETFDaily bar. Only matters when --date is omitted (an explicit date is never guarded); needed once ETF_SIGNAL_REQUIRE_FRESH_FEATURES is on, a no-op while it is off. |
 
 
 ### `mark_etf_rotation_positions_daily`
