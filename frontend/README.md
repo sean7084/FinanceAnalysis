@@ -178,7 +178,7 @@ src/
     emptyValues.ts            Module-level empty DTO constants (stable identity for memos)
     format.ts                 Shared number / timestamp / path formatting for pages
   hooks/
-    useAlertsSocket.ts        WebSocket alert stream
+    useApiResource.ts         TTL cache wrapper for page data
   components/
     layout/AppShell.tsx           Chrome, grouped navigation
     layout/ParamTable.tsx         Caption + key/value table for strategy knobs
@@ -231,26 +231,15 @@ than one page.
 
 ## WebSocket alerts
 
-`hooks/useAlertsSocket.ts` connects to `/ws/alerts/` and exposes the live alert
-stream to `AlertCenterPage`.
+The backend still mounts `/ws/alerts/` (`apps/analytics/consumers.py`,
+`apps/analytics/routing.py`, `config/asgi.py`), but no supported startup path
+serves ASGI — every launcher runs `manage.py runserver`, and `daphne` is kept
+out by `scripts/check_pin_drift.py` — so the route answers 404 in practice.
+The SPA therefore no longer opens a socket: `/alerts` reads
+`/alert-events/` over REST, and `send_alert_notifications` records `FAILED`
+when no configured channel dispatched.
 
-URL resolution:
-
-```ts
-const SOCKET_URL = import.meta.env.VITE_ALERTS_WS_URL ?? defaultSocketUrl()
-```
-
-`defaultSocketUrl()` returns a Vite-proxied dev URL in development, and otherwise
-derives from `window.location` — choosing `wss:` under HTTPS and `ws:` under HTTP,
-so a production deployment behind TLS works without configuration.
-
-The socket is unauthenticated: `useAlertsSocket.ts` opens `wsUrl` with no query
-token and no session cookie, and `../config/asgi.py` mounts it without
-`AuthMiddlewareStack`, so the handshake always succeeds and every connected
-browser joins the single `alerts` group. Reconnect logic therefore belongs to the
-hook for transport reasons only — a dropped socket, not a rejected credential.
-
-Frames are JSON:
+Frames, for the day an ASGI server runs, are JSON:
 
 ```json
 {
@@ -263,8 +252,8 @@ Frames are JSON:
 }
 ```
 
-The socket is receive-only. Because alert rules are user-provisioned and the table
-starts empty, a silent stream is the expected state on a fresh database — see
+The socket is receive-only. Alert events are persisted for history at
+`/api/v1/alert-events/`, which is what `/alerts` reads — see
 [`../docs/reference/metrics.md`](../docs/reference/metrics.md).
 
 ---
@@ -312,12 +301,10 @@ Vitest with `jsdom`, setup file `src/test/setup.ts`, `@testing-library/react` pl
 | `lib/queryCache.test.ts` | Shared cache hits, invalidation by prefix and in total |
 | `pages/DashboardPage.test.tsx` | Filter application, candidate rendering |
 | `lib/api.test.ts` | HTTP transport and error handling |
-| `hooks/useAlertsSocket.test.ts` | Bare unauthenticated socket URL, reconnect backoff and give-up |
 | `pages/IndicatorBoardPage.test.tsx` | Board rendering |
 
 Tests colocate with their subject as `<Name>.test.tsx`. Page and library tests mock
-`lib/api.ts` rather than the network; the socket test replaces the `WebSocket` global
-with a fake it can drive open and closed. Neither needs a backend.
+`lib/api.ts` rather than the network. Neither needs a backend.
 
 Run the whole suite with `npm test`. There is no watch-mode script and no coverage
 configuration.
@@ -329,7 +316,6 @@ configuration.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `/api/v1` | API base; leave relative so the proxy handles it |
-| `VITE_ALERTS_WS_URL` | derived | Absolute WebSocket URL; only needed when the socket is not proxied |
 
 Vite exposes only variables prefixed `VITE_`, and they are inlined at build time —
 a change requires a rebuild, not just a restart. Set them in `frontend/.env.local`

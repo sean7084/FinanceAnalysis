@@ -8,11 +8,13 @@ whole point of the due-instant gate is what it does at 02:00.
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from io import StringIO
 from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -39,7 +41,7 @@ from apps.prediction.models_lightgbm import LightGBMPrediction
 
 from . import freshness
 from .models import AlertEvent, AlertRule, SignalEvent, TechnicalIndicator
-from .tasks import check_alert_rules
+from .tasks import alert_notification_channels, check_alert_rules
 
 BENCHMARK_CODE = 'H00905.CSI'
 
@@ -192,7 +194,8 @@ class FreshnessReportTests(FreshnessFixture):
         for entry in report['domains']:
             self.assertEqual(set(entry), {
                 'key', 'label', 'latest', 'expected', 'lag_sessions',
-                'stale_after_sessions', 'status', 'reason_code', 'detail',
+                'stale_after_sessions', 'status', 'reason_code',
+                'due_time', 'due_at', 'beat_entry', 'detail',
             })
             self.assertEqual(entry['status'], 'missing')
             self.assertEqual(entry['reason_code'], freshness.ReasonCode.MISSING_ROWS)
@@ -200,8 +203,8 @@ class FreshnessReportTests(FreshnessFixture):
 
     def test_every_domain_is_ok_when_all_watermarks_are_current(self):
         # 05:00 on the morning after ``D``: the expected session is still ``D`` and every
-        # overnight writer is due. At ``D 23:00`` the same rows read ``not_due`` -- the
-        # writers are not late yet -- which is the gate's whole purpose.
+        # overnight writer is due. (Data already stored for ``D`` also reads ``ok`` before
+        # the due instant -- see ``test_data_that_already_arrived_is_ok_before_the_due``.)
         report = self.report(_at(NEXT, 5))
 
         statuses = {entry['key']: entry['status'] for entry in report['domains']}
@@ -223,13 +226,50 @@ class FreshnessReportTests(FreshnessFixture):
         self.assertEqual(_domain(before, 'etf_signal')['status'], 'not_due')
         self.assertEqual(_domain(before, 'etf_signal')['reason_code'], '')
 
+        # The prediction domains already hold ``D``'s rows at 02:30, so they read ``ok``:
+        # the gate delays a verdict about data that is *not* on hand, never about data
+        # that is (the 1b regression -- a stored session must not render as "pending").
         later = self.report(_at(NEXT, 2, 30))
-        self.assertEqual(_domain(later, 'stock_predictions')['status'], 'not_due')
-        self.assertEqual(_domain(later, 'stock_lightgbm_predictions')['status'], 'not_due')
+        self.assertEqual(_domain(later, 'stock_predictions')['status'], 'ok')
+        self.assertEqual(_domain(later, 'stock_lightgbm_predictions')['status'], 'ok')
 
         after = self.report(_at(NEXT, 4, 10))
         self.assertEqual(_domain(after, 'etf_signal')['status'], 'stale')
         self.assertEqual(_domain(after, 'etf_signal')['reason_code'], freshness.ReasonCode.SIGNAL_LAG)
+
+    def test_data_that_already_arrived_is_ok_before_the_due_instant(self):
+        """The card must not say "waiting" about a session whose rows are stored.
+
+        Measured at 22:30 on 2026-12-02: the four ETF domains held the session's rows
+        (``latest == expected``) yet reported ``not_due`` because the gate only looked
+        at the clock. The gate exists to avoid chasing a writer that has not run yet;
+        a stored row is the opposite situation and must read ``ok``.
+        """
+        report = self.report(_at(D, 22, 30))
+
+        statuses = {entry['key']: entry['status'] for entry in report['domains']}
+        self.assertEqual(statuses, {key: 'ok' for key in freshness.DOMAIN_ORDER})
+
+        # The gate still holds where the row is genuinely absent: withhold one
+        # session's signal and the same clock reads ``not_due``, not ``ok``.
+        ETFRotationSignal.objects.update(date=date(2026, 6, 29))
+        later = self.report(_at(D, 22, 30))
+        self.assertEqual(_domain(later, 'etf_signal')['status'], 'not_due')
+
+    def test_the_payload_names_the_due_slot_instant_and_owner_entry(self):
+        report = self.report(_at(NEXT, 5))
+
+        predictions = _domain(report, 'stock_predictions')
+        self.assertEqual(predictions['due_time'], '03:00')
+        # The instant belongs to the morning after the expected session, Beijing time.
+        self.assertEqual(predictions['due_at'], '2026-07-01T03:00:00+08:00')
+        self.assertEqual(predictions['beat_entry'], 'generate-predictions-daily')
+
+        # Macro is age-based: no slot, no instant, no beat entry.
+        macro = _domain(report, 'macro')
+        self.assertIsNone(macro['due_time'])
+        self.assertIsNone(macro['due_at'])
+        self.assertIsNone(macro['beat_entry'])
 
     def test_after_the_close_the_due_instant_still_belongs_to_the_next_morning(self):
         """16:00 on a trading day: the session closed, its overnight writers have not run.
@@ -513,7 +553,11 @@ class DataStaleAlertTests(FreshnessFixture):
         )
         self.assertFalse(seeded.filter(asset__isnull=False).exists())
         self.assertFalse(seeded.filter(indicator_type__in=freshness.ETF_DOMAINS).exists())
-        self.assertTrue(all(rule.channels for rule in seeded))
+        # The channel list is exactly what this deployment configured -- empty here,
+        # because no email/SMS is set. The removed ``['websocket']`` baseline made every
+        # rule look configured while no ASGI server could deliver a single frame.
+        self.assertEqual(alert_notification_channels(), [])
+        self.assertTrue(all(rule.channels == alert_notification_channels() for rule in seeded))
 
         # Idempotent: a second poll adds nothing.
         self._run(_at(D, 23))
@@ -590,6 +634,54 @@ class DataStaleAlertTests(FreshnessFixture):
 
         self.assertIn('Triggered 0 alert events', result)
         self.assertEqual(AlertEvent.objects.count(), 1)
+
+
+class RefreshAlertChannelsCommandTests(TestCase):
+    """The seeded rules are a snapshot; this command is how a config change reaches them."""
+
+    def _seed_rules(self):
+        feed = AlertRule.objects.create(
+            asset=None, name='ETF data feed health',
+            condition_type=AlertRule.ConditionType.FEED_STALE,
+            threshold=Decimal('0'), channels=['websocket'], cooldown_minutes=60,
+        )
+        data = AlertRule.objects.create(
+            asset=None, name='Data freshness: Stock daily bars',
+            condition_type=AlertRule.ConditionType.DATA_STALE,
+            indicator_type='stock_ohlcv',
+            threshold=Decimal('0'), channels=['websocket'], cooldown_minutes=60,
+        )
+        market = Market.objects.create(code='CMDT', name='Command Test Market')
+        asset = Asset.objects.create(
+            market=market, symbol='600600', ts_code='600600.SH', name='Command Bank',
+        )
+        price = AlertRule.objects.create(
+            asset=asset, name='Operator-owned price rule',
+            condition_type=AlertRule.ConditionType.PRICE_ABOVE,
+            threshold=Decimal('10'), channels=['websocket'], cooldown_minutes=60,
+        )
+        return feed, data, price
+
+    @override_settings(ALERT_NOTIFY_EMAILS=['ops@example.com'])
+    def test_rewrites_seeded_rules_and_leaves_operator_rules_alone(self):
+        feed, data, price = self._seed_rules()
+
+        call_command('refresh_alert_channels', stdout=StringIO())
+
+        for rule in (feed, data):
+            rule.refresh_from_db()
+            self.assertEqual(rule.channels, ['email'])
+        price.refresh_from_db()
+        self.assertEqual(price.channels, ['websocket'])
+
+    @override_settings(ALERT_NOTIFY_EMAILS=[])
+    def test_dry_run_writes_nothing(self):
+        feed, _, _ = self._seed_rules()
+
+        call_command('refresh_alert_channels', '--dry-run', stdout=StringIO())
+
+        feed.refresh_from_db()
+        self.assertEqual(feed.channels, ['websocket'])
 
 
 class FreshnessEndpointTests(FreshnessFixture):

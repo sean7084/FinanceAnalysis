@@ -465,11 +465,12 @@ def _build_dashboard_summary():
 
     Querysets mirror the endpoints being replaced so the numbers do not shift:
     ``MarketContextViewSet.current`` with its list fallback,
-    ``SignalEventViewSet.recent`` at ``days=1``,
-    ``AlertEventViewSet.get_queryset``, and ``BottomCandidateViewSet.get_queryset``
-    ordering. Two deliberate differences: alert and backtest counts are true
-    ``.count()`` values rather than tallies over a capped page, so they no longer
-    silently saturate at 200 and 50.
+    ``SignalEventViewSet.recent`` at ``days=1``, and
+    ``BottomCandidateViewSet.get_queryset`` ordering. Deliberate differences: alert and
+    backtest counts are true ``.count()`` values rather than tallies over a capped page,
+    so they no longer silently saturate at 200 and 50; and ``alert_triggers`` counts
+    every event of the last day, delivered or not, because the SPA card answers "how
+    many alerts fired" -- the old "not delivered" reading was 0 by construction.
     """
     macro = (
         MarketContext.objects.filter(context_key='current', is_active=True)
@@ -497,8 +498,12 @@ def _build_dashboard_summary():
         'prediction_signals': SignalEvent.objects.filter(
             timestamp__gte=timezone.now() - timedelta(days=1)
         ).count(),
-        'alert_triggers': AlertEvent.objects.exclude(
-            status=AlertEvent.Status.SENT
+        # Every event fired in the last day, delivered or not. The old
+        # ``exclude(status=SENT)`` meant "alerts that were *not* delivered": with the
+        # websocket dead-letter never delivering, it read 0 forever and would have stayed
+        # 0 after email was configured, because a delivered alert no longer counted.
+        'alert_triggers': AlertEvent.objects.filter(
+            created_at__gte=timezone.now() - timedelta(days=1)
         ).count(),
         'completed_backtests': BacktestRun.objects.filter(
             status=BacktestRun.Status.COMPLETED

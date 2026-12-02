@@ -309,6 +309,15 @@ records `FAILED` on every trigger, with no error raised. Both email backends
 default to the console backend, so those messages are printed to the Django process
 stdout rather than delivered.
 
+To actually receive alert mail, do all three: set `ALERT_NOTIFY_EMAILS` and point
+`EMAIL_BACKEND` at `django.core.mail.backends.smtp.EmailBackend`; run
+`python manage.py refresh_alert_channels` once (the seeded `FEED_STALE` /
+`DATA_STALE` rules store their channel list at seed time, so the env change alone
+reaches nothing; `--dry-run` prints the diff first); then leave `check_alert_rules`
+on its `*/5` beat entry — the next tick delivers and marks the event `SENT`. There
+is no WebSocket channel: no startup path serves ASGI, so `/alerts` is a pure REST
+history of what dispatched.
+
 `manage.py` sets `DJANGO_READ_DOT_ENV_FILE=True` automatically when `.env`
 exists. OS environment variables take precedence over `.env` values.
 
