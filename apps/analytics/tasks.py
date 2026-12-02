@@ -1315,11 +1315,81 @@ def _latest_stale_feed_run():
     return latest_feed_stale()
 
 
+def _ensure_data_stale_rules():
+    """Seed one DATA_STALE rule per stock/macro freshness domain.
+
+    One rule per domain, not one rule for the report: cooldown is per rule, so a single
+    shared rule would silence domain B for an hour because domain A fired first. The
+    contract matches ``_ensure_feed_stale_rule`` -- create only what is missing by
+    (condition_type, indicator_type), and let the alert centre own the rules afterwards.
+
+    The ETF domains are deliberately absent: they already page through the ``FEED_STALE``
+    ledger, and a second rule for one defect is how an operator learns to mute the pager.
+    """
+    from .freshness import ALERTED_DOMAINS, DOMAIN_LABELS
+
+    for domain in ALERTED_DOMAINS:
+        if AlertRule.objects.filter(
+            condition_type=AlertRule.ConditionType.DATA_STALE,
+            indicator_type=domain,
+        ).exists():
+            continue
+        AlertRule.objects.create(
+            asset=None,
+            name=f'Data freshness: {DOMAIN_LABELS[domain]}',
+            condition_type=AlertRule.ConditionType.DATA_STALE,
+            indicator_type=domain,
+            threshold=Decimal('0'),
+            channels=alert_notification_channels(),
+            cooldown_minutes=60,
+            is_active=True,
+        )
+
+
+def _freshness_report_for_alerts():
+    """The cached report, or ``None`` when it cannot be built this cycle.
+
+    The report is a diagnostic; a failure building it must not take the ``FEED_STALE``
+    branch (and every price rule) down with it on every five-minute tick.
+    """
+    from .freshness import freshness_report
+
+    try:
+        return freshness_report()
+    except Exception:
+        logger.exception('Data freshness report failed; skipping DATA_STALE rules this cycle.')
+        return None
+
+
+def _freshness_domain(report, key):
+    for domain in report.get('domains', ()):
+        if domain.get('key') == key:
+            return domain
+    return None
+
+
+def _data_stale_message(rule, domain):
+    if domain['status'] == 'missing':
+        return (
+            f"{rule.name}: {domain['label']} has no stored rows at all "
+            f"(expected {domain['expected']}, reason {domain['reason_code']})."
+        )
+    unit = 'natural day(s)' if domain['key'] == 'macro' else 'session(s)'
+    return (
+        f"{rule.name}: {domain['label']} is {domain['lag_sessions']} {unit} behind "
+        f"{domain['expected']} (latest {domain['latest']}, threshold "
+        f"{domain['stale_after_sessions']}, reason {domain['reason_code']})."
+    )
+
+
 @shared_task
 def check_alert_rules():
     _ensure_feed_stale_rule()
+    _ensure_data_stale_rules()
     rules = AlertRule.objects.filter(is_active=True).select_related('asset')
     triggered_count = 0
+    freshness = None
+    freshness_built = False
 
     for rule in rules:
         if not _is_cooldown_passed(rule):
@@ -1340,6 +1410,36 @@ def check_alert_rules():
                     'signal_run_id': stale.pk,
                     'reason_code': stale.reason_code,
                     'diagnostics': stale.diagnostics,
+                },
+            )
+        elif rule.condition_type == AlertRule.ConditionType.DATA_STALE:
+            # Built at most once per run, and only when a DATA_STALE rule is actually
+            # eligible: the 900 s report cache bounds the cost on the */5 path.
+            if not freshness_built:
+                freshness = _freshness_report_for_alerts()
+                freshness_built = True
+            if freshness is None:
+                continue
+            domain = _freshness_domain(freshness, rule.indicator_type)
+            # ``missing`` pages as well as ``stale``: a table that stops advancing entirely
+            # (truncate, failed migration) never runs a lag check, and that total-loss case
+            # is exactly what this report exists to catch. ``reason_code`` and a ``None``
+            # ``lag_sessions`` let the two be told apart downstream.
+            if domain is None or domain['status'] not in ('stale', 'missing'):
+                continue
+            event = AlertEvent.objects.create(
+                alert_rule=rule,
+                asset=None,
+                trigger_value=domain['lag_sessions'],
+                message=_data_stale_message(rule, domain),
+                metadata={
+                    'condition_type': rule.condition_type,
+                    'domain': domain['key'],
+                    'latest': domain['latest'],
+                    'expected': domain['expected'],
+                    'lag_sessions': domain['lag_sessions'],
+                    'stale_after_sessions': domain['stale_after_sessions'],
+                    'reason_code': domain['reason_code'],
                 },
             )
         elif rule.condition_type == AlertRule.ConditionType.LIVE_DRIFT:

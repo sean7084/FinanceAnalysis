@@ -72,8 +72,12 @@ class Phase9AlertTaskTests(TestCase):
             amount=Decimal('10200000.00'),
         )
 
+    # DATA_STALE seeding is stubbed in these two tests: on this nearly empty database
+    # every freshness domain reads ``missing`` and pages, drowning out the price branch
+    # under test. The DATA_STALE branch has its own tests in ``tests_freshness``.
     @patch('apps.analytics.tasks.send_alert_notifications.delay')
-    def test_check_alert_rules_triggers_price_above(self, mock_delay):
+    @patch('apps.analytics.tasks._ensure_data_stale_rules')
+    def test_check_alert_rules_triggers_price_above(self, mock_data_rules, mock_delay):
         rule = AlertRule.objects.create(
             asset=self.asset,
             name='Price breakout',
@@ -94,7 +98,8 @@ class Phase9AlertTaskTests(TestCase):
         mock_delay.assert_called_once_with(event.id)
 
     @patch('apps.analytics.tasks.send_alert_notifications.delay')
-    def test_check_alert_rules_respects_cooldown(self, mock_delay):
+    @patch('apps.analytics.tasks._ensure_data_stale_rules')
+    def test_check_alert_rules_respects_cooldown(self, mock_data_rules, mock_delay):
         AlertRule.objects.create(
             asset=self.asset,
             name='Recent alert',
@@ -147,8 +152,11 @@ class FeedStaleAlertTests(TestCase):
             cooldown_minutes=60,
         )
 
+    # Same stub as the price tests: only the FEED_STALE branch is under test here, and
+    # the empty stock tables would otherwise page one DATA_STALE event per domain.
     @patch('apps.analytics.tasks.send_alert_notifications.delay')
-    def test_a_feed_stale_rule_without_an_asset_still_dispatches(self, mock_delay):
+    @patch('apps.analytics.tasks._ensure_data_stale_rules')
+    def test_a_feed_stale_rule_without_an_asset_still_dispatches(self, mock_data_rules, mock_delay):
         run = self._seed_stale_feed()
         rule = self._rule()
 
@@ -164,7 +172,10 @@ class FeedStaleAlertTests(TestCase):
         mock_delay.assert_called_once_with(event.id)
 
     @patch('apps.analytics.tasks.send_alert_notifications.delay')
-    def test_the_cooldown_prevents_a_second_dispatch_inside_the_window(self, mock_delay):
+    @patch('apps.analytics.tasks._ensure_data_stale_rules')
+    def test_the_cooldown_prevents_a_second_dispatch_inside_the_window(
+        self, mock_data_rules, mock_delay,
+    ):
         self._seed_stale_feed()
         self._rule()
 
