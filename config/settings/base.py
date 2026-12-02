@@ -576,6 +576,17 @@ PREDICTION_RECONCILE_MAX_ASSETS_PER_RUN = env.int('PREDICTION_RECONCILE_MAX_ASSE
 # roughly cover a pass: shorter and a polling SPA re-queues the same job, longer
 # and a pass that dies silently leaves the asset reading "generating" for minutes.
 PREDICTION_GENERATION_LOCK_SECONDS = env.int('PREDICTION_GENERATION_LOCK_SECONDS', default=120)
+# A sweep that hits its time budget writes a few rows for the date instead of none, and
+# the lag check cannot see it: the newest date is current, only most of its universe is
+# missing. apps/analytics/freshness.py flags a prediction domain whose stored share of
+# the newest date's universe falls below this. The measured truncated sweeps in
+# docs/how-to/runbook-stale-data.md are 5/498 and 68/498, two orders of magnitude away.
+PREDICTION_MIN_COVERAGE_RATIO = env.float('PREDICTION_MIN_COVERAGE_RATIO', default=0.90)
+# TTL for apps/analytics/freshness.freshness_report(). The report scans the newest
+# watermark of eleven domains, one of which sorts the whole OHLCV table (its `date`
+# column has no index), and the `*/5` check_alert_rules poll reads it. 900 s keeps that
+# scan off five of every six polls while still bounding how late a breach can page.
+STOCK_FRESHNESS_CACHE_SECONDS = env.int('STOCK_FRESHNESS_CACHE_SECONDS', default=900)
 
 # Downtime catch-up (apps/catchup). The box is shared with other workloads, so beat
 # is stopped for days at a time and never replays what it missed. LOOKBACK is
