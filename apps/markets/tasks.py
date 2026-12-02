@@ -3,6 +3,7 @@ import time
 from collections import defaultdict
 from celery import chord, shared_task
 from django.conf import settings
+from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 import pandas as pd

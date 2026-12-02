@@ -209,3 +209,24 @@ class DailyRefreshTests(TestCase):
         with override_settings(TUSHARE_TOKEN=''):
             summary = sync_recent_namechanges(date(2020, 6, 1))
         self.assertEqual(summary, {'rows_stored': 0, 'quarantined': 0, 'divergences': 0})
+
+    def test_touched_asset_rebuild_does_not_raise_nameerror(self):
+        # The rebuild loop -- and the transaction it opens -- only runs on days
+        # TuShare returns namechange records, so a broken import there stays
+        # invisible until it aborts a whole dispatcher run. Force ``touched``
+        # non-empty so the loop always executes.
+        from apps.markets.tasks import sync_recent_namechanges
+        records = [{
+            'ts_code': '600001.SH', 'name': 'ST某股', 'start_date': '20200101',
+            'ann_date': '20191228', 'change_reason': 'ST',
+        }]
+        with override_settings(TUSHARE_TOKEN='test-token'), \
+                patch('apps.markets.tasks.ts.pro_api') as pro_api, \
+                patch('apps.markets.st_history.ingest_namechange_records',
+                      return_value=(1, [], {self.asset.id})):
+            pro_api.return_value.namechange.return_value = pd.DataFrame(records)
+            summary = sync_recent_namechanges(date(2020, 6, 1))
+        self.assertEqual(summary, {'rows_stored': 1, 'quarantined': 0, 'divergences': 0})
+        # The rebuild really ran: the seeded interval has no backing raw record, so
+        # it is replaced by nothing, and the current non-ST name agrees with that.
+        self.assertEqual(AssetSTInterval.objects.filter(asset=self.asset).count(), 0)
