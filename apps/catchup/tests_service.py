@@ -126,6 +126,28 @@ class CatchUpRunLoopTests(TestCase):
         self.assertEqual(row.gap_end, OPEN_DAYS[-1])
         self.assertEqual(self.sync_mock.call_count, 1)
 
+    def test_a_failed_dispatch_is_not_recorded_as_success(self):
+        OHLCV.objects.bulk_create([
+            OHLCV(asset=asset, date=day, open=1, high=1, low=1, close=1,
+                  adj_close=1, volume=1, amount=1)
+            for asset in self.assets for day in OPEN_DAYS
+        ])
+        OHLCV.objects.filter(date__in=OPEN_DAYS[-3:]).delete()
+        self.seed_dispatcher()
+        # ``sync_daily_a_shares`` reports failure by *returning* a
+        # ``'Dispatch failed: ...'`` string, never by raising, so a repair that
+        # wrapped any return in ``_ok`` recorded a dispatch that repaired nothing as
+        # OK and left the derived layer silently stale.
+        with patch('apps.markets.tasks.sync_daily_a_shares',
+                   return_value='Dispatch failed: boom'):
+            rows = service.run_catch_up(as_of=AS_OF, max_calls=500, max_seconds=600,
+                                        series=['ohlcv'])
+        row = self.outcome_for(rows, 'ohlcv')
+        self.assertTrue(row.pk)  # `_record` persists FAILED rows, never dedupes them
+        self.assertEqual(row.outcome, CatchUpRun.Outcome.FAILED)
+        self.assertIn('Dispatch failed: boom', row.detail)
+        self.assertNotEqual(row.outcome, CatchUpRun.Outcome.OK)
+
     # --- budget ------------------------------------------------------------
 
     def test_series_budget_debits_the_parent_exactly_once_per_spend(self):

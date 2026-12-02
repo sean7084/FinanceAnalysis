@@ -29,6 +29,13 @@ MACRO_YIELDS_DENIED_KEY = 'catchup:macro_yields_entitlement_denied'
 
 PERMISSION_MARKERS = ('没有权限', '权限', 'permission', 'denied', '抱歉，您没有')
 
+# ``sync_daily_a_shares`` reports a failed dispatch by *returning* a string with
+# this prefix instead of raising: the beat task must not make Celery retry the whole
+# dispatch for what is often one transient provider call. Callers that cannot
+# tolerate a silent no-op -- the catch-up repair loop -- have to discriminate on
+# this prefix, so it is named once here rather than repeated ad hoc.
+DISPATCH_FAILED_PREFIX = 'Dispatch failed: '
+
 
 @dataclass(frozen=True)
 class RepairResult:
@@ -99,6 +106,13 @@ def repair_ohlcv(ctx, gap, budget):
     from apps.markets.tasks import sync_daily_a_shares
 
     summary = sync_daily_a_shares()
+    # A returned string is the only failure signal this dispatcher gives, so the
+    # prefix -- not an exception -- is what must stop this run from being recorded
+    # OK. Raising here lets ``service._repair_series`` record FAILED with the
+    # message; wrapping a failed dispatch in ``_ok`` is what left the derived layer
+    # silently stale behind a green run ledger.
+    if str(summary).startswith(DISPATCH_FAILED_PREFIX):
+        raise RuntimeError(str(summary))
     return _ok(str(summary)[:500], dates=gap.missing_dates)
 
 
