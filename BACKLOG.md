@@ -95,6 +95,17 @@ The purged holdout (#144) exists, **has been run** (fleet `lgb-*-2026-11-09`: 30
 | [#186](https://github.com/sean7084/FinanceAnalysis/issues/186) | `validate_data_quality.py` generator docstring still asserts the retracted two-year attribution |
 | [#187](https://github.com/sean7084/FinanceAnalysis/issues/187) | Sentiment decommission residue: a launcher that ImportErrors and docs for a deleted pipeline |
 
+## Recorded by the backfill page (PR-4) — issues not yet filed
+
+Two follow-ups from the `/backfill` work. Neither is a code-only change that can
+land without an issue of its own; they are recorded here so the reasoning that
+made them follow-ups is not lost.
+
+| Item | Why it matters | What it needs |
+|---|---|---|
+| `CREATE INDEX CONCURRENTLY` on `markets_ohlcv(date)` | `GET /catchup/runs/gaps/` (and the freshness report's OHLCV probe) aggregates a 60-session window by `date`, and the only index is the `(asset, date)` uniqueness pair — the `date`-leading scan is why the survey carries a 60 s cache and the freshness report a 900 s one | A measured `EXPLAIN (ANALYZE, BUFFERS)` before/after on the real table. That is the bar `apps/analytics/migrations/0017_remove_hot_index.py` set when it dropped the 13 GB hot index, and the 2026-11-19 storage campaign is the cautionary tale: its registered arms returned ~1.0x because they executed code the change never touched. `CONCURRENTLY` so the nightly write path is not blocked, and the index's insert cost is part of the measurement |
+| API authentication for the catch-up trigger | `POST /api/v1/catchup/runs/trigger/` is unauthenticated like the rest of the API. The server-side clamp (200 calls / 900 s), the 409 while a pass runs and the 6/hour throttle bound the damage, but an anonymous caller can still spend up to six runs × the per-run call budget of TuShare quota per hour | A project-wide authentication decision, not a one-route patch. Once one exists, the trigger is the first route that has to require it |
+
 ## Owner decisions — deployment hygiene
 
 #150 needs a runtime decision before it closes with a PR.

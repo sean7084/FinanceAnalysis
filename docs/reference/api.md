@@ -230,9 +230,11 @@ DRF's default renderer is JSON, with the browsable renderer also enabled.
 | 404 | Unknown primary key, or a route that no longer exists — including every former `/auth/` and `/users/` path |
 | 500 | Unhandled server error |
 
-With no authentication and no throttling there is no credential to reject and no
-limit to exceed, so the API returns no 401, no 403, and no 429. (Django's
-`/admin/` still enforces its own session and permission checks.)
+With no authentication there is no credential to reject and no permission to
+deny, so the API returns no 401 and no 403. (Django's `/admin/` still enforces its
+own session and permission checks.) The one throttled route is
+`POST /catchup/runs/trigger/`: it carries a scoped `6/hour` rate, so it can answer
+`429`, and it answers `409` while a backfill pass is already in flight.
 
 Validation errors:
 
@@ -266,6 +268,8 @@ response schemas are in Swagger; this is the map.
 | `/lstm-predictions/` | prediction | LSTM surface |
 | `/backtest/`, `/backtest-trades/` | backtest | Runs, lifecycle actions, comparison curves, trade detail |
 | `/etf/universe/`, `/etf/daily/`, `/etf/features/`, `/etf/signals/`, `/etf/positions/`, `/etf/backtests/` | etf_rotation | ETF rotation: fund directory, daily bars, point-in-time features, rotation signals, position legs, and a create/pause/resume/rerun/restart/delete backtest surface |
+| `/system/date-contract/`, `/system/data-limits/`, `/system/freshness/` | core | Read-only introspection: the date contract, stored-data extent and model thresholds, and the eleven-domain freshness report (cached 900 s) |
+| `/catchup/runs/`, `/catchup/series/` | catchup | Backfill audit trail (filterable, paginated), the zero-quota gap survey at `runs/gaps/`, the series registry, and the bounded `runs/trigger/` action |
 | `/developer/changelog/` | developer | Public, read-only API changelog |
 
 ### Backtest lifecycle actions
@@ -502,3 +506,104 @@ an unparseable overlay id is ignored rather than failing the request. Terminal
 statuses are cached under `BACKTEST_PAYLOAD_CACHE_SECONDS` with `status`,
 `updated_at` and the overlay ids in the key, so a write to a finished row or a
 different overlay set cannot serve a stale curve.
+
+### System freshness report
+
+`GET /api/v1/system/freshness/` answers, for eleven domains, *how far the newest
+stored watermark trails the session it should hold*. It is computed on read by
+`apps/analytics/freshness.py` — never stored — so a recovering feed goes green
+with no cleanup row — and is cached under `STOCK_FRESHNESS_CACHE_SECONDS`
+(default 900) because the stock-OHLCV probe sorts a table whose `date` column has
+no leading index and the same report feeds the `*/5` alert poll.
+
+```json
+{
+  "generated_at": "2026-10-30T16:00:00+08:00",
+  "as_of": "2026-10-30",
+  "domains": [
+    {
+      "key": "stock_ohlcv",
+      "label": "Stock daily bars",
+      "latest": "2026-10-30",
+      "expected": "2026-10-30",
+      "lag_sessions": 0,
+      "stale_after_sessions": 1,
+      "status": "ok",
+      "reason_code": "",
+      "detail": {}
+    }
+  ]
+}
+```
+
+`domains` is in a stable order (`stock_ohlcv` first, `macro` last) and carries one
+entry per domain even before its first rows exist. `status` is one of:
+
+| Status | Meaning |
+| --- | --- |
+| `ok` | The watermark is level with `expected` |
+| `stale` | `lag_sessions >= stale_after_sessions`; `reason_code` names the lag (`ohlcv_lag`, `prediction_truncated`, …) |
+| `missing` | The domain has no rows at all (`reason_code=missing_rows`) |
+| `not_due` | Level, but the writer for today's session has not had time to run yet |
+| `unknown` | The calendar could not place the dates, or a probe raised (`calendar_unknown`, `coverage_unavailable`, `probe_failed`) — never folded into `ok` |
+
+The due instant is the everyday false-positive guard: every writer for session D
+runs between 00:10 and 04:15 on D+1, so a domain's due time is anchored to the
+morning *after* its expected session. Before that instant the comparison target
+is the previous session and a current watermark reads `not_due` rather than
+`stale`. `macro` is in natural days (`detail.basis = "natural_days"`) and never
+`not_due`. The two prediction domains additionally measure the newest stored
+date's coverage of the point-in-time universe once the lag check is level, and
+report `prediction_truncated` below `PREDICTION_MIN_COVERAGE_RATIO` (default
+0.90) — a truncated sweep that a lag check cannot see. `detail` carries per-domain
+evidence: `etf_signal` includes `model_version` and the newest signal attempt
+(`last_attempt`: `date`, `signal_type`, `outcome`, `reason_code`, `message`,
+`created_at`).
+
+The report is unauthenticated like every other read. The alert side
+(`check_alert_rules`) consumes the same function, so a page and a page-out can
+never quote different verdicts.
+
+### Backfill (catch-up) surface
+
+`apps/catchup` repairs the holes a scheduler outage leaves behind. Four routes
+expose it; none of them spends TuShare quota on a read.
+
+| Route | What it answers |
+| --- | --- |
+| `GET /catchup/runs/` | The `CatchUpRun` audit trail, newest first and paginated. Filters `series`, `outcome`, `triggered_by` mirror the admin's `list_display`/`list_filter` |
+| `GET /catchup/runs/gaps/` | The live survey: one verdict per registered series, zero provider calls, zero writes |
+| `GET /catchup/series/` | The registry as data: `name`, `priority`, `layer`, `depends_on`, `cost_shape`, `calls_per_unit`, `detector_class`, `beat_task_name`, `max_calls_per_run` (not paginated) |
+| `POST /catchup/runs/trigger/` | Queue one bounded repair pass |
+
+The survey payload is
+`{as_of, generated_at, served_at, cached, lock_holder, domains}`. Each entry in
+`domains` carries exactly `series`, `priority`, `layer`, `depends_on`, `outcome`,
+`gap_start`, `gap_end`, `units_remaining`, `estimated_calls`, `detail`.
+`outcome` is `NO_GAP` (nothing due), `PARTIAL` (a repair would act on this gap) or
+`PROBE_FAILED` (the detector raised; `units_remaining` is `null`, because an
+exception is not a zero). `as_of`/`generated_at` travel inside the memoised
+payload — the whole survey is cached for `CATCHUP_SURVEY_CACHE_SECONDS` (default
+60, 0 disables) — so they describe when the verdicts were computed, never when a
+request read them; `cached` says whether this response reused that payload, and
+`served_at` is the only request-time clock. `lock_holder` (`startup`, `beat`,
+`manual`, `api` or `null`) is read live on every request, outside the cache. When
+the calendar itself cannot be verified, every downstream `detail` carries the
+`calendar incomplete, verdict unreliable: ` prefix.
+
+`POST /catchup/runs/trigger/` accepts an optional JSON body
+`{"max_calls"?: int, "max_seconds"?: int}`. The server clamps both into
+`[1, CATCHUP_MAX_CALLS_PER_RUN]` / `[1, CATCHUP_MAX_SECONDS_PER_RUN]` (200 / 900
+by default) — a caller may shrink a pass, never enlarge it — and answers:
+
+| Status | Body | When |
+| --- | --- | --- |
+| `202` | `{"task_id", "max_calls", "max_seconds"}` | Queued; the budgets are the effective ones |
+| `400` | `{"detail"}` | A non-integer budget (including `1e999`), or a body that is not a JSON object |
+| `409` | `{"detail", "lock_holder"}` | A pass is already in flight; nothing is enqueued |
+| `429` | DRF throttled body | More than six triggers per hour from one client |
+
+The residual risk is worth stating: with no authentication anywhere, anyone who
+can reach the port can spend up to six runs × the per-run call budget of TuShare
+quota per hour. The real fix is API authentication; the clamp, the 409 and the
+throttle only bound the damage.

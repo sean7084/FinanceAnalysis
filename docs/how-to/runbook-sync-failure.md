@@ -367,6 +367,8 @@ factor_scores         NO_GAP            none                             0      
 etf_features          NO_GAP            none                             0          0  unknown
 predictions           SKIPPED           2026-10-27..2026-10-30           0          4  provider_gap
                       dry run: 4 trading dates with missing stored predictions
+etf_rotation_signal   NO_GAP            none                             0          0  unknown
+                      signal current through 2026-10-30
 ```
 
 The `SKIPPED` rows here are the survey *naming* the gaps it would repair on a
@@ -378,7 +380,11 @@ very holes the survey was asked to show.
 
 A real run is bounded by a **call budget** and a **wall-clock budget** and works
 oldest-hole-first, one unit per series per run, so it converges over repeated
-hourly ticks rather than in one unbounded job. To cap a manual run:
+hourly ticks rather than in one unbounded job. The budget is shared fairly as
+well: a series may declare its own `max_calls_per_run`, and then one expired
+provider backlog cannot consume the whole pass — `capital_flow` and
+`fundamentals`, the two per-asset series whose repairs fan out across the
+universe, cap themselves at 40 calls each. To cap a manual run:
 
 ```bash
 python manage.py catch_up --max-calls 200 --max-seconds 900 --trigger manual
@@ -419,7 +425,7 @@ raw layer (the derived-layer `backfill_*` commands' own `--checkpoint-file` /
 `--resume-from-checkpoint` are used). `NO_GAP` and `SKIPPED` write at most one
 row per (series, outcome, Beijing date) — the dedup lookup in
 `apps/catchup/service.py` filters `started_at__date` on `timezone.localdate()` —
-because an hourly tick across seventeen series would otherwise write hundreds of
+because an hourly tick across sixteen series would otherwise write hundreds of
 identical rows a day; `OK`/`PARTIAL`/`BLOCKED_UPSTREAM`/`FAILED` always insert,
 because they are evidence.
 
@@ -430,13 +436,13 @@ misses holes or spins forever:
 
 | Class | Rule | Series |
 | --- | --- | --- |
-| **A — row presence** | An open trading day *should* have rows, so absence is a real gap | `trading_calendar`, `benchmark_index`, `etf_daily`, `macro_core` (month-starts), `fundamentals` |
+| **A — row presence** | An open trading day *should* have rows, so absence is a real gap | `trading_calendar`, `benchmark_index`, `etf_daily`, `macro_core` (month-starts), `fundamentals`, `etf_features` (features vs bars), `etf_rotation_signal` (one unit: the newest eligible snapshot has no production signal) |
 | **B — watermark only** | Absence is **not** evidence of a gap; detected by reading `PeriodicTask.last_run_at` instead. If the watermark is older than `as_of - grace`, the outage window was never fetched, and the repair re-runs one idempotent command over `[last_run_at.date(), as_of]` | `suspensions` (a zero-suspension day legitimately has zero rows), `index_membership` (`index_weight` is published periodically, not daily), `macro_yields` (entitlement-denied on this token tier). Row-presence-detecting these would produce permanent false positives |
 | **C — cross-sectional row count** | Per-asset series: rows are counted per date and compared against the median of the `±3` open dates on **each side** (`CATCHUP_CROSS_SECTION_MIN_RATIO`), and a date is only a gap when *both* sides are higher. This separates a genuine fetch failure (all assets missing on some dates) from the *structural* blackouts in [`runbook-provider-blackout.md`](runbook-provider-blackout.md) §4 (some assets missing on all dates — later history starts, null `pe_ttm`), which are permanent and must not be retried every hour. The reference must stay local: a universe-size step (delistings, ST filtering, a redefined effective universe) makes every date after it look collapsed against one window-wide median, and no repair can restore assets that no longer exist, so the gap would never clear and every dependent series would block upstream forever | `ohlcv`, `capital_flow`, `fundamentals` |
 
-The registry runs the 17 series in dependency order (`trading_calendar` first,
-`predictions` last), and a series whose `depends_on` upstream still reports a gap
-is recorded `BLOCKED_UPSTREAM` and skipped this round.
+The registry runs the 16 series in dependency order (`trading_calendar` first,
+`etf_rotation_signal` last), and a series whose `depends_on` upstream still
+reports a gap is recorded `BLOCKED_UPSTREAM` and skipped this round.
 
 Repair behaviours worth knowing:
 

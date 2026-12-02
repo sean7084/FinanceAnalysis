@@ -28,6 +28,7 @@ class CatchUpRun(models.Model):
         STARTUP = 'startup', 'Cold-stack startup hook'
         BEAT = 'beat', 'Hourly beat entry'
         MANUAL = 'manual', 'manage.py catch_up'
+        API = 'api', 'Backfill page trigger'
 
     # Outcomes that mean "nothing happened", so an hourly tick across sixteen
     # series would otherwise write hundreds of identical rows a day. Everything

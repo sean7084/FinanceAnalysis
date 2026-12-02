@@ -616,6 +616,14 @@ CATCHUP_LOCK_SECONDS = env.int('CATCHUP_LOCK_SECONDS', default=1500)
 # dates). The reference stays local because a universe-size step would otherwise read
 # every later date as collapsed, and no repair can restore assets that no longer exist.
 CATCHUP_CROSS_SECTION_MIN_RATIO = env.float('CATCHUP_CROSS_SECTION_MIN_RATIO', default=0.5)
+# TTL for service.survey_gaps(), which backs the page-load `/catchup/runs/gaps/`
+# action. The survey runs the OHLCV cross-section detector over a 60-session
+# window and `markets_ohlcv.date` has no index of its own (only the (asset, date)
+# uniqueness pair), so that leg sorts a large table; 60 s keeps a reload burst from
+# paying it again while leaving a verdict at most a minute behind a repair. The
+# repair lock is read on every request outside this cache, so a page can never
+# claim a pass is running after it finished.
+CATCHUP_SURVEY_CACHE_SECONDS = env.int('CATCHUP_SURVEY_CACHE_SECONDS', default=60)
 
 # Every hour/minute below is Asia/Shanghai wall clock, read against
 # CELERY_TIMEZONE. They fire at the same instants as the pre-2026-11 UTC numbers
@@ -781,6 +789,13 @@ REST_FRAMEWORK = {
     # writes and its CSRF enforcement would 403 them.
     'DEFAULT_AUTHENTICATION_CLASSES': [],
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    # Only the catch-up trigger action opts into ScopedRateThrottle; every other
+    # endpoint stays unthrottled. The app has no authentication, so six passes an
+    # hour bounds anonymous TuShare spend at 6 x CATCHUP_MAX_CALLS_PER_RUN calls
+    # per hour -- the rate lives here so the operational knob is not in a view.
+    'DEFAULT_THROTTLE_RATES': {
+        'catchup-trigger': '6/hour',
+    },
 }
 
 # CACHING

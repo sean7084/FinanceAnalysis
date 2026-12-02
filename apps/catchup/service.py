@@ -46,6 +46,34 @@ LOCK_MARGIN_SECONDS = 300
 # that runs long is stopped by the budget rather than by the worker's hard limit.
 TIME_MARGIN_SECONDS = 60
 
+# The survey never writes a row, so this value exists only to label the context a
+# detector sees -- it is deliberately not a ``CatchUpRun.Trigger`` choice.
+SURVEY_TRIGGER = 'survey'
+
+# Prefix for a downstream verdict computed against a calendar this function could
+# not repair. Without it the page would present those verdicts as equally
+# trustworthy as the ones taken against a complete calendar.
+CALENDAR_INCOMPLETE_PREFIX = 'calendar incomplete, verdict unreliable: '
+
+# One key, one survey payload. The page-load ``gaps/`` action runs the OHLCV
+# cross-section detector over a 60-session window, and ``markets_ohlcv.date`` has no
+# index beyond the ``(asset, date)`` uniqueness pair, so that leg is a large scan.
+# 60 s keeps a reload burst from paying it repeatedly while leaving a verdict at
+# most a minute behind a repair. The repair lock is deliberately not in this
+# payload -- see ``CatchUpRunViewSet.gaps``.
+SURVEY_CACHE_KEY = 'catchup_survey_gaps'
+DEFAULT_SURVEY_CACHE_SECONDS = 60
+
+# Survey-only outcome for a detector that raised. Deliberately not a
+# ``CatchUpRun.Outcome``: the survey writes no row, so there is nothing for the
+# choice list to validate, and no repair ever reports it.
+SURVEY_PROBE_FAILED = 'PROBE_FAILED'
+
+# Longest detector error kept in an entry detail. ``_repair_series`` already bounds
+# a failed repair's detail at the same width, so an entry and its audit row truncate
+# identically.
+ERROR_DETAIL_LIMIT = 1000
+
 
 class _StopCatchUp(Exception):
     """Raised internally to abandon the rest of this run.
@@ -204,6 +232,194 @@ def _selected(descriptor, series):
     return not series or descriptor.name in set(series)
 
 
+def survey_gaps(*, as_of=None, series=None, refresh=False):
+    """The whole page payload: the survey's ``as_of``, ``generated_at``, ``cached``
+    flag and one verdict per selected series -- taken without repairing anything.
+
+    ``run_catch_up(dry_run=True)`` looks like a survey and is not one. It takes
+    ``LOCK_KEY`` for the whole pass, so it holds off the hourly beat; and while a
+    real pass is in flight its ``cache.add`` fails and the dry run answers ``[]``,
+    which a page would render as "no gaps" -- the one answer this function must
+    never guess. Detection needs none of that machinery, so this mirrors the
+    two-phase shape of ``run_catch_up`` (calendar first, then open dates) and
+    stops before the budget, the repairs and the audit rows.
+
+    The full payload is memoised under ``SURVEY_CACHE_KEY`` for
+    ``CATCHUP_SURVEY_CACHE_SECONDS`` because ``gaps/`` is a page-load path and the
+    OHLCV leg aggregates a 60-session window by date, which the ``(asset, date)``
+    index cannot serve. ``as_of`` and ``generated_at`` live *inside* that payload
+    so they describe when the verdicts were computed, never the instant a request
+    happened to read them: a request-time restamp would assert a scan that never
+    happened, and at the 08:00 Beijing boundary it would pair the new session with
+    verdicts built for the previous one. ``cached`` describes this call, so it is
+    overwritten on a cache hit rather than trusted from the stored payload.
+
+    ``refresh=True`` bypasses the cache read but still writes, so a caller forcing
+    a fresh look leaves the next page load the same answer. An injected ``as_of``
+    and a narrowed ``series`` are never cached: a payload built for a simulated
+    clock, or for part of the registry, must not be served to a page asking about
+    all of today. The repair lock is never part of the payload; the view reads it
+    on every request, after this function returns.
+
+    Each descriptor is isolated: a detector that raises yields a ``PROBE_FAILED``
+    entry for that series alone, because one series whose prerequisites are absent
+    -- e.g. ``detect_prediction_gap`` on a database with no PIT membership history
+    -- must not hide the other verdicts this function exists to show.
+
+    Zero provider calls and zero database writes: the result is a property of the
+    database being read, not an action taken on it.
+    """
+    injected = as_of is not None
+    as_of = as_of or session_today()
+    cacheable = not injected and not series
+    if cacheable and not refresh:
+        cached_payload = cache.get(SURVEY_CACHE_KEY)
+        # An intermediate build of this branch cached a bare list of domains under
+        # this key; ``{**list}`` raises TypeError and would 500 the page for up to
+        # one TTL after a deploy. Anything that is not the documented dict is a
+        # miss, and the write below overwrites it.
+        if isinstance(cached_payload, dict):
+            return {**cached_payload, 'cached': True}
+    domains = _survey(as_of, series)
+    payload = {
+        'as_of': as_of,
+        'generated_at': timezone.now(),
+        'cached': False,
+        'domains': domains,
+    }
+    if cacheable:
+        ttl = _survey_cache_seconds()
+        if ttl > 0:
+            cache.set(SURVEY_CACHE_KEY, payload, ttl)
+    return payload
+
+
+def _survey_cache_seconds():
+    return max(int(getattr(settings, 'CATCHUP_SURVEY_CACHE_SECONDS',
+                           DEFAULT_SURVEY_CACHE_SECONDS) or 0), 0)
+
+
+def _survey(as_of, series):
+    ctx = CatchUpContext(
+        as_of=as_of, open_dates=(), window_start=calendar_scan_start(as_of),
+        dry_run=True, trigger=SURVEY_TRIGGER,
+    )
+    memo = {}
+    survey = []
+    calendar = registry.BY_NAME[registry.CALENDAR_SERIES]
+    calendar_incomplete = False
+    if _selected(calendar, series):
+        gap, error = _probe(calendar, ctx, memo)
+        if error is not None:
+            # An unanswerable calendar is as unverified as an incomplete one: the
+            # downstream verdicts scan dates this function could not confirm.
+            calendar_incomplete = True
+            survey.append(_failed_survey_entry(calendar, error))
+        else:
+            # The flag must describe the same gap the calendar's own entry is built
+            # from -- the narrowed one. A raw hole consisting only of the still
+            # trading ``as_of`` renders that entry as NO_GAP ("the nightly sync owns
+            # it"); deriving the flag from the raw gap would keep prefixing every
+            # downstream row "calendar incomplete", contradicting the row above it.
+            narrowed = _without_unclosed_session(gap, ctx)
+            calendar_incomplete = not narrowed.is_empty
+            survey.append(_survey_entry(calendar, ctx, gap, narrowed))
+    ctx = _with_open_dates(ctx)
+    if not ctx.open_dates:
+        logger.warning('no open trading dates up to %s; downstream verdicts cannot '
+                       'see any session', as_of)
+    for descriptor in registry.ordered(series):
+        if descriptor.name == registry.CALENDAR_SERIES:
+            continue
+        gap, error = _probe(descriptor, ctx, memo)
+        entry = (_failed_survey_entry(descriptor, error) if error is not None
+                 else _survey_entry(descriptor, ctx, gap))
+        if calendar_incomplete:
+            entry['detail'] = f'{CALENDAR_INCOMPLETE_PREFIX}{entry["detail"]}'
+        survey.append(entry)
+    return survey
+
+
+def _probe(descriptor, ctx, memo):
+    """The detector's verdict, or ``(None, exc)`` when it raised.
+
+    One series must not take the survey down with it: the page exists to show which
+    series are repairable, and a probe whose prerequisites are missing (e.g. PIT
+    membership history on a fresh database) is exactly one of the answers it should
+    render. ``BaseException`` is deliberately not caught -- an interrupt is an
+    operator action, not a verdict, and swallowing it would keep the survey running
+    through a shutdown.
+    """
+    try:
+        return _detect(descriptor, ctx, memo), None
+    except Exception as exc:  # noqa: BLE001 - one verdict, not the whole survey
+        logger.warning('Catch-up survey probe for %s failed: %s', descriptor.name, exc)
+        return None, exc
+
+
+def _survey_entry(descriptor, ctx, gap, narrowed=None):
+    """One JSON-ready verdict, narrowed to what is actually due.
+
+    ``outcome`` speaks the ``CatchUpRun.Outcome`` vocabulary so the page reuses
+    one badge set; PARTIAL is what a repair aimed at this gap would return, since
+    a survey never claims work it did not do. ``_without_unclosed_session`` is
+    what keeps a still-trading session out of the count: between 08:00 and 15:00
+    Beijing every detector reports today as missing, and reporting that as a hole
+    would make the page red for seven hours a day on healthy data. Callers that
+    already narrowed the gap (the calendar, which also derives the
+    ``calendar_incomplete`` flag from the narrowed form) pass it in so the entry
+    and the flag cannot disagree.
+    """
+    if narrowed is None:
+        narrowed = _without_unclosed_session(gap, ctx)
+    if narrowed.is_empty:
+        outcome = CatchUpRun.Outcome.NO_GAP
+        units_remaining = 0
+        estimated_calls = 0
+        detail = narrowed.detail or 'complete'
+        if not gap.is_empty:
+            detail = f'{ctx.as_of} has not closed trading; the nightly sync owns it'
+    else:
+        outcome = CatchUpRun.Outcome.PARTIAL
+        units_remaining = narrowed.unit_count
+        estimated_calls = narrowed.estimated_calls
+        detail = narrowed.detail
+    gap_start, gap_end = narrowed.span
+    return {
+        'series': descriptor.name,
+        'priority': descriptor.priority,
+        'layer': descriptor.layer,
+        'depends_on': list(descriptor.depends_on),
+        'outcome': outcome,
+        'gap_start': gap_start,
+        'gap_end': gap_end,
+        'units_remaining': units_remaining,
+        'estimated_calls': estimated_calls,
+        'detail': detail,
+    }
+
+
+def _failed_survey_entry(descriptor, exc):
+    """The entry for a detector that raised: unknown, not healthy and not a gap.
+
+    ``units_remaining`` is ``None`` rather than zero because the probe could not
+    count anything; a page that rendered 0 would be claiming completeness from an
+    exception. ``estimated_calls`` stays 0: a failed probe costs no provider calls.
+    """
+    return {
+        'series': descriptor.name,
+        'priority': descriptor.priority,
+        'layer': descriptor.layer,
+        'depends_on': list(descriptor.depends_on),
+        'outcome': SURVEY_PROBE_FAILED,
+        'gap_start': None,
+        'gap_end': None,
+        'units_remaining': None,
+        'estimated_calls': 0,
+        'detail': f'{type(exc).__name__}: {exc}'[:ERROR_DETAIL_LIMIT],
+    }
+
+
 def _with_open_dates(ctx):
     lookback = int(getattr(settings, 'CATCHUP_LOOKBACK_TRADING_DAYS', 60))
     dates = tuple(open_trading_dates(ctx.as_of, lookback, ctx.exchange_code))
@@ -303,7 +519,7 @@ def _repair_series(descriptor, ctx, budget, memo):
             units_done=0, units_remaining=gap.unit_count, estimated_calls_spent=0,
             outcome=CatchUpRun.Outcome.FAILED,
             cause=CatchUpRun.Cause.THROTTLED if throttled else '',
-            detail=f'{type(exc).__name__}: {exc}'[:1000]))
+            detail=f'{type(exc).__name__}: {exc}'[:ERROR_DETAIL_LIMIT]))
         if throttled:
             raise _StopCatchUp(row)
         return row

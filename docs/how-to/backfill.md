@@ -383,3 +383,35 @@ and `gpu_device_type` alongside the requested backend, so a report shows what ra
 rather than what was asked for. The backend value was renamed from `windows_gpu`
 to `cuda` in #150 with no alias; persisted `BacktestRun.parameters` were migrated,
 and pre-rename local report artifacts still carry the legacy string.
+
+---
+
+## 11. The `/backfill` page and the trigger endpoint
+
+The SPA's **数据补齐** page (`/backfill`) is the read-only view of
+`apps/catchup`: for every registered series it shows the current gap verdict
+(`NO_GAP` / `PARTIAL` / `PROBE_FAILED`), the audit trail of past passes, the
+series registry, and the holder of the repair lock. The survey calls no provider
+and writes nothing; its backend is `GET /api/v1/catchup/runs/gaps/`, memoised for
+`CATCHUP_SURVEY_CACHE_SECONDS` (default 60 s). `as_of`/`generated_at` describe
+when the verdicts were computed and `served_at`/`cached` describe the response —
+do not read `served_at` as the survey time.
+
+The page also carries a **立即触发 / Trigger now** button, which is
+`POST /api/v1/catchup/runs/trigger/`. It queues the same
+`catch_up_missed_runs` pass the hourly beat runs (`triggered_by=api`) and accepts
+an optional `{"max_calls", "max_seconds"}` body. Three guardrails bound it:
+
+- the server clamps both budgets to `[1, CATCHUP_MAX_CALLS_PER_RUN]` /
+  `[1, CATCHUP_MAX_SECONDS_PER_RUN]` (200 / 900 by default) — a caller can shrink
+  a pass but never enlarge it;
+- a pass already in flight answers `409` with the lock holder, and nothing is
+  enqueued;
+- the action carries a scoped DRF throttle of `6/hour`, so a seventh trigger in an
+  hour answers `429`.
+
+**The residual risk is the important part.** There is no authentication anywhere
+in this project, so anyone who can reach port 8000 can spend up to six runs × the
+per-run call budget of TuShare quota per hour. The clamp, the 409 and the
+throttle bound the damage; they are not a substitute for API authentication,
+which is a separate decision recorded in `BACKLOG.md`.
