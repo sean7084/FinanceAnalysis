@@ -1318,10 +1318,18 @@ def run_post_sync_universal_refresh(sync_results=None, target_date=None):
             policy=spec_policy,
             benchmark_code=spec_code,
         ))
-    capital_flow_result = sync_daily_capital_flow_snapshots(target_date=as_of.isoformat())
     factor_result = calculate_factor_scores_for_date(target_date=as_of.isoformat())
     technical_indicator_result = calculate_indicators_for_all_assets()
     signal_result = calculate_signals_for_all_assets()
+    # Last, deliberately. capital_flow is the leg that ate this task's entire 1800s
+    # budget: the three SoftTimeLimitExceeded tracebacks of 2026-11-20 (10:12 /
+    # 15:56 / 16:57) all die inside backfill_capital_flow_snapshots._fetch_margin_detail,
+    # one asset at a time at two calls and a 0.35s pause each -- about 22 minutes of
+    # sleeping alone for 1,886 assets. It used to sit second, so factor scores,
+    # indicators and signals never ran on any recorded night. Nothing after it here
+    # waits on it: factor scores read the newest CapitalFlowSnapshot at or before
+    # as_of, and the 02:00/02:30 prediction jobs read FactorScore.
+    capital_flow_result = sync_daily_capital_flow_snapshots(target_date=as_of.isoformat())
     synced_assets = len(sync_results or [])
     return (
         f"Post-sync refresh queued for {as_of}: synced_assets={synced_assets}; "

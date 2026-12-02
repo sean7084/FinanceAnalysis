@@ -1197,13 +1197,23 @@ class IndexConstituentSyncTests(TestCase):
         mock_technical_indicators,
         mock_signals,
     ):
-        mock_pit_benchmark.return_value = 'pit-benchmark-ok'
-        mock_capital_flow.return_value = 'capital-flow-ok'
-        mock_factor_scores.return_value = 'factor-score-ok'
-        mock_technical_indicators.return_value = 'technical-indicators-ok'
-        mock_signals.return_value = 'signals-ok'
+        calls = []
+        mock_pit_benchmark.side_effect = lambda **_: calls.append('pit') or 'pit-benchmark-ok'
+        mock_capital_flow.side_effect = lambda **_: calls.append('capital_flow') or 'capital-flow-ok'
+        mock_factor_scores.side_effect = lambda **_: calls.append('factor') or 'factor-score-ok'
+        mock_technical_indicators.side_effect = lambda: calls.append('indicators') or 'technical-indicators-ok'
+        mock_signals.side_effect = lambda: calls.append('signals') or 'signals-ok'
 
         result = run_post_sync_universal_refresh(sync_results=['ok-1', 'ok-2'], target_date='2026-04-25')
+
+        # Order is load-bearing, not cosmetic: capital_flow used to run second and
+        # spend the whole 1800s budget, so everything after it was starved on every
+        # recorded night. Pinning the tail sequence is what keeps that from returning.
+        self.assertEqual(calls.count('pit'), len(ACTIVE_PIT_BENCHMARK_SPECS))
+        self.assertEqual(
+            [call for call in calls if call != 'pit'],
+            ['factor', 'indicators', 'signals', 'capital_flow'],
+        )
 
         self.assertEqual(mock_pit_benchmark.call_count, len(ACTIVE_PIT_BENCHMARK_SPECS))
         for spec, call in zip(ACTIVE_PIT_BENCHMARK_SPECS, mock_pit_benchmark.call_args_list):
