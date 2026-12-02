@@ -36,9 +36,12 @@ from datetime import date, timedelta
 
 from django.conf import settings
 from django.db.models import Count, Max
+from django.utils import timezone
 
+from apps.analytics.models import TechnicalIndicator
+from apps.core.timez import SESSION_TZ
 from apps.etf_rotation.models import ETFDaily, ETFFeatureSnapshot, ETFRotationSignal
-from apps.factors.models import CapitalFlowSnapshot, FundamentalFactorSnapshot
+from apps.factors.models import CapitalFlowSnapshot, FactorScore, FundamentalFactorSnapshot
 from apps.macro.models import MacroSnapshot
 from apps.markets.models import BenchmarkIndexDaily, ExchangeTradingCalendar, OHLCV
 from apps.markets.tasks import DEFAULT_INDEX_CODES
@@ -324,6 +327,115 @@ def detect_fundamentals_gap(ctx):
 
 
 # --- Derived layer -------------------------------------------------------------
+
+def _local_date(value):
+    """The Beijing session date of a stored timestamp.
+
+    ``TechnicalIndicator.timestamp`` is written as the session-key midnight in
+    ``SESSION_TZ`` (``apps.core.date_floor.session_key_timestamp``), so under
+    ``TIME_ZONE=Asia/Shanghai`` the conversion is an identity -- but it is what makes
+    the comparison a calendar-date question rather than an instant one, and it is
+    exactly the rule ``apps/analytics/freshness.py`` applies to the same column. The
+    panel and this detector must read the stored watermark the same way.
+    """
+    if value is None:
+        return None
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, SESSION_TZ)
+    return timezone.localtime(value).date()
+
+
+def _session_watermark_gap(series, watermark_date, ctx, detail):
+    """Open sessions after a stored watermark, bounded by ``ctx.as_of``.
+
+    The reference is the official calendar the service already resolved
+    (``ctx.open_dates``, served by the (exchange_code, trade_date) index), never
+    ``OHLCV.aggregate(Max('date'))``: ``markets_ohlcv.date`` carries no index of
+    its own, so that MAX is a full scan of 6.5M rows -- apps/analytics/freshness.py
+    pays for exactly that scan behind a 900 s cache, and a detector must not add a
+    second uncached copy per hourly tick.
+
+    A session whose bars have not landed is not this series' hole: ``ohlcv``
+    (priority 30) is a ``depends_on`` edge, so ``_blocking_upstream`` records
+    BLOCKED_UPSTREAM instead, and ``_without_unclosed_session`` drops the session
+    that is still trading.
+    """
+    if watermark_date is None:
+        # Nothing stored is not a gap this loop can close: a repair bounded to
+        # ctx.open_dates cannot bootstrap an empty table, and an unrepairable gap
+        # blocks every dependent series forever. Same decision as
+        # detect_etf_features_gap.
+        return SeriesGap(series, KIND_REPLAY, detail=f'no stored rows for {series}')
+    missing = tuple(day for day in ctx.open_dates if watermark_date < day <= ctx.as_of)
+    return SeriesGap(series, KIND_REPLAY, missing_dates=missing, estimated_calls=0,
+                     detail=f'{detail}; {len(missing)} session(s) behind the calendar')
+
+
+def detect_technical_indicator_gap(ctx):
+    """The indicator table's newest non-RS row, not the dispatcher watermark.
+
+    ``technical_indicators`` runs inside ``run_post_sync_universal_refresh``, a chord
+    callback off the daily dispatcher, so the dispatcher's ``last_run_at`` stayed
+    fresh through the 2026-11 backlog while a budget-eating ``capital_flow`` step kept
+    the indicator step from running at all -- and a watermark detector cannot see a
+    step that never started.
+
+    ``exclude(indicator_type='RS_SCORE')`` is mandatory: RS_SCORE is written and
+    repaired by the separate ``model_data_rs_score`` series, so a fresh RS_SCORE row
+    on a stale non-RS set would reproduce the exact blind spot this exists to close.
+    The reverse index scan (not ``aggregate(Max('timestamp'))``) is what lets the
+    exclusion short-circuit on the standalone ``(timestamp)`` btree -- a MAX cannot
+    short-circuit around a filter.
+    """
+    watermark = _local_date(
+        TechnicalIndicator.objects
+        .exclude(indicator_type='RS_SCORE')
+        .order_by('-timestamp')
+        .values_list('timestamp', flat=True)
+        .first()
+    )
+    return _session_watermark_gap('technical_indicators', watermark, ctx,
+                                  detail=f'indicators end {watermark}')
+
+
+def detect_rs_score_gap(ctx):
+    """RS_SCORE rows, owned by ``model_data_rs_score`` / ``backfill_model_data``.
+
+    Deliberately not ``SignalEvent.HIGH_RS_SCORE`` (only the top 20% of the
+    cross-section gets one, so it is sparse and false-negative-prone) and not an
+    unfiltered ``SignalEvent`` MAX (that would attribute non-RS signal staleness to a
+    series ``backfill_model_data`` cannot repair). The filter is the same one
+    ``replay_model_data`` uses to decide what it rewrites.
+    """
+    watermark = _local_date(
+        TechnicalIndicator.objects
+        .filter(indicator_type='RS_SCORE')
+        .order_by('-timestamp')
+        .values_list('timestamp', flat=True)
+        .first()
+    )
+    return _session_watermark_gap('model_data_rs_score', watermark, ctx,
+                                  detail=f'RS_SCORE ends {watermark}')
+
+
+def detect_factor_score_gap(ctx):
+    """COMPOSITE factor scores only -- the same slice the freshness panel reads.
+
+    A wider detector (any ``mode``) would report NO_GAP while ``_probe_stock_factor_scores``
+    -- which filters exactly this way -- kept the panel red; that mismatch is the failure
+    mode ``detect_etf_signal_gap`` names. ``date`` is a ``DateField``, so there is no
+    timestamp to convert.
+    """
+    watermark = (
+        FactorScore.objects
+        .filter(mode=FactorScore.FactorMode.COMPOSITE)
+        .order_by('-date')
+        .values_list('date', flat=True)
+        .first()
+    )
+    return _session_watermark_gap('factor_scores', watermark, ctx,
+                                  detail=f'composite factor scores end {watermark}')
+
 
 def detect_prediction_gap(ctx):
     """Stored-prediction coverage, via the reconcile module that already owns it.

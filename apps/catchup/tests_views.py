@@ -17,13 +17,15 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.analytics.models import TechnicalIndicator
 from apps.catchup import registry, service
 from apps.catchup.detectors import calendar_scan_start
 from apps.catchup.models import CatchUpRun
 from apps.catchup.tests_detectors import DAILY_DISPATCHER, seed_periodic_task, watermark_at
 from apps.catchup.views import CatchUpRunViewSet
+from apps.core.date_floor import session_key_timestamp
 from apps.etf_rotation.models import ETFDaily, ETFUniverse
-from apps.factors.models import CapitalFlowSnapshot, FundamentalFactorSnapshot
+from apps.factors.models import CapitalFlowSnapshot, FactorScore, FundamentalFactorSnapshot
 from apps.markets.models import (
     Asset,
     BenchmarkIndexDaily,
@@ -92,7 +94,11 @@ class BackfillApiTests(TestCase):
         point, and this database has no point-in-time membership for the fixture
         dates, so the universe is patched the same way ``tests_reconciliation``
         does it. Everything else is real rows, because a hole in any one of them
-        would make a green survey verdict meaningless.
+        would make a green survey verdict meaningless. The derived-layer series
+        are detected from their stored rows -- not from the beat watermark -- so
+        they are seeded at ``AS_OF`` too: detection reads the tables, and a fresh
+        dispatcher watermark next to an empty table is exactly the state the
+        2026-11 backlog hid behind.
         """
         patcher = patch(
             'apps.prediction.reconciliation.effective_universe_tradeable_assets',
@@ -121,6 +127,14 @@ class BackfillApiTests(TestCase):
                                 close=Decimal('1'))
             for code in DEFAULT_INDEX_CODES for day in OPEN_DAYS
         ])
+        TechnicalIndicator.objects.create(
+            asset=self.assets[0], timestamp=session_key_timestamp(AS_OF),
+            indicator_type='SMA', value=Decimal('1'))
+        TechnicalIndicator.objects.create(
+            asset=self.assets[0], timestamp=session_key_timestamp(AS_OF),
+            indicator_type='RS_SCORE', value=Decimal('1'))
+        FactorScore.objects.create(
+            asset=self.assets[0], date=AS_OF, mode=FactorScore.FactorMode.COMPOSITE)
         etf = ETFUniverse.objects.create(ts_code='510500.SH', symbol='510500',
                                          name='CSI 500 ETF')
         ETFDaily.objects.bulk_create([
@@ -246,6 +260,25 @@ class BackfillApiTests(TestCase):
         self.assertEqual(entry['units_remaining'], 1)
         self.assertEqual(entry['estimated_calls'], len(DEFAULT_INDEX_CODES))
         self.assertEqual(CatchUpRun.objects.count(), 0)
+
+    def test_gaps_reports_a_fresh_watermark_beside_stale_derived_tables(self):
+        # The stock-side twin of EtfFeaturesGapTests'
+        # test_gap_measures_stored_dates_even_when_the_watermark_is_fresh. All three
+        # derived series hang off the dispatcher's post-sync chord and its watermark
+        # is genuinely fresh here (seed_healthy sets it at AS_OF), so only a
+        # data-level detector can see the tables stopping three sessions short.
+        self.seed_healthy()
+        TechnicalIndicator.objects.update(timestamp=session_key_timestamp(OPEN_DAYS[1]))
+        FactorScore.objects.update(date=OPEN_DAYS[1])
+
+        entries = self.entries_by_series(self.survey())
+
+        for name in ('technical_indicators', 'model_data_rs_score', 'factor_scores'):
+            with self.subTest(series=name):
+                self.assertEqual(entries[name]['outcome'], CatchUpRun.Outcome.PARTIAL)
+                self.assertEqual(entries[name]['gap_start'], OPEN_DAYS[2].isoformat())
+                self.assertEqual(entries[name]['units_remaining'], 3)
+                self.assertEqual(entries[name]['estimated_calls'], 0)
 
     def test_gaps_reports_the_survey_while_a_pass_holds_the_lock(self):
         self.seed_healthy()

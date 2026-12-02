@@ -7,16 +7,20 @@ downstream stage before its inputs reproduces the same gap, so the ordering is n
 a preference.
 
 ``beat_task_name`` feeds two things: the watermark detectors for class-B series,
-and ``CatchUpRun.cause`` for everything else. Three of these deliberately point at
+and ``CatchUpRun.cause`` for everything else. Several of these deliberately point at
 the daily dispatcher rather than at an entry named after the series:
 
 * ``index_membership`` -- the monthly ``sync-index-memberships-monthly`` entry can
   legitimately be 30 days old, so using it as a watermark would report an outage
   every single day. Membership is actually refreshed daily over a trailing 30-day
   window by ``sync_daily_a_shares``, whose watermark is the honest one.
-* ``technical_indicators`` / ``factor_scores`` -- these have no beat entry at all.
-  They run inside ``run_post_sync_universal_refresh``, which is a chord callback
-  off the daily dispatcher, so the dispatcher's watermark is the only evidence.
+* ``technical_indicators`` / ``model_data_rs_score`` / ``factor_scores`` -- detected
+  data-level against the official calendar, not the beat watermark, for the same
+  reason as ``etf_features``: they run inside ``run_post_sync_universal_refresh``, a
+  chord callback off the daily dispatcher whose ``last_run_at`` stayed fresh while a
+  backlogged ``capital_flow`` step consumed the whole soft limit before these steps
+  ran (2026-11). The beat name is kept only so ``classify_cause`` can still separate
+  a beat outage from a provider gap.
 * ``predictions`` -- not a watermark at all. Its beat entry fires hourly and
   self-heals, so ``last_run_at`` is never stale and would hide the very holes this
   exists to find. It uses the data-level ``coverage_gaps`` instead.
@@ -30,7 +34,7 @@ from dataclasses import dataclass, replace
 from typing import Callable
 
 from . import detectors, repairs
-from .detectors import DAILY_DISPATCHER_ENTRY, KIND_REPLAY
+from .detectors import DAILY_DISPATCHER_ENTRY
 
 LAYER_RAW = 'raw'
 LAYER_DERIVED = 'derived'
@@ -147,29 +151,28 @@ SERIES = (
     SeriesDescriptor(
         name='technical_indicators', priority=80, layer=LAYER_DERIVED,
         depends_on=('ohlcv', 'suspensions'),
-        detector=detectors.watermark_detector(
-            'technical_indicators', DAILY_DISPATCHER_ENTRY, grace_days=1, kind=KIND_REPLAY),
+        # Data-level, not the beat watermark: the post-sync chain's dispatcher stays
+        # fresh even when its indicator step never runs. Beat name kept for cause.
+        detector=detectors.detect_technical_indicator_gap,
         repair=repairs.replay_technical_indicators,
         cost_shape=COST_LOCAL, calls_per_unit=0,
-        beat_task_name=DAILY_DISPATCHER_ENTRY, detector_class='B',
+        beat_task_name=DAILY_DISPATCHER_ENTRY, detector_class='A',
     ),
     SeriesDescriptor(
         name='model_data_rs_score', priority=85, layer=LAYER_DERIVED,
         depends_on=('technical_indicators', 'benchmark_index'),
-        detector=detectors.watermark_detector(
-            'model_data_rs_score', DAILY_DISPATCHER_ENTRY, grace_days=1, kind=KIND_REPLAY),
+        detector=detectors.detect_rs_score_gap,
         repair=repairs.replay_model_data,
         cost_shape=COST_LOCAL, calls_per_unit=0,
-        beat_task_name=DAILY_DISPATCHER_ENTRY, detector_class='B',
+        beat_task_name=DAILY_DISPATCHER_ENTRY, detector_class='A',
     ),
     SeriesDescriptor(
         name='factor_scores', priority=87, layer=LAYER_DERIVED,
         depends_on=('model_data_rs_score', 'capital_flow'),
-        detector=detectors.watermark_detector(
-            'factor_scores', DAILY_DISPATCHER_ENTRY, grace_days=1, kind=KIND_REPLAY),
+        detector=detectors.detect_factor_score_gap,
         repair=repairs.replay_factor_scores,
         cost_shape=COST_LOCAL, calls_per_unit=0,
-        beat_task_name=DAILY_DISPATCHER_ENTRY, detector_class='B',
+        beat_task_name=DAILY_DISPATCHER_ENTRY, detector_class='A',
     ),
     SeriesDescriptor(
         name='etf_features', priority=92, layer=LAYER_DERIVED,
