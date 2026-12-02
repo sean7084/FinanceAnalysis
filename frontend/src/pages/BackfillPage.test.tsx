@@ -8,6 +8,7 @@ import { resetQueryCache } from '../lib/queryCache'
 import { BackfillPage } from './BackfillPage'
 
 const apiMocks = vi.hoisted(() => ({
+  fetchCatchUpCurrent: vi.fn(),
   fetchCatchUpGaps: vi.fn(),
   fetchCatchUpRuns: vi.fn(),
   fetchCatchUpSeries: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock('../lib/api', async () => {
   const actual = await vi.importActual('../lib/api')
   return {
     ...actual,
+    fetchCatchUpCurrent: apiMocks.fetchCatchUpCurrent,
     fetchCatchUpGaps: apiMocks.fetchCatchUpGaps,
     fetchCatchUpRuns: apiMocks.fetchCatchUpRuns,
     fetchCatchUpSeries: apiMocks.fetchCatchUpSeries,
@@ -130,6 +132,57 @@ const seriesPayload = [
   },
 ]
 
+// The live pass, idle: a budget, a beat attempt, and no evidence row to claim.
+const idleCurrentPass = {
+  in_flight: false,
+  lock_holder: null,
+  progress: [],
+  current_series: null,
+  budget: { max_calls: 200, max_seconds: 900, lock_seconds: 1500 },
+  next_beat_fire: '2026-10-30T09:25:00+08:00',
+  generated_at: '2026-10-30T09:05:00+08:00',
+}
+
+// In flight: the newest evidence row decides "reached", and the progress table is
+// newest-first -- never a completion ratio.
+const inFlightCurrentPass = {
+  ...idleCurrentPass,
+  in_flight: true,
+  lock_holder: 'beat',
+  progress: [
+    {
+      series: 'capital_flow',
+      priority: 50,
+      outcome: 'OK',
+      units_done: 40,
+      units_remaining: 0,
+      estimated_calls: 40,
+      finished_at: '2026-10-30T09:04:00+08:00',
+    },
+    {
+      series: 'ohlcv',
+      priority: 30,
+      outcome: 'PARTIAL',
+      units_done: 2,
+      units_remaining: 1,
+      estimated_calls: 2,
+      finished_at: '2026-10-30T09:02:00+08:00',
+    },
+  ],
+  current_series: {
+    series: 'capital_flow',
+    priority: 50,
+    sequence: ['trading_calendar', 'suspensions', 'ohlcv', 'capital_flow'],
+  },
+}
+
+function setVisibility(value: 'visible' | 'hidden') {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => value,
+  })
+}
+
 function renderPage() {
   return render(
     <I18nProvider>
@@ -177,6 +230,11 @@ beforeEach(() => {
     results: [runRow, olderRunRow],
   })
   apiMocks.fetchCatchUpSeries.mockResolvedValue(seriesPayload)
+  apiMocks.fetchCatchUpCurrent.mockResolvedValue(idleCurrentPass)
+})
+
+afterEach(() => {
+  Reflect.deleteProperty(document, 'visibilityState')
 })
 
 describe('BackfillPage', () => {
@@ -306,6 +364,97 @@ describe('BackfillPage', () => {
       release({ task_id: null, max_calls: 200, max_seconds: 900 })
     })
     await screen.findByText(/Queued/)
+  })
+})
+
+describe('BackfillPage current pass', () => {
+  it('renders the idle pass with its budget and the next beat attempt', async () => {
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('Current pass')).toBeInTheDocument())
+    const card = cardByTitle('Current pass')
+
+    expect(within(card).getByText('Idle')).toBeInTheDocument()
+    expect(within(card).getByText('200 / 900s / 1500s')).toBeInTheDocument()
+    expect(
+      within(card).getByText(new Date(idleCurrentPass.next_beat_fire).toLocaleString()),
+    ).toBeInTheDocument()
+    expect(
+      within(card).getByText('This pass has not written an evidence row yet.'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows the reached series, its registry position and the evidence rows', async () => {
+    apiMocks.fetchCatchUpCurrent.mockResolvedValue(inFlightCurrentPass)
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('Current pass')).toBeInTheDocument())
+    const card = cardByTitle('Current pass')
+
+    expect(within(card).getByText('In flight · beat')).toBeInTheDocument()
+    expect(within(card).getByText('Reached series')).toBeInTheDocument()
+    // 4th of four in the registry: an index into an ordered list, not a share of work.
+    expect(within(card).getByText('position 4/4')).toBeInTheDocument()
+
+    const rows = within(card).getAllByRole('row')
+    // Header first, then newest evidence first.
+    expect(within(rows[1]).getByText('capital_flow')).toBeInTheDocument()
+    expect(within(rows[2]).getByText('ohlcv')).toBeInTheDocument()
+    expect(within(rows[2]).getByText('PARTIAL')).toBeInTheDocument()
+  })
+
+  it('labels the things it cannot know instead of inventing them', async () => {
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('Current pass')).toBeInTheDocument())
+    const card = cardByTitle('Current pass')
+
+    expect(within(card).getByText(/Time remaining: unavailable/)).toBeInTheDocument()
+    expect(within(card).getByText(/Task id and percentage: unavailable/)).toBeInTheDocument()
+  })
+})
+
+describe('BackfillPage current pass polling', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('sends one probe a minute while the lock is idle', async () => {
+    renderPage()
+    await flush(0)
+    expect(apiMocks.fetchCatchUpCurrent).toHaveBeenCalledTimes(1)
+
+    // Five 10 s ticks pass without a request: an idle lock cannot change that fast.
+    await flush(50_000)
+    expect(apiMocks.fetchCatchUpCurrent).toHaveBeenCalledTimes(1)
+
+    await flush(10_000)
+    expect(apiMocks.fetchCatchUpCurrent).toHaveBeenCalledTimes(2)
+  })
+
+  it('polls every interval while a pass is in flight', async () => {
+    apiMocks.fetchCatchUpCurrent.mockResolvedValue(inFlightCurrentPass)
+    renderPage()
+    await flush(0)
+    expect(apiMocks.fetchCatchUpCurrent).toHaveBeenCalledTimes(1)
+
+    await flush(10_000)
+    expect(apiMocks.fetchCatchUpCurrent).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not poll a hidden tab', async () => {
+    setVisibility('hidden')
+    apiMocks.fetchCatchUpCurrent.mockResolvedValue(inFlightCurrentPass)
+    renderPage()
+    await flush(0)
+
+    await flush(60_000)
+
+    expect(apiMocks.fetchCatchUpCurrent).toHaveBeenCalledTimes(1)
   })
 })
 

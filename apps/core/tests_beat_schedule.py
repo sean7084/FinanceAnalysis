@@ -28,6 +28,8 @@ from celery.schedules import crontab
 from django.conf import settings
 from django.test import SimpleTestCase
 
+from apps.core.beat_forecast import _matching_minutes, _wall_clock_keys
+
 UTC = ZoneInfo('UTC')
 BEIJING = ZoneInfo('Asia/Shanghai')
 
@@ -63,25 +65,11 @@ WINDOW_MINUTES = 24 * 60 * 7
 # frame. Celery numbers Sunday as 0, hence ``isoweekday() % 7``.
 _WINDOW = [WINDOW_START + timedelta(minutes=m) for m in range(WINDOW_MINUTES)]
 
-
-def _wall_clock_keys(zone):
-    return [
-        (wall.month, wall.day, wall.isoweekday() % 7, wall.hour, wall.minute)
-        for wall in (instant.astimezone(zone) for instant in _WINDOW)
-    ]
-
-
-UTC_KEYS = _wall_clock_keys(UTC)
-BEIJING_KEYS = _wall_clock_keys(BEIJING)
-
-
-def _matching_minutes(parsed, wall_clock_keys):
-    """Window offsets at which ``parsed`` selects the wall-clock reading."""
-    return [
-        index for index, (month, day, dow, hour, minute) in enumerate(wall_clock_keys)
-        if month in parsed.month_of_year and day in parsed.day_of_month
-        and dow in parsed.day_of_week and hour in parsed.hour and minute in parsed.minute
-    ]
+# ``_wall_clock_keys`` and ``_matching_minutes`` now live in
+# ``apps.core.beat_forecast`` (imported above), so this harness validates the code the
+# ``/system/schedule/`` endpoint ships rather than a copy of it.
+UTC_KEYS = _wall_clock_keys(_WINDOW, UTC)
+BEIJING_KEYS = _wall_clock_keys(_WINDOW, BEIJING)
 
 
 class BeatScheduleTests(SimpleTestCase):

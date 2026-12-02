@@ -146,13 +146,14 @@ layout and lazy-loaded through `React.lazy` + `Suspense`.
 | `/etf/models` | `EtfModelsPage` | Selected ETFs, full ranking, strategy parameters, realised ledger, equity comparison |
 | `/etf/universe` | `EtfUniversePage` | The rankable ETF directory with search and paging |
 | `/etf/backtest` | `EtfBacktestWorkbenchPage` | ETF rule-backtest creation, progress, pause/resume, server-side sorting |
-| `/backfill` | `BackfillPage` | Catch-up gap survey, run history, series registry, one bounded trigger |
+| `/backfill` | `BackfillPage` | Catch-up gap survey, the live pass, run history, series registry, one bounded trigger |
+| `/processes` | `ProcessesPage` | Current catch-up pass, running backtests, the next 48 h of beat work, and the tasks the workers are executing |
 | `/alerts` | `AlertCenterPage` | Live WebSocket stream plus `/alert-events/` history |
 | `/settings` | `SettingsPage` | Display language and the date contract |
 | `/data-limits` | `DataLimitsPage` | Stored data extents, model thresholds, ETF coverage counts |
 
-Thirteen routes render a page (each wrapped in `withSuspense`), and the table
-lists those thirteen pages plus the `/etf` redirect row. `/etf` is a
+Fourteen routes render a page (each wrapped in `withSuspense`), and the table
+lists those fourteen pages plus the `/etf` redirect row. `/etf` is a
 `<Navigate to="/" replace />` and deliberately not wrapped, because
 `apps/core/tests_frontend.py` counts page wrappers rather than URL entries.
 

@@ -703,3 +703,140 @@ class BackfillApiTests(TestCase):
         # ration, and the payload has to say so rather than imply a number.
         calendar = next(row for row in body if row['name'] == registry.CALENDAR_SERIES)
         self.assertIsNone(calendar['max_calls_per_run'])
+
+
+CURRENT_URL = '/api/v1/catchup/runs/current/'
+CURRENT_KEYS = {'in_flight', 'lock_holder', 'progress', 'current_series', 'budget',
+                'next_beat_fire', 'generated_at'}
+PROGRESS_KEYS = {'series', 'priority', 'outcome', 'units_done', 'units_remaining',
+                 'estimated_calls', 'finished_at'}
+
+
+class CurrentPassApiTests(TestCase):
+    """``runs/current/`` is evidence plus an honest "cannot know", never a progress bar.
+
+    Every row is seeded with an explicit ``finished_at`` because the payload orders by
+    it: a pass repairs series in registry order but finishes them in dependency order,
+    and "reached X" means the last row written, not the last series considered.
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+
+    def tearDown(self):
+        cache.clear()
+
+    def _row(self, *, series, triggered_by, minutes_ago, outcome='OK'):
+        return CatchUpRun.objects.create(
+            series=series, triggered_by=triggered_by, outcome=outcome,
+            finished_at=timezone.now() - timedelta(minutes=minutes_ago),
+        )
+
+    def test_idle_reports_no_pass_and_no_evidence(self):
+        body = self.client.get(CURRENT_URL).json()
+
+        self.assertEqual(set(body), CURRENT_KEYS)
+        self.assertFalse(body['in_flight'])
+        self.assertIsNone(body['lock_holder'])
+        self.assertEqual(body['progress'], [])
+        self.assertIsNone(body['current_series'])
+        self.assertEqual(set(body['budget']), {'max_calls', 'max_seconds', 'lock_seconds'})
+        self.assertEqual(body['budget']['max_calls'], settings.CATCHUP_MAX_CALLS_PER_RUN)
+        self.assertEqual(body['budget']['max_seconds'], settings.CATCHUP_MAX_SECONDS_PER_RUN)
+        self.assertEqual(body['budget']['lock_seconds'], settings.CATCHUP_LOCK_SECONDS)
+        # No beat entry seeded in this database, so the next attempt is unknown rather
+        # than invented.
+        self.assertIsNone(body['next_beat_fire'])
+        self.assertIn('generated_at', body)
+
+    def test_in_flight_lists_the_holders_rows_newest_first(self):
+        cache.set(service.LOCK_KEY, 'beat', 60)
+        self._row(series='ohlcv', triggered_by='beat', minutes_ago=9, outcome='PARTIAL')
+        self._row(series='capital_flow', triggered_by='beat', minutes_ago=5)
+        # Another holder's row inside the same window is not this pass's evidence.
+        self._row(series='suspensions', triggered_by='manual', minutes_ago=1)
+
+        body = self.client.get(CURRENT_URL).json()
+
+        self.assertTrue(body['in_flight'])
+        self.assertEqual(body['lock_holder'], 'beat')
+        self.assertEqual([row['series'] for row in body['progress']],
+                         ['capital_flow', 'ohlcv'])
+        for row in body['progress']:
+            with self.subTest(series=row['series']):
+                self.assertEqual(set(row), PROGRESS_KEYS)
+        self.assertEqual(body['progress'][0]['priority'],
+                         registry.BY_NAME['capital_flow'].priority)
+
+        current = body['current_series']
+        self.assertEqual(current['series'], 'capital_flow')
+        self.assertEqual(current['priority'], registry.BY_NAME['capital_flow'].priority)
+        self.assertEqual(current['sequence'],
+                         [descriptor.name for descriptor in registry.ordered()])
+
+    def test_evidence_older_than_the_window_is_not_claimed(self):
+        cache.set(service.LOCK_KEY, 'manual', 60)
+        self._row(series='ohlcv', triggered_by='manual', minutes_ago=180)
+
+        body = self.client.get(CURRENT_URL).json()
+
+        self.assertTrue(body['in_flight'])
+        self.assertEqual(body['progress'], [])
+        self.assertIsNone(body['current_series'])
+
+    def test_next_beat_fire_is_iso_with_an_offset(self):
+        seed_periodic_task(service.CATCH_UP_BEAT_ENTRY, timezone.now() - timedelta(minutes=5))
+
+        body = self.client.get(CURRENT_URL).json()
+
+        self.assertIsNotNone(body['next_beat_fire'])
+        next_fire = datetime.fromisoformat(body['next_beat_fire'])
+        self.assertIsNotNone(next_fire.tzinfo)
+        self.assertGreater(next_fire, timezone.now())
+        self.assertLessEqual(next_fire, timezone.now() + timedelta(hours=1))
+
+    def test_a_disabled_beat_entry_has_no_next_fire(self):
+        seed_periodic_task(service.CATCH_UP_BEAT_ENTRY,
+                           timezone.now() - timedelta(minutes=5), enabled=False)
+
+        self.assertIsNone(self.client.get(CURRENT_URL).json()['next_beat_fire'])
+
+    def test_a_never_run_beat_entry_has_no_next_fire(self):
+        seed_periodic_task(service.CATCH_UP_BEAT_ENTRY, None)
+
+        self.assertIsNone(self.client.get(CURRENT_URL).json()['next_beat_fire'])
+
+    def test_the_lock_is_read_live_even_when_the_payload_is_cached(self):
+        """A cached holder could claim a pass runs after it finished, or miss one starting."""
+        self.client.get(CURRENT_URL)
+        cache.set(service.LOCK_KEY, 'api', 60)
+
+        body = self.client.get(CURRENT_URL).json()
+
+        self.assertTrue(body['in_flight'])
+        self.assertEqual(body['lock_holder'], 'api')
+
+    def test_current_pass_memoises_and_honours_the_bypasses(self):
+        with patch.object(service, '_build_current_pass',
+                          wraps=service._build_current_pass) as build:
+            service.current_pass()
+            service.current_pass()
+            self.assertEqual(build.call_count, 1, 'a second read must reuse the cache')
+            service.current_pass(refresh=True)
+            self.assertEqual(build.call_count, 2, 'refresh must bypass the read')
+            service.current_pass()
+            self.assertEqual(build.call_count, 2, 'a forced read still writes')
+            service.current_pass(as_of=timezone.now())
+            self.assertEqual(build.call_count, 3, 'an injected clock is never cached')
+            service.current_pass(series=['ohlcv'])
+            self.assertEqual(build.call_count, 4, 'a narrowed registry is never cached')
+
+    @override_settings(CATCHUP_CURRENT_CACHE_SECONDS=0)
+    def test_a_zero_ttl_disables_the_cache(self):
+        with patch.object(service, '_build_current_pass',
+                          wraps=service._build_current_pass) as build:
+            service.current_pass()
+            service.current_pass()
+
+        self.assertEqual(build.call_count, 2)

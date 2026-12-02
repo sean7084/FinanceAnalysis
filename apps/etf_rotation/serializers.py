@@ -161,6 +161,7 @@ class ETFRotationBacktestSerializer(serializers.ModelSerializer):
     """
 
     task_state = serializers.SerializerMethodField()
+    task_age_seconds = serializers.SerializerMethodField()
     has_stale_task_owner = serializers.SerializerMethodField()
 
     def _get_task_owner_state(self, obj):
@@ -173,6 +174,9 @@ class ETFRotationBacktestSerializer(serializers.ModelSerializer):
     def get_task_state(self, obj):
         return self._get_task_owner_state(obj)['task_state']
 
+    def get_task_age_seconds(self, obj):
+        return self._get_task_owner_state(obj)['task_age_seconds']
+
     def get_has_stale_task_owner(self, obj):
         return self._get_task_owner_state(obj)['has_stale_task_owner']
 
@@ -180,7 +184,7 @@ class ETFRotationBacktestSerializer(serializers.ModelSerializer):
         model = ETFRotationBacktest
         fields = [
             'id', 'name', 'status', 'pending_control_action', 'task_state',
-            'has_stale_task_owner',
+            'task_age_seconds', 'has_stale_task_owner',
             'start_date', 'end_date', 'rebalance_frequency',
             'max_positions', 'momentum_lookback', 'defensive_asset',
             'absolute_momentum_filter', 'weighting', 'dedup_track_index', 'max_per_category',
@@ -201,7 +205,8 @@ class ETFRotationBacktestSerializer(serializers.ModelSerializer):
         # a read-only field would silently drop a client's ``LSTM`` and answer 202 with
         # a RULE row, which is worse than the 400 the caller needs to see.
         read_only_fields = [
-            'status', 'pending_control_action', 'task_state', 'has_stale_task_owner',
+            'status', 'pending_control_action', 'task_state', 'task_age_seconds',
+            'has_stale_task_owner',
             'commission_rate', 'min_commission', 'slippage', 'liquidity_floor_multiple',
             'min_trade_notional_fraction', 'drift_band_fraction', 'liquidity_mode',
             'adv_participation_cap', 'kelly_fraction', 'kelly_cap', 'kelly_floor',

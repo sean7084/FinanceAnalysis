@@ -335,6 +335,7 @@ function buildBacktestRun(overrides: Partial<BacktestRunDto> & Pick<BacktestRunD
     strategy_type: 'PREDICTION_THRESHOLD',
     pending_control_action: 'NONE',
     task_state: '',
+    task_age_seconds: null,
     has_stale_task_owner: false,
     start_date: '2023-01-01',
     end_date: '2024-12-31',

@@ -282,8 +282,8 @@ response schemas are in Swagger; this is the map.
 | `/lstm-predictions/` | prediction | LSTM surface |
 | `/backtest/`, `/backtest-trades/` | backtest | Runs, lifecycle actions, comparison curves, trade detail |
 | `/etf/universe/`, `/etf/daily/`, `/etf/features/`, `/etf/signals/`, `/etf/positions/`, `/etf/backtests/` | etf_rotation | ETF rotation: fund directory, daily bars, point-in-time features, rotation signals, position legs, and a create/pause/resume/rerun/restart/delete backtest surface |
-| `/system/date-contract/`, `/system/data-limits/`, `/system/freshness/` | core | Read-only introspection: the date contract, stored-data extent and model thresholds, and the eleven-domain freshness report (cached 900 s) |
-| `/catchup/runs/`, `/catchup/series/` | catchup | Backfill audit trail (filterable, paginated), the zero-quota gap survey at `runs/gaps/`, the series registry, and the bounded `runs/trigger/` action |
+| `/system/date-contract/`, `/system/data-limits/`, `/system/freshness/`, `/system/schedule/`, `/system/celery-active/` | core | Read-only introspection: the date contract, stored-data extent and model thresholds, the eleven-domain freshness report (cached 900 s), the 48-hour beat forecast (cached 300 s), and the worker task probe (cached 30 s, degrades instead of failing) |
+| `/catchup/runs/`, `/catchup/series/` | catchup | Backfill audit trail (filterable, paginated), the zero-quota gap survey at `runs/gaps/`, the live pass at `runs/current/`, the series registry, and the bounded `runs/trigger/` action |
 | `/developer/changelog/` | developer | Public, read-only API changelog |
 
 ### Backtest lifecycle actions
@@ -521,6 +521,64 @@ statuses are cached under `BACKTEST_PAYLOAD_CACHE_SECONDS` with `status`,
 `updated_at` and the overlay ids in the key, so a write to a finished row or a
 different overlay set cannot serve a stale curve.
 
+### Scheduled work and worker activity
+
+Two endpoints back the `/processes` page. Both are reads over shared
+infrastructure and neither spends provider quota.
+
+`GET /api/v1/system/schedule/` forecasts 48 hours of beat work from the
+`PeriodicTask` table — the table `DatabaseScheduler` actually dispatches;
+`settings.CELERY_BEAT_SCHEDULE` is only the seed. One row per enabled entry
+(disabled rows are dropped), each carrying `next_fire` and the occurrences
+folded into `occurrence_count` plus at most `occurrence_limit` (20) instants:
+
+```json
+{
+  "window": {"start": "...", "end": "...", "hours": 48},
+  "generated_at": "...",
+  "occurrence_limit": 20,
+  "total_occurrences": 705,
+  "entries": [
+    {
+      "name": "check-alert-rules-every-5-min",
+      "task": "apps.analytics.tasks.check_alert_rules",
+      "schedule": "*/5 (m/h/d/dM/MY) Asia/Shanghai",
+      "predicted": true,
+      "never_ran": false,
+      "last_run_at": "...",
+      "next_fire": "2026-12-03T10:05:00+00:00",
+      "occurrence_count": 576,
+      "occurrences": ["...", "..."],
+      "occurrences_truncated": true
+    }
+  ]
+}
+```
+
+The fold is not cosmetic: in 48 hours the `*/5` alert poll fires 576 times and
+the two hourly entries 48 each — 672 of roughly 705 instants — so a page listing
+every occurrence would bury the entries that matter. Enumerating every minute of
+the window against each row's own crontab timezone is exact (a crontab *is* the
+set of minutes it selects) and is the same code the schedule regression test
+uses, which is why `apps/core/beat_forecast.py` is importable rather than living
+inside a test. Rows are ordered by `next_fire`, unforecastable rows last.
+`predicted: false` marks a non-crontab (interval/clocked) row, whose `next_fire`
+falls back to `schedule.is_due(last_run_at).next`; `never_ran: true` marks a row
+with no `last_run_at` — the caption is `NEVER_RAN`, never an invented instant.
+Every instant is ISO-8601 **with an offset**. Cached for 300 s.
+
+`GET /api/v1/system/celery-active/` is the only read in this API that talks to
+the broker, so it is deliberately narrow: its own endpoint (a failure cannot
+blank `schedule` beside it), a 0.5 s inspect timeout, and a 30 s cache.
+`?refresh=1` bypasses the cache read so the page's manual button really probes.
+On **any** exception the body is exactly
+`{"available": false, "reason": "..."}` — a degraded answer, never a 5xx. The
+success payload lists only `active()` tasks whose routing key is one of
+`backtest`, `etf-rotation`, `ops`, `train-lightgbm`, `train-lstm`, and states its
+own blind spots in `limits`: the cold-start catch-up runs under `setsid` and is
+not a Celery task, and `CELERY_TASK_IGNORE_RESULT=True` makes `AsyncResult`
+useless, so nothing but what a worker is executing *right now* is visible.
+
 ### System freshness report
 
 `GET /api/v1/system/freshness/` answers, for eleven domains, *how far the newest
@@ -591,13 +649,14 @@ never quote different verdicts.
 
 ### Backfill (catch-up) surface
 
-`apps/catchup` repairs the holes a scheduler outage leaves behind. Four routes
+`apps/catchup` repairs the holes a scheduler outage leaves behind. Five routes
 expose it; none of them spends TuShare quota on a read.
 
 | Route | What it answers |
 | --- | --- |
 | `GET /catchup/runs/` | The `CatchUpRun` audit trail, newest first and paginated. Filters `series`, `outcome`, `triggered_by` mirror the admin's `list_display`/`list_filter` |
 | `GET /catchup/runs/gaps/` | The live survey: one verdict per registered series, zero provider calls, zero writes |
+| `GET /catchup/runs/current/` | The pass in flight: the repair lock, the evidence rows the holder has written, the budget, and the next beat attempt |
 | `GET /catchup/series/` | The registry as data: `name`, `priority`, `layer`, `depends_on`, `cost_shape`, `calls_per_unit`, `detector_class`, `beat_task_name`, `max_calls_per_run` (not paginated) |
 | `POST /catchup/runs/trigger/` | Queue one bounded repair pass |
 
@@ -615,6 +674,46 @@ request read them; `cached` says whether this response reused that payload, and
 `manual`, `api` or `null`) is read live on every request, outside the cache. When
 the calendar itself cannot be verified, every downstream `detail` carries the
 `calendar incomplete, verdict unreliable: ` prefix.
+
+`GET /catchup/runs/current/` answers a different question — *is a pass running,
+and how far has it got?* — and is deliberately **not** a second set of `gaps/`
+keys: `gaps/` is memoised for 60 s while the lock is live, and mixing the two
+re-creates exactly the split that comment warns about.
+
+```json
+{
+  "in_flight": true,
+  "lock_holder": "beat",
+  "progress": [
+    {"series": "capital_flow", "priority": 50, "outcome": "OK", "units_done": 40,
+     "units_remaining": 0, "estimated_calls": 40, "finished_at": "..."}
+  ],
+  "current_series": {"series": "capital_flow", "priority": 50, "sequence": ["trading_calendar", "..."]},
+  "budget": {"max_calls": 200, "max_seconds": 900, "lock_seconds": 1500},
+  "next_beat_fire": "2026-12-03T00:25:00+08:00",
+  "generated_at": "..."
+}
+```
+
+`progress` is the tail of `CatchUpRun` rows the current holder wrote inside the
+last two hours, newest first — evidence, not a progress bar. `current_series` is
+the newest such row plus the registry in priority order (`registry.ordered()`),
+so a page highlights a position in a list rather than inventing a percentage.
+`next_beat_fire` comes from the `catch-up-missed-series-hourly` row's
+`is_due(...).next`; it is `null` — never guessed — when the row is missing,
+disabled or has never run. The evidence is cached for
+`CATCHUP_CURRENT_CACHE_SECONDS` (default 10 s, 0 disables), while `in_flight` and
+`lock_holder` are read live on every request and overlaid, so a cached payload
+can never claim a pass is running after it finished.
+
+Three things this endpoint refuses to fake, because the process that owns them
+does not publish them:
+
+| Asked for | Why it is absent |
+| --- | --- |
+| Time remaining | The deadline is `time.monotonic() + max_seconds` inside the process. The lock TTL is not a countdown: `Budget.spend()` re-arms it on every provider call. |
+| Task id | `CELERY_TASK_IGNORE_RESULT=True`, and the cold-start pass is not a Celery task at all (it runs under `setsid`), so neither `AsyncResult` nor `inspect` can name it. |
+| Percentage | The same series can appear once per pass inside the evidence window; any ratio over those rows would describe the window, not the work. |
 
 `POST /catchup/runs/trigger/` accepts an optional JSON body
 `{"max_calls"?: int, "max_seconds"?: int}`. The server clamps both into
