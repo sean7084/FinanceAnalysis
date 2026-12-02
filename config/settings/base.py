@@ -480,6 +480,13 @@ ETF_BENCHMARK_CODE = env('ETF_BENCHMARK_CODE', default='H00905.CSI')
 ETF_SECONDARY_BENCHMARK_CODES = env.list('ETF_SECONDARY_BENCHMARK_CODES', default=['000905.SH'])
 # Forward-return window the label builder and the models both predict.
 ETF_LABEL_HORIZON_DAYS = env.int('ETF_LABEL_HORIZON_DAYS', default=20)
+# The ETF nightly chain is staggered on the clock (bars 00:45 -> benchmark 01:05 -> features
+# 01:20 -> signal 03:45 CST), but beat does not enforce that order. After a long outage it
+# publishes every overdue entry in the same second -- on 2026-11-29 the signal job ranked a
+# cross-section six sessions behind the bars that were landing in parallel. True refuses to
+# write such a plan (``feature_lag``); False logs the lag and still writes, which is how the
+# rollout ships: observe three trading nights with no ``feature_lag`` line, then flip.
+ETF_SIGNAL_REQUIRE_FRESH_FEATURES = env.bool('ETF_SIGNAL_REQUIRE_FRESH_FEATURES', default=False)
 
 # LightGBM threads. ``DEFAULT_LGB_PARAMS`` pins 4, which leaves most of a 16-core host idle
 # during a sensitivity grid or a seed-averaged retrain. The engine is CPU-only unless the

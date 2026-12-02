@@ -97,6 +97,22 @@ start_detached() {
 	echo "  started $name -> $log"
 }
 
+# Beat publishes every entry whose last_run_at is overdue the moment it starts, so after a
+# long outage the whole nightly ETF chain fires in one second -- on 2026-11-29 the features
+# job read a panel before the bars of the preceding week landed and the signal ranked a
+# cross-section six sessions stale. Advance the watermarks of the entries catch_up can repair
+# from data, so beat waits for each one's next scheduled occurrence; catch_up --trigger
+# startup below then owns the repair, in dependency order rather than in firing order. This
+# needs the database, which this script does not start, and the call sits after the kill loop
+# where nothing has proven Postgres is answering. A transient outage must not tear the stack
+# down and then abort the restart it just made room for, so the settle is best-effort: on
+# failure the restart continues, and a loud warning states what was lost and how to recover.
+# Not `|| true`: the reason is printed, not swallowed, and `set -e` never sees the status.
+if ! "$PYTHON_BIN" "$PROJECT_ROOT/manage.py" settle_beat_watermarks; then
+	echo "WARNING: settle_beat_watermarks failed; continuing the restart without it." >&2
+	echo "WARNING: beat will publish the overdue ETF chain in the same second; the ordering guarantee is lost for this start; run: manage.py settle_beat_watermarks --json" >&2
+fi
+
 start_detached beat env -C "$PROJECT_ROOT" bash scripts/run_celery_beat.sh
 for queues in $STACK_CELERY_QUEUES; do
 	start_detached "worker-${queues//,/-}" env -C "$PROJECT_ROOT" \
