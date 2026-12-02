@@ -153,7 +153,16 @@ database.
 
 ---
 
-## 6. WebSocket: live alert stream
+## 6. WebSocket: live alert stream (route present, no server)
+
+> **No ASGI server runs.** Every startup path is `manage.py runserver` (WSGI),
+> `daphne` was deliberately removed (#149) and `scripts/check_pin_drift.py` keeps
+> it out, and `config/urls.py`'s SPA fallback excludes `ws/` — so an upgrade
+> request returns 404. The SPA no longer opens a socket: `/alerts` is a pure REST
+> view over `/api/v1/alert-events/`. The route, consumer and channel layer remain
+> for the day an ASGI server is deployed, and `send_alert_notifications` still
+> carries its websocket branch; it is simply never *seeded* as a channel, so an
+> event is `SENT` only when a configured channel (email / SMS) actually dispatched.
 
 | Property | Value |
 | --- | --- |
@@ -179,16 +188,16 @@ parameter, nothing to expire and nothing to refresh on reconnect. Dropping the
 auth middleware also dropped a database round-trip per connection, so a socket
 now opens without touching `AUTH_USER`.
 
-When the dashboard is served by Django (default: `http://localhost:8000/`), the
-browser connects to `ws://localhost:8000/ws/alerts/` directly — same origin, no
-proxy. When the pure-Vite HMR flow is used (`http://localhost:5173/`), the Vite
+When served by an ASGI host (`http://localhost:8000/`), a client connects to
+`ws://localhost:8000/ws/alerts/` directly — same origin, no proxy. Under the
+pure-Vite HMR flow (`http://localhost:5173/`), the Vite
 dev server proxies `/ws` to Django, so the browser still sees
 `ws://localhost:5173/ws/alerts/`.
 
 Because every client joins the same group, **every connected client receives
-every alert**, whatever produced it. Reconnect logic stays on the client
-(`frontend/src/hooks/useAlertsSocket.ts`: five attempts, exponential backoff
-capped at 15 s).
+every alert**, whatever produced it. There is no reconnect logic in the SPA any
+more — the former `frontend/src/hooks/useAlertsSocket.ts` hook was deleted with the
+move to pure REST.
 
 ### Message format
 
@@ -208,15 +217,20 @@ On acceptance the consumer joins the global `alerts` group. Server-pushed frames
 Clients send nothing; this is a receive-only stream. Alert events are produced
 by `apps.analytics.tasks.check_alert_rules`, scheduled every 5 minutes, and are
 also persisted for history at `/api/v1/alert-events/`. `asset_symbol` is `null`
-for feed-level alerts (`condition_type=FEED_STALE`), which carry no tradable
-asset; the frame's `message` names the lagging benchmark or feature feed.
+for feed-level alerts (`condition_type=FEED_STALE` or `DATA_STALE`), which carry
+no tradable asset; the frame's `message` names the lagging benchmark or feature
+feed, and `DATA_STALE` events carry `metadata.domain` so the seven freshness
+domains are identifiable.
 
-> **Current state:** the alert-rule tables are empty in the reference database,
-> so the stream connects and stays silent. Create rules via `/api/v1/alerts/`
-> before expecting frames, or leave the seeded `ETF data feed health` rule in
-> place — it is created on the first `check_alert_rules` pass and dispatches to
-> whatever channels `ALERT_NOTIFY_EMAILS` and the websocket group enable. Row
-> counts are in [`metrics.md`](metrics.md).
+> **Current state:** with no ASGI server the route is unreachable, so alert
+> history at `/api/v1/alert-events/` (rendered by `/alerts`) is the only readable
+> record. The seeded `ETF data feed health` rule and the seven `DATA_STALE` rules
+> are created on the first `check_alert_rules` pass and store their channel list
+> at seed time: configure `ALERT_NOTIFY_EMAILS`, then run
+> `manage.py refresh_alert_channels` so the existing rows pick the list up; the
+> next `*/5` tick delivers and marks the event `SENT`. With no channel configured
+> the event lands `FAILED` — the truthful status. Row counts are in
+> [`metrics.md`](metrics.md).
 
 ---
 
@@ -530,6 +544,9 @@ no leading index and the same report feeds the `*/5` alert poll.
       "stale_after_sessions": 1,
       "status": "ok",
       "reason_code": "",
+      "due_time": "01:00",
+      "due_at": "2026-10-31T01:00:00+08:00",
+      "beat_entry": "sync-a-shares-daily-from-tushare",
       "detail": {}
     }
   ]
@@ -541,17 +558,25 @@ entry per domain even before its first rows exist. `status` is one of:
 
 | Status | Meaning |
 | --- | --- |
-| `ok` | The watermark is level with `expected` |
+| `ok` | The watermark is level with `expected` (or the expected session's rows are already stored — see below) |
 | `stale` | `lag_sessions >= stale_after_sessions`; `reason_code` names the lag (`ohlcv_lag`, `prediction_truncated`, …) |
 | `missing` | The domain has no rows at all (`reason_code=missing_rows`) |
-| `not_due` | Level, but the writer for today's session has not had time to run yet |
+| `not_due` | The clock is before `due_at` and the expected session's rows are not stored yet; the comparison target is the previous session |
 | `unknown` | The calendar could not place the dates, or a probe raised (`calendar_unknown`, `coverage_unavailable`, `probe_failed`) — never folded into `ok` |
+
+`due_time` is the Beijing wall-clock slot (`HH:MM`) the domain is expected by,
+`due_at` the concrete instant for this report's `expected` session (ISO datetime,
+`+08:00`), and `beat_entry` the Celery beat entry that writes it. `macro` is
+age-based and carries `null` for all three.
 
 The due instant is the everyday false-positive guard: every writer for session D
 runs between 00:10 and 04:15 on D+1, so a domain's due time is anchored to the
 morning *after* its expected session. Before that instant the comparison target
-is the previous session and a current watermark reads `not_due` rather than
-`stale`. `macro` is in natural days (`detail.basis = "natural_days"`) and never
+is the previous session and a watermark that is still behind reads `not_due`
+rather than `stale`. A watermark that has **already reached** `expected`
+short-circuits to `ok` whatever the clock says: the gate exists to avoid chasing
+a writer that has not run yet, not to call stored data "pending". `macro` is in
+natural days (`detail.basis = "natural_days"`) and never
 `not_due`. The two prediction domains additionally measure the newest stored
 date's coverage of the point-in-time universe once the lag check is level, and
 report `prediction_truncated` below `PREDICTION_MIN_COVERAGE_RATIO` (default

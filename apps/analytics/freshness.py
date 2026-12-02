@@ -336,7 +336,7 @@ def _domain_entry(key, *, now, today, dates, positions, expected, universe):
         return _entry(
             key, latest=None, expected=expected, lag=None,
             status='unknown', reason_code=ReasonCode.PROBE_FAILED,
-            detail={'error': _error_text(exc)},
+            detail={'error': _error_text(exc)}, due_at=due_at,
         )
 
     detail = dict(detail)
@@ -355,7 +355,12 @@ def _domain_entry(key, *, now, today, dates, positions, expected, universe):
         if lag is None:
             status, reason_code = 'unknown', ReasonCode.CALENDAR_UNKNOWN
         elif lag <= 0:
-            status, reason_code = ('ok' if due else 'not_due'), ''
+            # The due gate exists to avoid chasing a writer that has not run yet, not
+            # to call stored data "pending". When ``latest >= expected`` the rows for
+            # the expected session are already on hand, so there is nothing to wait
+            # for and the verdict is ``ok`` whatever the clock says.
+            arrived = latest >= expected
+            status, reason_code = ('ok' if due or arrived else 'not_due'), ''
         elif lag >= threshold:
             status, reason_code = 'stale', DOMAIN_LAG_REASON_CODES[key]
         else:
@@ -383,7 +388,7 @@ def _domain_entry(key, *, now, today, dates, positions, expected, universe):
 
     return _entry(
         key, latest=latest, expected=expected, lag=lag,
-        status=status, reason_code=reason_code, detail=detail,
+        status=status, reason_code=reason_code, detail=detail, due_at=due_at,
     )
 
 
@@ -407,11 +412,19 @@ def _macro_entry(*, today):
         'stale_after_sessions': MACRO_MAX_AGE_DAYS,
         'status': status,
         'reason_code': reason_code,
+        # Hand-written rather than routed through ``_entry`` because macro is the one
+        # age-based domain. The three schedule keys stay for a uniform payload: macro
+        # has no clock slot and no beat entry to mirror, and filling ``beat_entry``
+        # with ``sync-macro-data-monthly`` would break the schedule-drift set assertion.
+        'due_time': None,
+        'due_at': None,
+        'beat_entry': None,
         'detail': {'basis': 'natural_days', 'max_age_days': MACRO_MAX_AGE_DAYS},
     }
 
 
-def _entry(key, *, latest, expected, lag, status, reason_code, detail):
+def _entry(key, *, latest, expected, lag, status, reason_code, detail, due_at=None):
+    due_time = DOMAIN_DUE_TIMES[key]
     return {
         'key': key,
         'label': DOMAIN_LABELS[key],
@@ -421,6 +434,12 @@ def _entry(key, *, latest, expected, lag, status, reason_code, detail):
         'stale_after_sessions': DOMAIN_STALE_AFTER_SESSIONS[key],
         'status': status,
         'reason_code': reason_code,
+        # The schedule contract, rendered for the card: the Beijing wall-clock slot the
+        # domain is expected by, the instant this report measured against, and the beat
+        # entry that owns it. ``beat_entry`` uses ``.get()`` because macro has no entry.
+        'due_time': due_time.isoformat(timespec='minutes') if due_time is not None else None,
+        'due_at': due_at.isoformat() if due_at is not None else None,
+        'beat_entry': DOMAIN_BEAT_ENTRIES.get(key),
         'detail': detail,
     }
 

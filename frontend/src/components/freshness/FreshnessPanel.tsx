@@ -60,6 +60,26 @@ function lastAttemptLine(domain: FreshnessDomainDto, t: Translate): string | nul
 }
 
 /**
+ * The domain's expected production slot, rendered whatever the status is.
+ *
+ * A separate `<small>` rather than a suffix on `detail`: `.metric-detail` clamps
+ * to one visual line, so anything appended would be truncated without a trace. The
+ * bare `due_time` plus the explicit zone label, never `due_at` through
+ * `fmtDateTime` -- that helper formats in the browser's zone, and a UTC+9 browser
+ * would render 04:00 for a slot every runbook calls 03:00. `due_at` (the concrete
+ * instant) rides in the line's `title` only.
+ */
+function dueLine(domain: FreshnessDomainDto, t: Translate): string | null {
+  if (!domain.due_time) {
+    return null
+  }
+  const slot = `${t('freshness.expectedAt')} ${domain.due_time} (${t('freshness.dueZone')})`
+  return domain.beat_entry
+    ? `${slot} · ${t('freshness.beatEntry')} ${domain.beat_entry}`
+    : slot
+}
+
+/**
  * One card per freshness domain, including the healthy ones.
  *
  * A green beat entry is not evidence that anything ran, which is why the panel
@@ -90,6 +110,7 @@ export function FreshnessPanel({ report }: { report: FreshnessReportDto | null }
             domain.reason_code,
           ].filter(Boolean).join(' · ')
           const attempt = lastAttemptLine(domain, t)
+          const due = dueLine(domain, t)
 
           return (
             <article key={domain.key} className={`card metric-card ${statusClass}`}>
@@ -97,6 +118,7 @@ export function FreshnessPanel({ report }: { report: FreshnessReportDto | null }
               <strong>{statusText(domain, t)}</strong>
               <small className="metric-detail">{detail}</small>
               {attempt ? <small className="metric-detail">{attempt}</small> : null}
+              {due ? <small className="metric-detail" title={domain.due_at ?? undefined}>{due}</small> : null}
             </article>
           )
         })}

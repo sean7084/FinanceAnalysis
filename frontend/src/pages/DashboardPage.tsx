@@ -250,7 +250,7 @@ export function DashboardPage() {
   const translatedMetrics = [
     { label: t('dash.macro'), value: summaryValue(dashboard.macroPhase), pending: summaryPending },
     { label: t('dash.predSignals'), value: summaryValue(`${dashboard.predictionSignals} ${t('dash.today')}`), pending: summaryPending },
-    { label: t('dash.alertTriggers'), value: summaryValue(`${dashboard.alertTriggers} ${t('dash.live')}`), pending: summaryPending },
+    { label: t('dash.alertTriggers'), value: summaryValue(`${dashboard.alertTriggers} ${t('dash.today')}`), pending: summaryPending },
     { label: t('dash.completedBacktests'), value: summaryValue(String(dashboard.completedBacktests)), pending: summaryPending },
     { label: t('dash.avgBottomProb'), value: summaryValue(`${(dashboard.avgBottomProbability * 100).toFixed(1)}%`), pending: summaryPending },
     {

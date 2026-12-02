@@ -1817,17 +1817,24 @@ class DashboardSummaryApiTests(DashboardStockFixtures, TestCase):
         # Fixtures seed 0.760000 and 0.520000.
         self.assertAlmostEqual(response.data['avg_bottom_probability'], 0.64, places=6)
 
-    def test_sent_alerts_are_excluded_and_the_payload_is_cached(self):
-        rule = self._rule_for('sent-check')
+    def test_alert_triggers_counts_the_last_day_and_the_payload_is_cached(self):
+        rule = self._rule_for('recent-check')
         self._event(rule, 'triggered')
+        # Delivery status must not matter: a delivered alert is also an alert that fired.
+        self._event(rule, 'sent', status=AlertEvent.Status.SENT)
+        old = self._event(rule, 'old')
+        AlertEvent.objects.filter(pk=old.pk).update(
+            created_at=timezone.now() - timedelta(days=2),
+        )
 
         first = self.client.get(self.URL)
-        self.assertEqual(first.data['alert_triggers'], 1)
+        self.assertEqual(first.data['alert_triggers'], 2)
 
-        self._event(rule, 'sent', status=AlertEvent.Status.SENT)
+        self._event(rule, 'third')
         second = self.client.get(self.URL)
 
-        self.assertEqual(second.data['alert_triggers'], 1)
+        # Still 2: the second call was served from cache, not recounted.
+        self.assertEqual(second.data['alert_triggers'], 2)
         # Identical timestamp proves the second call was served from cache.
         self.assertEqual(first.data['generated_at'], second.data['generated_at'])
 

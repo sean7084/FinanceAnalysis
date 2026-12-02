@@ -1280,13 +1280,21 @@ def send_alert_notifications(event_id):
 def alert_notification_channels():
     """Channels available for an asset-less alert, from what this deployment configured.
 
+    No ``websocket`` baseline. Every startup path is ``manage.py runserver`` (WSGI) -- the
+    ``daphne`` override was deliberately removed and ``check_pin_drift.py`` keeps it out --
+    so ``/ws/`` answers 404 and the ``group_send`` inside ``send_alert_notifications``
+    succeeds into a Redis pub/sub channel with no subscriber. Listing websocket here marked
+    every event ``SENT`` while nothing on earth could receive it. With nothing configured
+    this returns ``[]`` and the event lands ``FAILED``, which is the honest verdict; the
+    websocket branch in ``send_alert_notifications`` stays for the day an ASGI server runs.
+
     Public because the ETF forward-track report creates its own ``LIVE_DRIFT`` rule and must
     derive the same channel list as the feed-health rule; two copies is how one of them ends
     up silently emailing nobody.
     """
-    channels = ['websocket']
+    channels = []
     if getattr(settings, 'ALERT_NOTIFY_EMAILS', []):
-        channels.insert(0, 'email')
+        channels.append('email')
     if getattr(settings, 'ALERTS_ENABLE_SMS', False) and getattr(settings, 'SMS_WEBHOOK_URL', ''):
         channels.append('sms')
     return channels
