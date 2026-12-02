@@ -200,11 +200,22 @@ ENDPOINTS=(
 	# read probes fourteen tables; the cached read is what a warm page load sees.
 	'Data Limits|data limits|/system/data-limits/'
 	'Data Limits|date contract|/system/date-contract/'
-	# Backfill: the memoised gap survey (60 s TTL), the audit-trail page, and the
-	# series registry. The trigger POST is a click, not a mount, so it is not here.
+	# Backfill: the memoised gap survey (60 s TTL), the audit-trail page, the
+	# series registry, and the live pass read (10 s TTL). The trigger POST is a
+	# click, not a mount, so it is not here.
 	'Backfill|run history|/catchup/runs/?page_size=200'
 	'Backfill|gap survey|/catchup/runs/gaps/'
 	'Backfill|series registry|/catchup/series/'
+	'Backfill|current pass|/catchup/runs/current/'
+	# Processes: four sections, four mount-time reads (the backtests section makes
+	# two list requests through one loader). Unconditional: the page mounts every
+	# resource on open whether or not anything is running, and a group that appears
+	# only when the stack happens to have work silently drops out of the count.
+	'Processes|current pass|/catchup/runs/current/'
+	'Processes|running stock backtests|/backtest/?status=RUNNING&page_size=50'
+	'Processes|running ETF backtests|/etf/backtests/?status=RUNNING&page_size=50'
+	'Processes|beat forecast|/system/schedule/'
+	'Processes|celery active tasks|/system/celery-active/'
 )
 
 if [[ -n "$BACKTEST_ID" ]]; then
@@ -375,7 +386,7 @@ lines += [
 BUDGETS = {page: 3.0 for page in (
     'Dashboard', 'Indicator Board', 'Stock Detail', 'Macro Context', 'Models',
     'Backtest', 'ETF Models', 'ETF Universe', 'ETF Workbench', 'Alert Center',
-    'Settings', 'Data Limits', 'Backfill',
+    'Settings', 'Data Limits', 'Backfill', 'Processes',
 )}
 
 for page, items in pages.items():

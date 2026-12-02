@@ -33,6 +33,35 @@ from apps.core.date_contract import (
 
 DATA_LIMITS_CACHE_KEY = 'system_data_limits'
 
+#: One forecast per key. 300 s is measured against what changes it: the window slides
+#: by a minute per minute but the *answers* -- which entries run and how often -- only
+#: move when someone edits the beat table, which the page cannot do.
+BEAT_FORECAST_CACHE_KEY = 'system_beat_forecast'
+DEFAULT_BEAT_FORECAST_CACHE_SECONDS = 300
+
+#: One probe per key, and the floor is the guardrail: a Celery control broadcast costs
+#: a broker round trip with a 0.5 s timeout, and the broker has a documented
+#: socket-drop history (#50), so a page refresh loop must not translate into one
+#: control call per view.
+CELERY_ACTIVE_CACHE_KEY = 'system_celery_active'
+DEFAULT_CELERY_ACTIVE_CACHE_SECONDS = 30
+CELERY_INSPECT_TIMEOUT_SECONDS = 0.5
+
+#: The queues whose work a reader can act on. Beat itself, the sync tasks and the
+#: alert poll are not here: they are short and self-healing, and a task list padded
+#: with them would hide the hour-long backtest underneath.
+CELERY_WATCHED_QUEUES = ('backtest', 'etf-rotation', 'ops', 'train-lightgbm', 'train-lstm')
+
+#: What this probe structurally cannot see. Published with every successful payload so
+#: the page states its own blind spots instead of leaving a reader to infer that a
+#: short list means an idle machine.
+CELERY_ACTIVE_LIMITS = (
+    'The cold-start catch-up pass runs under setsid, not as a Celery task, '
+    'so it never appears here.',
+    'CELERY_TASK_IGNORE_RESULT is on: AsyncResult carries no state for any task, '
+    'so only what a worker is executing right now is visible.',
+)
+
 
 class SPAFallbackView(TemplateView):
     """Render the Vite SPA shell for any non-API, non-admin path.
@@ -258,7 +287,8 @@ def _contract_payload():
 
 
 class SystemInfoViewSet(ViewSet):
-    """Read-only introspection of the date contract, stored-data limits, and data freshness.
+    """Read-only introspection of the date contract, stored-data limits, data
+    freshness, scheduled work, and worker activity.
 
     No serializer: every action returns a plain dict of scalars, matching the
     ``ETFRotationSignalViewSet.freshness`` shape. ``date_contract`` reads module
@@ -266,7 +296,10 @@ class SystemInfoViewSet(ViewSet):
     because the OHLCV earliest bound is a sequential scan. ``freshness`` defers both
     the query work and the caching to ``apps.analytics.freshness`` -- the report is
     shared with the ``*/5`` alert loop, which must see the same verdict this endpoint
-    serves.
+    serves. ``schedule`` forecasts the beat table without touching a worker, and
+    ``celery_active`` is the only action that talks to the broker: it degrades to an
+    ``available: false`` body instead of failing, and nothing on a synchronous
+    page-load path except its own page calls it.
     """
 
     def get_queryset(self):
@@ -293,3 +326,106 @@ class SystemInfoViewSet(ViewSet):
         from apps.analytics.freshness import freshness_report
 
         return Response(freshness_report())
+
+    @action(detail=False, methods=['get'], url_path='schedule')
+    def schedule(self, request):
+        """The next 48 hours of beat work, folded to one row per ``PeriodicTask``.
+
+        Sourced from the table beat actually dispatches from, not
+        ``settings.CELERY_BEAT_SCHEDULE``: ``CeleryBeat`` runs on
+        ``DatabaseScheduler``, so the settings dict is only the seed and a page built
+        on it would list entries someone has since disabled. Costs no provider quota
+        -- the enumeration is arithmetic over the crontab fields -- and is cached for
+        ``BEAT_FORECAST_CACHE_SECONDS`` because the answer only changes when the table
+        does.
+
+        Imported per call for the same reason as ``freshness``: this surface is one
+        read over shared infrastructure, and the forecast module's imports (the shared
+        task table) belong to the request that needs them, not to URLConf load.
+        """
+        from apps.core.beat_forecast import beat_forecast
+
+        ttl = _cache_seconds('BEAT_FORECAST_CACHE_SECONDS', DEFAULT_BEAT_FORECAST_CACHE_SECONDS)
+        payload = cache.get(BEAT_FORECAST_CACHE_KEY) if ttl > 0 else None
+        if payload is None:
+            payload = beat_forecast()
+            if ttl > 0:
+                cache.set(BEAT_FORECAST_CACHE_KEY, payload, ttl)
+        return Response(payload)
+
+    @action(detail=False, methods=['get'], url_path='celery-active')
+    def celery_active(self, request):
+        """What the workers are executing right now, or an honest "unavailable".
+
+        A Celery control broadcast is the one read on this API that talks to the
+        broker, which is Redis on the NAS with a documented socket-drop history (#50).
+        Four guardrails keep that from becoming an outage of the page that shows it:
+        its own endpoint (so a failure cannot blank ``schedule`` beside it), a 0.5 s
+        inspect timeout wrapped in a blanket ``except`` that degrades to
+        ``{"available": false, "reason": ...}``, a ``CELERY_ACTIVE_CACHE_SECONDS`` TTL
+        of at least 30 s, and no caller on a synchronous page-load path other than
+        this one. ``?refresh=1`` bypasses the cache read so the page's manual button
+        really probes.
+
+        The payload names its own limits because a short list is ambiguous: it cannot
+        see the cold-start catch-up (not a Celery task), and ``CELERY_TASK_IGNORE_RESULT``
+        makes ``AsyncResult`` useless for everything else.
+        """
+        refresh = str(request.query_params.get('refresh') or '').lower() in ('1', 'true', 'yes')
+        ttl = _cache_seconds('CELERY_ACTIVE_CACHE_SECONDS', DEFAULT_CELERY_ACTIVE_CACHE_SECONDS)
+        payload = cache.get(CELERY_ACTIVE_CACHE_KEY) if ttl > 0 and not refresh else None
+        if payload is None:
+            payload = _celery_active_payload()
+            if ttl > 0:
+                # The degraded payload is cached too: when the broker is refusing
+                # connections, one 0.5 s stall per TTL is enough to learn that.
+                cache.set(CELERY_ACTIVE_CACHE_KEY, payload, ttl)
+        return Response(payload)
+
+
+def _cache_seconds(name, default):
+    """A cache TTL setting with ``max(value, 0)``, so zero disables the cache."""
+    return max(int(getattr(settings, name, default) or 0), 0)
+
+
+def _celery_active_payload():
+    """The inspect report, or ``{"available": False, "reason": ...}`` on any failure.
+
+    ``except Exception`` is deliberate and blanket: the broker is a network service
+    whose failure modes (timeout, refused, socket dropped mid-handshake, an inspect
+    reply that is not the shape celery documents) all have the same answer for a
+    reader. A narrower except would hand the page a 500 for one of them.
+    """
+    from config.celery import app as celery_app
+
+    try:
+        replied = celery_app.control.inspect(timeout=CELERY_INSPECT_TIMEOUT_SECONDS).active()
+    except Exception as exc:  # noqa: BLE001 - any broker failure is the same answer
+        return {'available': False, 'reason': f'{type(exc).__name__}: {exc}'}
+
+    workers = []
+    task_count = 0
+    # ``None`` is celery's answer when no worker replied inside the timeout -- not an
+    # empty result, but the same rendering: no task is known to be running.
+    for hostname, entries in sorted((replied or {}).items()):
+        tasks = []
+        for entry in entries or []:
+            queue = str((entry.get('delivery_info') or {}).get('routing_key') or '')
+            if queue and queue not in CELERY_WATCHED_QUEUES:
+                continue
+            tasks.append({
+                'id': entry.get('id') or '',
+                'name': entry.get('name') or '',
+                'queue': queue or None,
+                'time_start': entry.get('time_start'),
+            })
+        task_count += len(tasks)
+        workers.append({'name': hostname, 'tasks': tasks})
+    return {
+        'available': True,
+        'workers': workers,
+        'queues': list(CELERY_WATCHED_QUEUES),
+        'task_count': task_count,
+        'limits': list(CELERY_ACTIVE_LIMITS),
+        'generated_at': timezone.now().isoformat(timespec='seconds'),
+    }

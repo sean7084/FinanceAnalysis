@@ -2340,3 +2340,190 @@ class StaleBacktestSweepTests(TestCase):
             self.assertEqual(run.status, 'FAILED')
             self.assertEqual(run.current_task_id, '')
             self.assertEqual(run.pending_control_action, 'NONE')
+
+
+class SystemScheduleEndpointTests(TestCase):
+    """``/system/schedule/`` answers from the beat table, folded to one row per entry.
+
+    The enumeration itself is pinned in ``apps.core.tests_beat_forecast``; what matters
+    here is that the endpoint reads ``PeriodicTask`` rows (what ``DatabaseScheduler``
+    dispatches) rather than the settings seed, and that its cache does not make a
+    second caller pay for the ~55k membership tests again.
+    """
+
+    URL = '/api/v1/system/schedule/'
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        from apps.core import beat_forecast
+
+        cache.clear()
+        beat_forecast._WINDOW_CACHE.clear()
+
+    def tearDown(self):
+        from django.core.cache import cache
+
+        cache.clear()
+
+    def _entry(self, body, name):
+        return next(entry for entry in body['entries'] if entry['name'] == name)
+
+    def _crontab(self, minute, hour='*'):
+        from django_celery_beat.models import CrontabSchedule
+
+        return CrontabSchedule.objects.create(
+            minute=minute, hour=hour, day_of_week='*', day_of_month='*',
+            month_of_year='*', timezone='Asia/Shanghai',
+        )
+
+    def test_reports_one_folded_row_per_enabled_entry(self):
+        from django_celery_beat.models import PeriodicTask
+
+        PeriodicTask.objects.create(
+            name='check-alert-rules-every-5-min',
+            task='apps.analytics.tasks.check_alert_rules',
+            crontab=self._crontab('*/5'),
+            last_run_at=timezone.now(),
+        )
+        PeriodicTask.objects.create(
+            name='switched-off-entry', task='apps.some.tasks.switched_off',
+            crontab=self._crontab('0'), enabled=False, last_run_at=timezone.now(),
+        )
+
+        response = self.client.get(self.URL)
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(set(body), {'window', 'generated_at', 'occurrence_limit',
+                                     'total_occurrences', 'entries'})
+        self.assertNotIn('switched-off-entry', {entry['name'] for entry in body['entries']})
+        entry = self._entry(body, 'check-alert-rules-every-5-min')
+        self.assertEqual(entry['occurrence_count'], 576)
+        self.assertEqual(len(entry['occurrences']), 20)
+        self.assertTrue(entry['occurrences_truncated'])
+        self.assertEqual(body['window']['hours'], 48)
+        # Every instant isoformatted with an offset, never a bare wall-clock string.
+        self.assertIsNotNone(datetime.datetime.fromisoformat(entry['next_fire']).tzinfo)
+
+    def test_entries_are_ordered_by_next_fire(self):
+        from django_celery_beat.models import PeriodicTask
+
+        # Every-minute fires at the window's first instant; a daily 00:30 is at most a
+        # day behind it, never ahead, whatever minute the suite happens to run on.
+        for name, minute, hour in (('daily-entry', '30', '0'), ('every-minute-entry', '*', '*')):
+            PeriodicTask.objects.create(
+                name=name, task=f'apps.some.tasks.{name}'.replace('-', '_'),
+                crontab=self._crontab(minute, hour), last_run_at=timezone.now(),
+            )
+
+        body = self.client.get(self.URL).json()
+        names = [entry['name'] for entry in body['entries']]
+        fires = [entry['next_fire'] for entry in body['entries'] if entry['next_fire']]
+
+        self.assertLess(names.index('every-minute-entry'), names.index('daily-entry'))
+        self.assertEqual(fires, sorted(fires), 'rows must read in the order they will fire')
+        self.assertEqual(
+            [entry['next_fire'] is None for entry in body['entries']],
+            sorted(entry['next_fire'] is None for entry in body['entries']),
+            'rows with no predicted fire sort last',
+        )
+
+    def test_the_payload_is_cached_for_the_next_caller(self):
+        from django.core.cache import cache
+
+        from apps.core.views import BEAT_FORECAST_CACHE_KEY
+
+        first = self.client.get(self.URL).json()
+
+        self.assertIsNotNone(cache.get(BEAT_FORECAST_CACHE_KEY))
+        self.assertEqual(self.client.get(self.URL).json(), first)
+
+
+class CeleryActiveEndpointTests(TestCase):
+    """``/system/celery-active/`` never 500s on a broker problem, and says so.
+
+    The broker is Redis on the NAS with a documented socket-drop history (#50), so the
+    degraded answer is the normal failure mode and must be produced by the endpoint
+    itself, not by DRF's error handler.
+    """
+
+    URL = '/api/v1/system/celery-active/'
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+
+    def tearDown(self):
+        from django.core.cache import cache
+
+        cache.clear()
+
+    def test_a_raising_control_call_degrades_to_available_false(self):
+        with patch('config.celery.app.control.inspect',
+                   side_effect=RuntimeError('redis: connection reset by peer')):
+            response = self.client.get(self.URL)
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        # The degraded body is exactly the documented pair -- no half-filled fields a
+        # page could render as "no tasks running".
+        self.assertEqual(set(body), {'available', 'reason'})
+        self.assertFalse(body['available'])
+        self.assertIn('RuntimeError', body['reason'])
+        self.assertIn('connection reset', body['reason'])
+
+    def test_a_reply_lists_only_the_watched_queues(self):
+        class FakeInspector:
+            def active(self):
+                return {
+                    'celery@nas': [
+                        {'id': 'task-1', 'name': 'apps.backtest.tasks.run_backtest',
+                         'delivery_info': {'routing_key': 'backtest'}, 'time_start': 1.0},
+                        {'id': 'task-2', 'name': 'apps.markets.tasks.sync_daily_a_shares',
+                         'delivery_info': {'routing_key': 'celery'}, 'time_start': 2.0},
+                    ],
+                }
+
+        with patch('config.celery.app.control.inspect', return_value=FakeInspector()):
+            body = self.client.get(self.URL).json()
+
+        self.assertTrue(body['available'])
+        self.assertEqual(body['task_count'], 1)
+        worker = body['workers'][0]
+        self.assertEqual(worker['name'], 'celery@nas')
+        self.assertEqual([task['id'] for task in worker['tasks']], ['task-1'])
+        self.assertEqual(worker['tasks'][0]['queue'], 'backtest')
+        # The payload states its own blind spots rather than letting a reader guess.
+        self.assertTrue(any('setsid' in limit for limit in body['limits']))
+        self.assertTrue(any('CELERY_TASK_IGNORE_RESULT' in limit for limit in body['limits']))
+
+    def test_no_worker_reply_is_an_empty_list_not_an_error(self):
+        class SilentInspector:
+            def active(self):
+                return None
+
+        with patch('config.celery.app.control.inspect', return_value=SilentInspector()):
+            body = self.client.get(self.URL).json()
+
+        self.assertTrue(body['available'])
+        self.assertEqual(body['workers'], [])
+        self.assertEqual(body['task_count'], 0)
+
+    def test_refresh_bypasses_the_cached_degraded_payload(self):
+        class FakeInspector:
+            def active(self):
+                return {}
+
+        with patch('config.celery.app.control.inspect', side_effect=RuntimeError('boom')):
+            first = self.client.get(self.URL).json()
+        # Still cached: the second read must not reach the broker again.
+        with patch('config.celery.app.control.inspect', return_value=FakeInspector()):
+            second = self.client.get(self.URL).json()
+        with patch('config.celery.app.control.inspect', return_value=FakeInspector()):
+            refreshed = self.client.get(self.URL, {'refresh': '1'}).json()
+
+        self.assertFalse(first['available'])
+        self.assertEqual(second, first)
+        self.assertTrue(refreshed['available'])
