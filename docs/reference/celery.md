@@ -6,7 +6,7 @@
 
 # Celery Task and Queue Reference
 
-_Generated: 2026-11-19T16:32:41Z_
+_Generated: 2026-12-02T17:44:56Z_
 
 Operational guidance -- which worker to start, how to scale backtests, what to do when a task times out -- lives in `docs/how-to/local-setup.md` and `docs/how-to/runbook-sync-failure.md`.
 
@@ -58,7 +58,7 @@ A task decorated with its own `soft_time_limit` / `time_limit` overrides the glo
 
 Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`, which beat reads them against and which must equal `TIME_ZONE`. Celery does not fall back to Django's `TIME_ZONE`, so a deploy that flips one without the other shifts the whole nightly pipeline eight hours and still looks healthy until the data lands late. `apps/core/tests_beat_schedule.py` is the gate.
 
-**57** registered project tasks, **19** beat entries, **38** reachable only through management commands, API actions, or other tasks.
+**61** registered project tasks, **19** beat entries, **42** reachable only through management commands, API actions, or other tasks.
 
 
 ## Task inventory
@@ -71,6 +71,7 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.analytics.tasks.calculate_ema_for_asset` | `ops` | default | global | global | &mdash; |
 | `apps.analytics.tasks.calculate_fibonacci_retracement_for_asset` | `ops` | default | global | global | &mdash; |
 | `apps.analytics.tasks.calculate_indicators_for_all_assets` | `ops` | default | global | global | &mdash; |
+| `apps.analytics.tasks.calculate_indicators_step` | `ops` | default | **600** | **660** | &mdash; |
 | `apps.analytics.tasks.calculate_ma_signals_for_asset` | `ops` | default | global | global | &mdash; |
 | `apps.analytics.tasks.calculate_macd_for_asset` | `ops` | default | global | global | &mdash; |
 | `apps.analytics.tasks.calculate_momentum_signals_for_asset` | `ops` | default | global | global | &mdash; |
@@ -79,6 +80,7 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.analytics.tasks.calculate_rs_scores_for_all_assets` | `ops` | default | global | global | &mdash; |
 | `apps.analytics.tasks.calculate_rsi_for_asset` | `ops` | default | global | global | &mdash; |
 | `apps.analytics.tasks.calculate_signals_for_all_assets` | `ops` | default | global | global | &mdash; |
+| `apps.analytics.tasks.calculate_signals_step` | `ops` | default | **600** | **660** | &mdash; |
 | `apps.analytics.tasks.calculate_sma_for_asset` | `ops` | default | global | global | &mdash; |
 | `apps.analytics.tasks.calculate_stochastic_for_asset` | `ops` | default | global | global | &mdash; |
 | `apps.analytics.tasks.calculate_volume_signals_for_asset` | `ops` | default | global | global | &mdash; |
@@ -103,10 +105,12 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.etf_rotation.tasks.train_etf_rotation_lightgbm` | `train-lightgbm` | explicit | **3600** | **3900** | &mdash; |
 | `apps.etf_rotation.tasks.train_etf_rotation_lstm` | `train-lstm` | explicit | **5400** | **5700** | &mdash; |
 | `apps.factors.tasks.calculate_factor_scores_for_date` | `ops` | default | global | global | &mdash; |
+| `apps.factors.tasks.calculate_factor_scores_step` | `ops` | default | **600** | **660** | &mdash; |
+| `apps.factors.tasks.sync_capital_flow_step` | `ops` | default | **1800** | **2100** | &mdash; |
 | `apps.factors.tasks.sync_daily_capital_flow_snapshots` | `ops` | default | global | global | &mdash; |
 | `apps.macro.tasks.refresh_current_market_context` | `ops` | default | global | global | &mdash; |
 | `apps.macro.tasks.sync_macro_data_monthly` | `ops` | default | global | global | `sync-macro-data-monthly` |
-| `apps.markets.tasks.run_post_sync_universal_refresh` | `ops` | default | **1800** | **2100** | &mdash; |
+| `apps.markets.tasks.refresh_pit_benchmarks_step` | `ops` | default | **600** | **660** | &mdash; |
 | `apps.markets.tasks.sync_asset_history` | `ops` | default | global | global | &mdash; |
 | `apps.markets.tasks.sync_asset_suspensions_weekly` | `ops` | default | global | global | `sync-asset-suspensions-weekly` |
 | `apps.markets.tasks.sync_daily_a_shares` | `ops` | default | global | global | `sync-a-shares-daily-from-tushare` |
@@ -127,6 +131,8 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 
 | Task | Soft limit | Hard limit |
 | --- | --- | --- |
+| `apps.analytics.tasks.calculate_indicators_step` | **600** | **660** |
+| `apps.analytics.tasks.calculate_signals_step` | **600** | **660** |
 | `apps.analytics.tasks.prewarm_dashboard_stocks_cache` | **300** | **330** |
 | `apps.backtest.tasks.run_backtest` | **1800** | **2100** |
 | `apps.catchup.tasks.catch_up_missed_runs` | **1200** | **1500** |
@@ -145,7 +151,9 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.etf_rotation.tasks.sync_etf_universe` | **900** | **1000** |
 | `apps.etf_rotation.tasks.train_etf_rotation_lightgbm` | **3600** | **3900** |
 | `apps.etf_rotation.tasks.train_etf_rotation_lstm` | **5400** | **5700** |
-| `apps.markets.tasks.run_post_sync_universal_refresh` | **1800** | **2100** |
+| `apps.factors.tasks.calculate_factor_scores_step` | **600** | **660** |
+| `apps.factors.tasks.sync_capital_flow_step` | **1800** | **2100** |
+| `apps.markets.tasks.refresh_pit_benchmarks_step` | **600** | **660** |
 | `apps.prediction.tasks.generate_predictions_for_date` | **3600** | **3900** |
 | `apps.prediction.tasks.reconcile_prediction_coverage` | **1500** | **1800** |
 | `apps.prediction.tasks_lightgbm.generate_lightgbm_predictions_for_date` | **3600** | **3900** |
