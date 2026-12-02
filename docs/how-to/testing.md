@@ -40,7 +40,7 @@ resolution) and `apps/backtest/tests.py` (LSTM as a prediction source).
 | --- | --- |
 | `src/pages/BacktestWorkbenchPage.test.tsx` | 21 |
 | `src/lib/queryCache.test.ts` | 10 |
-| `src/hooks/useAlertsSocket.test.ts` | 3 |
+| ~~`src/hooks/useAlertsSocket.test.ts`~~ | removed with the WebSocket hook; `/alerts` is REST-only now |
 | `src/pages/DashboardPage.test.tsx` | 5 |
 | `src/lib/api.test.ts` | 5 |
 | `src/pages/IndicatorBoardPage.test.tsx` | 1 |

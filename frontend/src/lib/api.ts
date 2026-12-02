@@ -39,8 +39,21 @@ export interface AlertEventDto {
   status: string
   alert_name?: string
   asset_symbol?: string | null
+  // The evaluated value that tripped the rule; DRF renders the Decimal as a string.
+  // `null` for asset-less health rules, which page on a verdict rather than a number.
+  trigger_value?: string | null
   message?: string
-  metadata?: { condition_type?: string; reason_code?: string; [key: string]: unknown }
+  metadata?: {
+    condition_type?: string
+    reason_code?: string
+    // The freshness domain a `DATA_STALE` event names (e.g. `stock_factor_scores`).
+    domain?: string
+    [key: string]: unknown
+  }
+  // Channels that actually dispatched when the notification task ran; empty means the
+  // event is recorded `FAILED`. `websocket` only appears when an ASGI server delivered it.
+  dispatched_channels?: string[]
+  notified_at?: string | null
   created_at?: string
 }
 
@@ -1305,6 +1318,15 @@ export interface FreshnessDomainDto {
   // `prediction_truncated`, ...). `unknown` verdicts carry `probe_failed` or
   // `calendar_unknown`.
   reason_code: string
+  // `HH:MM` Beijing wall-clock slot the domain is expected by; `null` for the
+  // age-based `macro` domain, which has no clock entry.
+  due_time: string | null
+  // The instant `due_time` refers to for this report's `expected` session (iso
+  // datetime with the +08:00 offset); `null` when there is no slot. Display-only
+  // metadata: the panel renders `due_time` because it has no fixed-timezone helper.
+  due_at: string | null
+  // The beat entry that writes the domain; `null` only for `macro`.
+  beat_entry: string | null
   // Free-form per-domain evidence; `etf_signal` carries `model_version` and
   // `last_attempt`, the two prediction domains carry a coverage block.
   detail: Record<string, unknown>

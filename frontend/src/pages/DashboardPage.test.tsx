@@ -195,6 +195,9 @@ function freshnessDomain(
     stale_after_sessions: 1,
     status: 'ok',
     reason_code: '',
+    due_time: '03:00',
+    due_at: '2026-10-31T03:00:00+08:00',
+    beat_entry: 'generate-predictions-daily',
     detail: {},
     ...overrides,
   }
@@ -395,7 +398,9 @@ describe('DashboardPage freshness panel', () => {
           },
         }),
         freshnessDomain('macro', 'Macro snapshots', {
-          lag_sessions: 12, stale_after_sessions: 45, status: 'ok', detail: { basis: 'natural_days' },
+          lag_sessions: 12, stale_after_sessions: 45, status: 'ok',
+          due_time: null, due_at: null, beat_entry: null,
+          detail: { basis: 'natural_days' },
         }),
       ],
     })
@@ -423,6 +428,13 @@ describe('DashboardPage freshness panel', () => {
     const notDueCard = screen.getByText('Composite factor scores').closest('article')!
     expect(notDueCard).toHaveClass('fresh-not-due')
     expect(within(notDueCard).getByText('Not due yet')).toBeInTheDocument()
+    // The expected slot is its own detail line, not appended to the clamped detail
+    // string, so the waiting card can say when the domain actually becomes late.
+    expect(
+      within(notDueCard).getByText(
+        'expected by 03:00 (Asia/Shanghai) · beat entry generate-predictions-daily',
+      ),
+    ).toBeInTheDocument()
 
     const unknownCard = screen.getByText('Heuristic predictions').closest('article')!
     expect(unknownCard).toHaveClass('fresh-unknown')

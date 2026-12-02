@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-02T01:54:45Z_
+_Generated: 2026-12-02T16:55:50Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -14,7 +14,7 @@ Every command also accepts the standard Django options (`--version`, `-v/--verbo
 
 `<dynamic-date>` marks a default computed from the current day rather than a fixed constant. Every dynamic default derives from `timezone.localdate()` -- the Beijing calendar date, taken from Django's active timezone and never from the host clock -- so all commands share one reference today. The exact offset from that reference is not published, because it is a property of the command rather than of this sheet. Read the `Help` column for the intended semantics, or the command source for the precise expression.
 
-**66** project commands across **9** apps.
+**67** project commands across **9** apps.
 
 
 ## `apps.analytics`
@@ -84,6 +84,15 @@ Delete TechnicalIndicator rows written under the pre-2026-11-02 UTC key when a n
 | `--start-date` | value | `<dynamic-date>` |  | First affected trade date (default 2026-11-02). |
 | `--batch-size` | value | `5000` |  | Rows per DELETE statement (default 5000). |
 | `--asset-batch-size` | value | `200` |  | Assets per progress checkpoint (default 200). |
+
+
+### `refresh_alert_channels`
+
+Rewrite the channels of the seeded FEED_STALE / DATA_STALE rules from settings.
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--dry-run` | flag | `False` |  | Print what would change without writing anything. |
 
 
 ## `apps.backtest`
