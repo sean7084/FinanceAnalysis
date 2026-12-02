@@ -106,6 +106,33 @@ class CatchUpRunViewSet(viewsets.ReadOnlyModelViewSet):
             'domains': survey['domains'],
         })
 
+    @action(detail=False, methods=['get'], url_path='current')
+    def current(self, request):
+        """The pass in flight, its evidence so far, and the registry walk it implies.
+
+        Deliberately a separate action rather than more keys on ``gaps/``: ``gaps/`` is
+        memoised for 60 s while ``lock_holder`` is read live on every request, and
+        mixing a live field into a cached payload re-creates exactly the split that
+        comment warns about. This action has its own 10 s cache for the evidence rows
+        and overlays the lock the same way ``gaps/`` does.
+
+        Three things a reader will look for and this payload refuses to invent:
+
+        * **time remaining** -- the deadline is ``time.monotonic() + max_seconds``
+          inside the process. The lock TTL is not a countdown: ``Budget.spend``
+          re-arms it on every provider call, so a pass 25 minutes in still reports
+          roughly ``CATCHUP_LOCK_SECONDS`` of life left.
+        * **task id and percentage** -- ``CELERY_TASK_IGNORE_RESULT`` is on, and the
+          cold-start pass is not a Celery task at all (it runs under ``setsid``), so
+          neither ``AsyncResult`` nor ``inspect`` can name or measure it.
+        * **a completion ratio** -- ``progress`` is the tail of evidence rows the
+          holder has already written, not a fraction of the work: the same series can
+          appear once per pass inside the evidence window.
+        """
+        payload = service.current_pass()
+        holder = cache.get(service.LOCK_KEY)
+        return Response({**payload, 'in_flight': bool(holder), 'lock_holder': holder})
+
     @action(detail=False, methods=['post'], url_path='trigger',
             throttle_classes=[ScopedRateThrottle],
             throttle_scope=THROTTLE_SCOPE)

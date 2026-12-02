@@ -16,6 +16,7 @@ beat entry fits inside its Celery time limit.
 import logging
 import time
 from dataclasses import replace
+from datetime import timedelta
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
@@ -297,6 +298,154 @@ def survey_gaps(*, as_of=None, series=None, refresh=False):
 def _survey_cache_seconds():
     return max(int(getattr(settings, 'CATCHUP_SURVEY_CACHE_SECONDS',
                            DEFAULT_SURVEY_CACHE_SECONDS) or 0), 0)
+
+
+# --- the pass in flight ------------------------------------------------------
+
+#: One key, one in-flight report. Short on purpose: the payload's ``progress`` is
+#: evidence the pass writes seconds apart, and a report that lagged it by a minute
+#: would show a finished series as still missing its row.
+CURRENT_CACHE_KEY = 'catchup_current_pass'
+DEFAULT_CURRENT_CACHE_SECONDS = 10
+
+#: How far back the report may claim evidence. A pass is bounded by
+#: ``CATCHUP_MAX_SECONDS_PER_RUN`` (900 s by default) but a manual ``manage.py
+#: catch_up`` may run its own larger budget; two hours covers any legal pass and is
+#: short enough that a previous day's rows never masquerade as the current one.
+CURRENT_EVIDENCE_SECONDS = 2 * 60 * 60
+
+#: One pass writes at most one row per registered series, and two hourly beat passes
+#: both fit inside the evidence window with the same ``triggered_by``, so the cap is a
+#: little over twice the registry. It bounds the payload, not the truth: the count of
+#: rows actually present is never reported as a share of anything.
+CURRENT_PROGRESS_LIMIT = 40
+
+#: The entry the page quotes as "next attempt". Named here rather than in the view so
+#: the registry, the beat table and this report are read through one constant.
+CATCH_UP_BEAT_ENTRY = 'catch-up-missed-series-hourly'
+
+
+def current_pass(*, as_of=None, series=None, refresh=False):
+    """The pass in flight right now, as evidence -- never as a completion ratio.
+
+    ``CatchUpRun`` is post-hoc evidence: ``_record`` stamps ``finished_at`` at
+    construction and saves the row only after the series is repaired, so no row is
+    ever in flight. What the page can honestly show is the tail of rows the current
+    holder has already written, the registry position the pass has reached, and the
+    budget it is allowed to spend -- which is why this payload has no percentage, no
+    task id and no time remaining (see ``CatchUpRunViewSet.current``).
+
+    Cached for ``CATCHUP_CURRENT_CACHE_SECONDS`` (10 s) after the shape of
+    ``freshness_report``: an injected ``as_of`` or a narrowed ``series`` is never
+    cached, because a report built for a simulated clock or part of the registry must
+    not be served to a page asking about all of the present. ``refresh=True`` bypasses
+    the cache read but still writes, so a caller forcing a fresh look leaves the next
+    page load the same answer. A TTL of 0 disables the cache entirely.
+
+    The repair lock is read inside this function so the returned mapping is complete
+    for a non-HTTP caller, but the view re-reads it and overlays the live value: a
+    cached holder could otherwise claim a pass is running after it finished.
+    """
+    injected = as_of is not None
+    now = as_of or timezone.now()
+    cacheable = not injected and not series
+    if cacheable and not refresh:
+        cached_payload = cache.get(CURRENT_CACHE_KEY)
+        if isinstance(cached_payload, dict):
+            return {**cached_payload}
+    payload = _build_current_pass(now, series)
+    if cacheable:
+        ttl = _current_cache_seconds()
+        if ttl > 0:
+            cache.set(CURRENT_CACHE_KEY, payload, ttl)
+    return payload
+
+
+def _current_cache_seconds():
+    return max(int(getattr(settings, 'CATCHUP_CURRENT_CACHE_SECONDS',
+                           DEFAULT_CURRENT_CACHE_SECONDS) or 0), 0)
+
+
+def _build_current_pass(now, series):
+    holder = cache.get(LOCK_KEY)
+    progress = _current_progress(holder, now, series)
+    sequence = [descriptor.name for descriptor in registry.ordered()]
+    current = None
+    if progress:
+        reached = progress[0]
+        current = {
+            'series': reached['series'],
+            'priority': reached['priority'],
+            'sequence': sequence,
+        }
+    return {
+        'in_flight': bool(holder),
+        'lock_holder': holder,
+        'progress': progress,
+        'current_series': current,
+        'budget': {
+            'max_calls': int(settings.CATCHUP_MAX_CALLS_PER_RUN),
+            'max_seconds': int(settings.CATCHUP_MAX_SECONDS_PER_RUN),
+            'lock_seconds': int(settings.CATCHUP_LOCK_SECONDS),
+        },
+        'next_beat_fire': _next_beat_fire(now),
+        'generated_at': now.isoformat(timespec='seconds'),
+    }
+
+
+def _current_progress(holder, now, series):
+    """The rows the current holder has written recently, newest first.
+
+    Filtered by ``triggered_by`` rather than by time alone so an unrelated manual pass
+    that overlapped the window cannot appear under a beat holder. Ordered by
+    ``finished_at`` because the pass repairs series in ``started_at`` order but
+    finishes them in dependency order, and "reached X" means the last series whose row
+    was written. Idle means idle: with no holder there is no current pass, and the
+    finished one it followed is the run history's business.
+    """
+    if not holder:
+        return []
+    rows = CatchUpRun.objects.filter(
+        triggered_by=holder,
+        finished_at__gt=now - timedelta(seconds=CURRENT_EVIDENCE_SECONDS),
+    ).order_by('-finished_at')
+    if series:
+        rows = rows.filter(series__in=set(series))
+    progress = []
+    for row in rows[:CURRENT_PROGRESS_LIMIT]:
+        descriptor = registry.BY_NAME.get(row.series)
+        progress.append({
+            'series': row.series,
+            'priority': None if descriptor is None else descriptor.priority,
+            'outcome': row.outcome,
+            'units_done': row.units_done,
+            'units_remaining': row.units_remaining,
+            'estimated_calls': row.estimated_calls,
+            'finished_at': None if row.finished_at is None else row.finished_at.isoformat(),
+        })
+    return progress
+
+
+def _next_beat_fire(now):
+    """When beat will next offer the catch-up entry, or ``None`` when it will not.
+
+    ``is_due(...).next`` is seconds from *now* once the entry is overdue and the exact
+    remaining delta otherwise, so adding it to ``now`` is the documented way to place
+    the next check without re-implementing the crontab. ``None`` -- never a made-up
+    time -- when the row is missing, disabled, has never run, or its schedule refuses
+    the question: a page that invented a time would be reporting a promise to a reader
+    who cannot verify it.
+    """
+    from django_celery_beat.models import PeriodicTask
+
+    task = PeriodicTask.objects.filter(name=CATCH_UP_BEAT_ENTRY, enabled=True).first()
+    if task is None or task.last_run_at is None:
+        return None
+    try:
+        seconds = float(task.schedule.is_due(task.last_run_at).next)
+    except Exception:  # noqa: BLE001 - an unreadable schedule is unknown, not a guess
+        return None
+    return (now + timedelta(seconds=max(seconds, 0))).isoformat()
 
 
 def _survey(as_of, series):
