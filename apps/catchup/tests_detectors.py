@@ -284,5 +284,7 @@ class DetectorPurityTests(CalendarSeededTests):
         for detector in (detectors.detect_calendar_gap, detectors.detect_benchmark_gap,
                          detectors.detect_etf_daily_gap, detectors.detect_macro_gap,
                          detectors.detect_capital_flow_gap,
-                         detectors.detect_fundamentals_gap, detectors.detect_ohlcv_gap):
+                         detectors.detect_fundamentals_gap, detectors.detect_ohlcv_gap,
+                         detectors.detect_etf_features_gap,
+                         detectors.detect_etf_signal_gap):
             detector(ctx)
