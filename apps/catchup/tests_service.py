@@ -2,6 +2,7 @@
 
 import time
 from datetime import date, timedelta
+from decimal import Decimal
 from unittest.mock import patch
 
 from celery.exceptions import SoftTimeLimitExceeded
@@ -14,8 +15,16 @@ from apps.catchup.detectors import CatchUpContext, SeriesGap, calendar_scan_star
 from apps.catchup.models import CatchUpRun
 from apps.catchup.repairs import MACRO_YIELDS_DENIED_KEY
 from apps.catchup.tests_detectors import DAILY_DISPATCHER, seed_periodic_task, watermark_at
+from apps.etf_rotation.models import ETFDaily, ETFUniverse
 from apps.factors.models import CapitalFlowSnapshot
-from apps.markets.models import Asset, ExchangeTradingCalendar, Market, OHLCV
+from apps.markets.models import (
+    Asset,
+    BenchmarkIndexDaily,
+    ExchangeTradingCalendar,
+    Market,
+    OHLCV,
+)
+from apps.markets.tasks import DEFAULT_INDEX_CODES
 
 AS_OF = date(2026, 10, 30)
 OPEN_DAYS = [date(2026, 10, 26), date(2026, 10, 27), date(2026, 10, 28),
@@ -232,6 +241,58 @@ class CatchUpRunLoopTests(TestCase):
         benchmark = self.outcome_for(rows, 'benchmark_index')
         self.assertEqual(benchmark.outcome, CatchUpRun.Outcome.BLOCKED_UPSTREAM)
         self.assertIn('trading_calendar', benchmark.detail)
+
+    def test_an_unclosed_session_in_the_calendar_does_not_block_dependents(self):
+        # Between 08:00 and 15:00 Beijing the calendar's newest row is yesterday's --
+        # today's is written by the nightly sync -- so its raw gap is today alone,
+        # the session still trading. The calendar's repair narrows that away and
+        # records SKIPPED; the memo must carry the narrowed gap, because dependents
+        # gate on it. Left raw, every dependent reports BLOCKED_UPSTREAM and the
+        # whole catch-up becomes a spend-nothing, repair-nothing no-op for seven
+        # hours of every trading day.
+        #
+        # That missing row is also what would make today an open date, so a
+        # dependent's own scan legitimately reports NO_GAP here rather than SKIPPED:
+        # being considered at all -- not the verdict -- is what this pins.
+        ExchangeTradingCalendar.objects.filter(trade_date=AS_OF).delete()
+        self.seed_dispatcher()
+        OHLCV.objects.bulk_create([
+            OHLCV(asset=asset, date=day, open=1, high=1, low=1, close=1,
+                  adj_close=1, volume=1, amount=1)
+            for asset in self.assets for day in OPEN_DAYS[:-1]
+        ])
+        CapitalFlowSnapshot.objects.bulk_create([
+            CapitalFlowSnapshot(asset=asset, date=day)
+            for asset in self.assets for day in OPEN_DAYS[:-1]
+        ])
+        BenchmarkIndexDaily.objects.bulk_create([
+            BenchmarkIndexDaily(index_code=code, index_name=code, trade_date=day,
+                                close=Decimal('1'))
+            for code in DEFAULT_INDEX_CODES for day in OPEN_DAYS[:-1]
+        ])
+        etf = ETFUniverse.objects.create(ts_code='510500.SH', symbol='510500',
+                                         name='CSI 500 ETF')
+        ETFDaily.objects.bulk_create([
+            ETFDaily(etf=etf, date=day, open=1, high=1, low=1, close=1,
+                     adj_close=1, volume=100, amount=1000)
+            for day in OPEN_DAYS[:-1]
+        ])
+
+        with patch('apps.catchup.service.session_has_closed', return_value=False):
+            rows = self.run_catch_up(series=[
+                'trading_calendar', 'suspensions', 'ohlcv', 'benchmark_index',
+                'index_membership', 'etf_daily', 'capital_flow'])
+
+        calendar = self.outcome_for(rows, 'trading_calendar')
+        self.assertEqual(calendar.outcome, CatchUpRun.Outcome.SKIPPED)
+        # The evidence row keeps the raw gap; only the dependency verdict narrowed.
+        self.assertEqual((calendar.gap_start, calendar.gap_end), (AS_OF, AS_OF))
+        for name in ('suspensions', 'ohlcv', 'benchmark_index', 'index_membership',
+                     'etf_daily', 'capital_flow'):
+            with self.subTest(series=name):
+                row = self.outcome_for(rows, name)
+                self.assertIsNotNone(row)
+                self.assertEqual(row.outcome, CatchUpRun.Outcome.NO_GAP)
 
     # --- record keeping ----------------------------------------------------
 
