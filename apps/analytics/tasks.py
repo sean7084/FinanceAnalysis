@@ -6,7 +6,7 @@ import logging
 import pandas as pd
 import numpy as np
 import talib
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from urllib import request as urllib_request
 from urllib import error as urllib_error
@@ -30,6 +30,23 @@ from .technical_staleness import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_target_date(target_date=None):
+    """The session day a caller asked about, in the shape ``apps.markets.tasks`` uses.
+
+    ``timezone.now().date()`` is the A-share session date by construction -- the UTC
+    day boundary is 08:00 Beijing, which is exactly ``SESSION_DAY_BOUNDARY`` -- so it
+    is the right fallback and equals ``session_today()`` at every instant.
+    Deliberately not ``session_today()`` itself: that cannot be overridden, so a
+    historical replay handed an explicit date would keep computing today.
+    """
+    if target_date:
+        try:
+            return date.fromisoformat(str(target_date))
+        except ValueError:
+            return timezone.now().date()
+    return timezone.now().date()
 
 
 def get_ohlcv_df(asset_id, days_history=200, end_date=None):
@@ -586,11 +603,22 @@ def calculate_fibonacci_retracement_for_asset(asset_id, lookback_days=60):
 
 
 @shared_task
-def calculate_indicators_for_all_assets():
+def calculate_indicators_for_all_assets(ts_codes=None, target_date=None):
+    """Queue every indicator calculator for the assets ``ts_codes`` names.
+
+    ``ts_codes=None`` keeps the whole-table sweep the manual recalculate endpoint
+    relies on; the daily chain passes the dispatcher's current union, i.e. the exact
+    set of assets whose bars the header just wrote. Narrowing matters because the
+    unnarrowed path is ~17,000 broker publishes per night.
+
+    ``target_date`` is carried only so every link of the post-sync chain has one
+    shape. Nothing below this step takes an explicit as-of -- the per-asset
+    calculators read the newest bar themselves -- so it is not forwarded.
     """
-    Triggers all indicator calculations for all assets.
-    """
-    asset_ids = Asset.objects.values_list('id', flat=True)
+    target_assets = Asset.objects.order_by('id')
+    if ts_codes is not None:
+        target_assets = target_assets.filter(ts_code__in=ts_codes)
+    asset_ids = list(target_assets.values_list('id', flat=True))
     print(f"Queueing indicator calculations for {len(asset_ids)} assets.")
     
     for asset_id in asset_ids:
@@ -608,6 +636,29 @@ def calculate_indicators_for_all_assets():
         calculate_fibonacci_retracement_for_asset.delay(asset_id=asset_id)
     
     return f"Successfully queued calculations for {len(asset_ids)} assets."
+
+
+@shared_task(soft_time_limit=600, time_limit=660)
+def calculate_indicators_step(previous=None, target_date=None):
+    """Post-sync chain link 2: fan out the indicator jobs, then pass the day onward.
+
+    ``previous`` is first and defaulted because celery invokes a chain link with its
+    predecessor's return value as positional argument 0; every business argument is
+    a kwarg so that value can never land in one. The incoming dict is merged rather
+    than replaced: the links behind this one still need ``ts_codes`` and
+    ``target_date``, and the chain has no other channel to carry them.
+
+    Why 600 s / 660 s instead of the global 60 s / 300 s pair: narrowed, this step is
+    ~4,500 publishes at 1-3 ms over the LAN (5-14 s), but the unnarrowed path the
+    recalculate endpoint uses is ~17,000 (17-52 s) of pure broker round trips before
+    a single calculation starts. 300 s would leave almost no margin on a busy host.
+    """
+    summary = dict(previous) if isinstance(previous, dict) else {}
+    summary['indicators'] = calculate_indicators_for_all_assets(
+        ts_codes=summary.get('ts_codes'),
+        target_date=target_date,
+    )
+    return summary
 
 
 # ---------------------------------------------------------------------------
@@ -1077,13 +1128,18 @@ def calculate_reversal_signals_for_asset(asset_id, timeperiod_bb=20, timeperiod_
 
 
 @shared_task
-def calculate_rs_scores_for_all_assets():
-    """
-    Cross-asset task: ranks all assets by 20-day return and assigns RS_SCORE.
+def calculate_rs_scores_for_all_assets(target_date=None):
+    """Cross-asset task: ranks all assets by 20-day return and assigns RS_SCORE.
     Top 20% also receive a HIGH_RS_SCORE SignalEvent.
+
+    ``target_date`` is here because RS is the only signal whose as-of day cannot be
+    read off the bars: the ranking is cross-asset and has to name a session, so the
+    date has to survive the whole chain or a historical replay would keep ranking
+    today. A ``None`` default keeps the four existing tests on exactly the path they
+    exercise.
     """
 
-    today = timezone.now().date()
+    today = _resolve_target_date(target_date)
     ensure_pit_membership_coverage([today], context=f'Daily RS refresh for {today}')
     union_asset_ids = point_in_time_union_asset_ids(today)
     asset_ids = list(union_asset_ids)
@@ -1136,19 +1192,50 @@ def calculate_rs_scores_for_all_assets():
 
 
 @shared_task
-def calculate_signals_for_all_assets():
+def calculate_signals_for_all_assets(ts_codes=None, target_date=None):
+    """Phase 10 dispatcher: queue the per-asset signal tasks for ``ts_codes``.
+
+    Narrowing contract is the same as ``calculate_indicators_for_all_assets``:
+    ``None`` means the whole table, which is what the manual recalculate endpoint
+    passes.
+
+    ``target_date`` is forwarded to the RS step instead of being resolved here, since
+    RS is the one signal that picks its own as-of day; dropping it at this hop would
+    pin a historical replay to today while every per-asset task kept using its own
+    newest bar, and the two halves of the night would disagree about the date.
     """
-    Phase 10 dispatcher: queues all signal calculation tasks for every asset.
-    """
-    asset_ids = list(Asset.objects.values_list('id', flat=True))
+    target_assets = Asset.objects.order_by('id')
+    if ts_codes is not None:
+        target_assets = target_assets.filter(ts_code__in=ts_codes)
+    asset_ids = list(target_assets.values_list('id', flat=True))
     for asset_id in asset_ids:
         calculate_ma_signals_for_asset.delay(asset_id)
         calculate_bollinger_signals_for_asset.delay(asset_id)
         calculate_volume_signals_for_asset.delay(asset_id)
         calculate_momentum_signals_for_asset.delay(asset_id)
         calculate_reversal_signals_for_asset.delay(asset_id)
-    calculate_rs_scores_for_all_assets.delay()
+    calculate_rs_scores_for_all_assets.delay(target_date=target_date)
     return f"Queued signal calculations for {len(asset_ids)} assets"
+
+
+@shared_task(soft_time_limit=600, time_limit=660)
+def calculate_signals_step(previous=None, target_date=None):
+    """Post-sync chain link 3: fan out the signal jobs, then hand the day onward.
+
+    Same link contract as ``calculate_indicators_step``: ``previous`` is the
+    predecessor's return value, arriving positionally, and is merged into the
+    summary this step returns so the factor and capital-flow links still know which
+    day and which assets they are working on.
+
+    Why 600 s / 660 s: same shape as the indicator step -- publishing, not computing,
+    but 17,000 unnarrowed publishes outweigh a 300 s hard limit on a busy host.
+    """
+    summary = dict(previous) if isinstance(previous, dict) else {}
+    summary['signals'] = calculate_signals_for_all_assets(
+        ts_codes=summary.get('ts_codes'),
+        target_date=target_date,
+    )
+    return summary
 
 
 def _latest_price(asset_id):

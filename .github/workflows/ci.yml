@@ -285,7 +285,13 @@ jobs:
       # tests included (three detector classes at 5 each, the replay_factor_scores bound
       # at 3, and the survey acceptance test for a fresh dispatcher watermark beside
       # stale tables). Set to measured-minus-four (1796).
-      MIN_TEST_COUNT: "1796"
+      #
+      # Post-sync chain split (refactor/post-sync-chain). Re-measured the local suite at
+      # `Ran 1812 tests in 143.881s`: the monolith's two tests became the chain-shape and
+      # per-step-limit pair, and the fan-out/date-threading/eager-chord-link tests are new.
+      # Set to measured-minus-four (1808). The floor had slipped to 1796 while two PRs
+      # landed tests without raising it; the convention is to re-measure, not to add.
+      MIN_TEST_COUNT: "1808"
 
     steps:
       - uses: actions/checkout@v4

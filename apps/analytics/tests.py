@@ -42,10 +42,12 @@ from .tasks import (
     check_alert_rules,
     send_alert_notifications,
     calculate_fibonacci_retracement_for_asset,
+    calculate_indicators_for_all_assets,
     calculate_ma_signals_for_asset,
     calculate_bollinger_signals_for_asset,
     calculate_rsi_for_asset,
     calculate_rs_scores_for_all_assets,
+    calculate_signals_for_all_assets,
     calculate_volume_signals_for_asset,
     calculate_momentum_signals_for_asset,
 )
@@ -1196,6 +1198,125 @@ class Phase10SignalTests(TestCase):
         response = self.client.post('/api/v1/signals/recalculate/')
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         mock_delay.assert_called_once()
+
+
+class FanOutNarrowingTests(TestCase):
+    """``ts_codes`` narrows the two fan-outs; ``None`` keeps them universe-wide.
+
+    The same function serves the manual recalculate endpoints (which pass nothing and
+    must stay complete) and the daily post-sync chain (which passes the dispatcher's
+    current union so a night stops paying ~17,000 publications). Getting the ``None``
+    branch wrong is the expensive direction: the UI button would quietly refresh a
+    subset, and nothing in the result would say so.
+    """
+
+    INDICATOR_FAN_OUT_TASKS = (
+        'calculate_rsi_for_asset',
+        'calculate_macd_for_asset',
+        'calculate_bollinger_bands_for_asset',
+        'calculate_sma_for_asset',
+        'calculate_ema_for_asset',
+        'calculate_stochastic_for_asset',
+        'calculate_adx_for_asset',
+        'calculate_obv_for_asset',
+        'calculate_fibonacci_retracement_for_asset',
+    )
+    SIGNAL_FAN_OUT_TASKS = (
+        'calculate_ma_signals_for_asset',
+        'calculate_bollinger_signals_for_asset',
+        'calculate_volume_signals_for_asset',
+        'calculate_momentum_signals_for_asset',
+        'calculate_reversal_signals_for_asset',
+    )
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.market = Market.objects.create(code='NAR', name='Narrowing Market')
+        cls.kept = Asset.objects.create(
+            market=cls.market, symbol='600001', ts_code='600001.SH', name='Kept Asset',
+        )
+        cls.dropped = Asset.objects.create(
+            market=cls.market, symbol='600002', ts_code='600002.SH', name='Dropped Asset',
+        )
+
+    def _capture_delays(self, names):
+        mocks = {}
+        for name in names:
+            patcher = patch(f'apps.analytics.tasks.{name}.delay')
+            mocks[name] = patcher.start()
+            self.addCleanup(patcher.stop)
+        return mocks
+
+    def _capture_rs_delay(self):
+        patcher = patch('apps.analytics.tasks.calculate_rs_scores_for_all_assets.delay')
+        mock = patcher.start()
+        self.addCleanup(patcher.stop)
+        return mock
+
+    def test_indicator_fan_out_narrows_to_the_single_matching_asset(self):
+        fan_out = self._capture_delays(self.INDICATOR_FAN_OUT_TASKS)
+
+        calculate_indicators_for_all_assets(ts_codes=['600001.SH'], target_date='2026-04-25')
+
+        for name, mock in fan_out.items():
+            self.assertEqual(
+                [call.kwargs['asset_id'] for call in mock.call_args_list], [self.kept.id], name,
+            )
+
+    def test_indicator_fan_out_without_ts_codes_covers_the_whole_table(self):
+        fan_out = self._capture_delays(self.INDICATOR_FAN_OUT_TASKS)
+
+        calculate_indicators_for_all_assets()
+
+        for name, mock in fan_out.items():
+            self.assertEqual(
+                sorted(call.kwargs['asset_id'] for call in mock.call_args_list),
+                sorted([self.kept.id, self.dropped.id]),
+                name,
+            )
+
+    def test_signal_fan_out_narrows_to_the_single_matching_asset(self):
+        fan_out = self._capture_delays(self.SIGNAL_FAN_OUT_TASKS)
+        self._capture_rs_delay()
+
+        calculate_signals_for_all_assets(ts_codes=['600001.SH'], target_date='2026-04-25')
+
+        for name, mock in fan_out.items():
+            self.assertEqual(
+                [call.args for call in mock.call_args_list], [(self.kept.id,)], name,
+            )
+
+    def test_signal_fan_out_without_ts_codes_covers_the_whole_table(self):
+        fan_out = self._capture_delays(self.SIGNAL_FAN_OUT_TASKS)
+        self._capture_rs_delay()
+
+        calculate_signals_for_all_assets()
+
+        for name, mock in fan_out.items():
+            self.assertEqual(
+                sorted(call.args[0] for call in mock.call_args_list),
+                sorted([self.kept.id, self.dropped.id]),
+                name,
+            )
+
+    def test_signal_fan_out_forwards_the_target_date_to_the_rs_step(self):
+        self._capture_delays(self.SIGNAL_FAN_OUT_TASKS)
+        rs_delay = self._capture_rs_delay()
+
+        calculate_signals_for_all_assets(target_date='2026-04-25')
+
+        # RS is the one signal that has to be told which day it is ranking: it is
+        # cross-asset, so it cannot read the as-of off the bars. Dropping the date at
+        # this hop is how a historical replay ends up ranking today's cross-section.
+        rs_delay.assert_called_once_with(target_date='2026-04-25')
+
+    def test_signal_fan_out_without_a_date_leaves_rs_to_resolve_the_session_itself(self):
+        self._capture_delays(self.SIGNAL_FAN_OUT_TASKS)
+        rs_delay = self._capture_rs_delay()
+
+        calculate_signals_for_all_assets()
+
+        rs_delay.assert_called_once_with(target_date=None)
 
 
 class TechnicalIndicatorBackfillCommandTests(TestCase):
