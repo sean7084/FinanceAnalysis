@@ -497,6 +497,9 @@ def _repair_series(descriptor, ctx, budget, memo):
     if narrowed.is_empty:
         # SKIPPED, not NO_GAP: the data is not complete, it is not due yet. SKIPPED
         # is in DEDUPED_OUTCOMES, so the hourly tick leaves no permanent evidence row.
+        # Dependents gate on the memo, so it must carry the narrowed form; the record
+        # keeps the raw gap, because the evidence row reports the true window.
+        memo[descriptor.name] = narrowed
         return _record(descriptor, ctx, gap, memo, RepairResult(
             units_done=0, units_remaining=0, estimated_calls_spent=0,
             outcome=CatchUpRun.Outcome.SKIPPED,
