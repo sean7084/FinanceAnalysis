@@ -664,5 +664,9 @@ class BackfillApiTests(TestCase):
         self.assertEqual(body[0]['name'], registry.CALENDAR_SERIES)
         capital_flow = next(row for row in body if row['name'] == 'capital_flow')
         self.assertIsNone(capital_flow['beat_task_name'])
-        self.assertIsNone(capital_flow['max_calls_per_run'])
+        self.assertEqual(capital_flow['max_calls_per_run'], 40)
         self.assertEqual(capital_flow['depends_on'], ['trading_calendar', 'ohlcv'])
+        # The cap is per-series, not uniform: a fixed-cost series has no share to
+        # ration, and the payload has to say so rather than imply a number.
+        calendar = next(row for row in body if row['name'] == registry.CALENDAR_SERIES)
+        self.assertIsNone(calendar['max_calls_per_run'])

@@ -1387,8 +1387,8 @@ export interface CatchUpSeriesDto {
   calls_per_unit: number
   detector_class: string
   beat_task_name: string | null
-  // Always present; `null` on a branch where no series caps its own share of
-  // the run budget yet.
+  // Always present; `null` for a series whose cost does not scale with the asset
+  // count, so it has no share of the run budget to ration.
   max_calls_per_run: number | null
 }
 
