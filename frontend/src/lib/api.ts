@@ -294,6 +294,9 @@ export interface BacktestRunDto {
   status: string
   pending_control_action: string
   task_state: string
+  // Seconds since the row's reference write (see apps/core/task_health.py); `null`
+  // when the row has no timestamp to measure from.
+  task_age_seconds: number | null
   has_stale_task_owner: boolean
   start_date: string
   end_date: string
@@ -661,6 +664,18 @@ export async function fetchBacktestRuns(limit = 20): Promise<BacktestRunDto[]> {
   return payload.results
 }
 
+// The running-runs read behind `/processes`. `status` is matched server-side (the
+// endpoint upper-cases it), so a page that asked for RUNNING never receives a list it
+// has to filter itself and then wonder whether it saw all of them.
+export async function fetchBacktestRunsByStatus(
+  status: string,
+  limit = 50,
+): Promise<Paginated<BacktestRunDto>> {
+  return await apiGet<Paginated<BacktestRunDto>>(
+    `/backtest/?status=${encodeURIComponent(status)}&page_size=${limit}`,
+  )
+}
+
 export async function fetchBacktestTrades(runId: number): Promise<BacktestTradeDto[]> {
   return await apiGet<BacktestTradeDto[]>(`/backtest/${runId}/trades/`)
 }
@@ -954,6 +969,7 @@ export interface EtfBacktestDto {
   // row's own Celery task is still alive. `task_state` is '' for any non-RUNNING row.
   pending_control_action: string
   task_state: string
+  task_age_seconds: number | null
   has_stale_task_owner: boolean
   start_date: string
   end_date: string
@@ -1320,6 +1336,75 @@ export async function fetchSystemFreshness(): Promise<FreshnessReportDto> {
   return await apiGet<FreshnessReportDto>('/system/freshness/')
 }
 
+// --- Scheduled work and worker activity -------------------------------------
+//
+// `system/schedule/` is a 48-hour forecast of the beat table (cached 300 s
+// server-side): one row per enabled `PeriodicTask`, with the occurrences folded
+// into a count plus at most `occurrence_limit` instants. `system/celery-active/`
+// is the one broker read in the API: it degrades to `{available: false, reason}`
+// instead of failing, and its own payload lists what it cannot see.
+
+export interface BeatForecastEntryDto {
+  name: string
+  task: string
+  // The row's schedule rendered by celery, for a reader who wants the rule itself.
+  schedule: string
+  // True when the occurrences were enumerated from a crontab; false when the row
+  // fell back to `is_due` (interval/clocked) and the list is empty.
+  predicted: boolean
+  never_ran: boolean
+  last_run_at: string | null
+  // ISO-8601 with an offset, or `null` when nothing can be predicted.
+  next_fire: string | null
+  occurrence_count: number
+  occurrences: string[]
+  occurrences_truncated: boolean
+}
+
+export interface BeatForecastDto {
+  window: { start: string; end: string; hours: number }
+  generated_at: string
+  occurrence_limit: number
+  total_occurrences: number
+  entries: BeatForecastEntryDto[]
+}
+
+export async function fetchBeatForecast(): Promise<BeatForecastDto> {
+  return await apiGet<BeatForecastDto>('/system/schedule/')
+}
+
+export interface CeleryActiveTaskDto {
+  id: string
+  name: string
+  queue: string | null
+  // Epoch seconds as celery reports it, or `null` when the worker omitted it.
+  time_start: number | null
+}
+
+export interface CeleryActiveWorkerDto {
+  name: string
+  tasks: CeleryActiveTaskDto[]
+}
+
+// `available: false` is a documented answer, not an error: the broker is on the
+// NAS and its socket drops. The optional fields are only present when available.
+export interface CeleryActiveDto {
+  available: boolean
+  reason?: string
+  workers?: CeleryActiveWorkerDto[]
+  queues?: string[]
+  task_count?: number
+  limits?: string[]
+  generated_at?: string
+}
+
+// `refresh` bypasses the server-side 30 s cache so the page's manual button really
+// probes the broker instead of replaying the previous answer.
+export async function fetchCeleryActive(options: { refresh?: boolean } = {}): Promise<CeleryActiveDto> {
+  const query = options.refresh ? '?refresh=1' : ''
+  return await apiGet<CeleryActiveDto>(`/system/celery-active/${query}`)
+}
+
 // --- Backfill (catch-up) ----------------------------------------------------
 //
 // `CatchUpRun` audit rows, the zero-quota gap survey, the series registry, and
@@ -1398,6 +1483,51 @@ export interface CatchUpTriggerDto {
   task_id: string | null
   max_calls: number
   max_seconds: number
+}
+
+// `GET /catchup/runs/current/` -- the pass in flight, as evidence only. There is
+// deliberately no percentage and no task id: the deadline is process-private, the
+// lock TTL is re-armed by every provider call, and the cold-start pass is not a
+// Celery task. `progress` is the tail of rows the current holder has written, not
+// a fraction of the work, so it must never be rendered as one.
+export interface CatchUpCurrentProgressDto {
+  series: string
+  priority: number | null
+  outcome: string
+  units_done: number
+  units_remaining: number
+  estimated_calls: number
+  finished_at: string | null
+}
+
+export interface CatchUpCurrentSeriesDto {
+  series: string
+  priority: number | null
+  // The registry in priority order, so the page can show which position the newest
+  // evidence row has reached without inventing a share of it.
+  sequence: string[]
+}
+
+export interface CatchUpBudgetDto {
+  max_calls: number
+  max_seconds: number
+  lock_seconds: number
+}
+
+export interface CatchUpCurrentPassDto {
+  in_flight: boolean
+  lock_holder: string | null
+  progress: CatchUpCurrentProgressDto[]
+  current_series: CatchUpCurrentSeriesDto | null
+  budget: CatchUpBudgetDto
+  // ISO-8601 with an offset, or `null` when the beat entry is missing, disabled or
+  // has never run.
+  next_beat_fire: string | null
+  generated_at: string
+}
+
+export async function fetchCatchUpCurrent(): Promise<CatchUpCurrentPassDto> {
+  return await apiGet<CatchUpCurrentPassDto>('/catchup/runs/current/')
 }
 
 export interface CatchUpTriggerBody {

@@ -46,6 +46,7 @@ function makeRun(overrides: Partial<EtfBacktestDto>): EtfBacktestDto {
     status: 'COMPLETED',
     pending_control_action: 'NONE',
     task_state: '',
+    task_age_seconds: null,
     has_stale_task_owner: false,
     start_date: '2024-01-01',
     end_date: '2026-10-20',

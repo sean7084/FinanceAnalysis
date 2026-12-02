@@ -17,6 +17,7 @@ const EtfModelsPage = lazy(() => import('./pages/EtfModelsPage').then((m) => ({ 
 const EtfUniversePage = lazy(() => import('./pages/EtfUniversePage').then((m) => ({ default: m.EtfUniversePage })))
 const EtfBacktestWorkbenchPage = lazy(() => import('./pages/EtfBacktestWorkbenchPage').then((m) => ({ default: m.EtfBacktestWorkbenchPage })))
 const BackfillPage = lazy(() => import('./pages/BackfillPage').then((m) => ({ default: m.BackfillPage })))
+const ProcessesPage = lazy(() => import('./pages/ProcessesPage').then((m) => ({ default: m.ProcessesPage })))
 
 function withSuspense(element: ReactElement) {
   return <Suspense fallback={<RouteLoadingFallback />}>{element}</Suspense>
@@ -59,6 +60,7 @@ const router = createBrowserRouter([
       { path: 'etf/backtest', element: withSuspense(<EtfBacktestWorkbenchPage />) },
       { path: 'alerts', element: withSuspense(<AlertCenterPage />) },
       { path: 'backfill', element: withSuspense(<BackfillPage />) },
+      { path: 'processes', element: withSuspense(<ProcessesPage />) },
       { path: 'settings', element: withSuspense(<SettingsPage />) },
       { path: 'data-limits', element: withSuspense(<DataLimitsPage />) },
     ],

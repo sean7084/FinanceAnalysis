@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ApiRequestError,
+  fetchCatchUpCurrent,
   fetchCatchUpGaps,
   fetchCatchUpRuns,
   fetchCatchUpSeries,
   triggerCatchUp,
+  type CatchUpCurrentPassDto,
   type CatchUpGapEntryDto,
   type CatchUpRunDto,
   type CatchUpSeriesDto,
@@ -18,6 +20,13 @@ import { useI18n } from '../useI18n'
 const EMPTY_RUNS: CatchUpRunDto[] = []
 const EMPTY_DOMAINS: CatchUpGapEntryDto[] = []
 const EMPTY_SERIES: CatchUpSeriesDto[] = []
+
+// The live pass changes on the order of the rows it writes, so 10 s matches the
+// server-side TTL of `runs/current/`; polling faster would only re-read the memo.
+const CURRENT_PASS_POLL_MS = 10_000
+// When the lock is idle there is nothing to watch minute to minute. One probe a
+// minute still picks up a beat-started pass without keeping the page busy.
+const CURRENT_PASS_IDLE_POLL_EVERY = 6
 
 type TriggerState =
   | { kind: 'accepted'; taskId: string | null; maxCalls: number; maxSeconds: number }
@@ -56,11 +65,45 @@ export function BackfillPage() {
   const gapsResource = useApiResource('catchup/runs/gaps', () => fetchCatchUpGaps())
   const runsResource = useApiResource('catchup/runs?page_size=200', () => fetchCatchUpRuns({ pageSize: 200 }))
   const seriesResource = useApiResource('catchup/series', () => fetchCatchUpSeries())
+  const currentResource = useApiResource('catchup/runs/current', () => fetchCatchUpCurrent())
 
   const gaps = gapsResource.data
   const domains = gaps?.domains ?? EMPTY_DOMAINS
   const runs = runsResource.data?.results ?? EMPTY_RUNS
   const series = seriesResource.data ?? EMPTY_SERIES
+  const current = currentResource.data
+
+  // The poll effect mounts once, so it reads the newest payload and refresh closure
+  // through refs instead of closing over a stale snapshot. Writing them in an effect
+  // (not during render) keeps the interval's phase independent of re-renders.
+  const currentRef = useRef<CatchUpCurrentPassDto | null>(null)
+  const refreshCurrentRef = useRef(currentResource.refresh)
+  useEffect(() => {
+    currentRef.current = current
+    refreshCurrentRef.current = currentResource.refresh
+  })
+
+  useEffect(() => {
+    let idleTicks = 0
+    const intervalId = window.setInterval(() => {
+      // A hidden tab has no observer, and each tick spends a request.
+      if (document.visibilityState !== 'visible') {
+        return
+      }
+      if (!currentRef.current?.lock_holder) {
+        idleTicks += 1
+        if (idleTicks < CURRENT_PASS_IDLE_POLL_EVERY) {
+          return
+        }
+      }
+      idleTicks = 0
+      refreshCurrentRef.current()
+    }, CURRENT_PASS_POLL_MS)
+
+    return () => {
+      window.clearInterval(intervalId)
+    }
+  }, [])
 
   const lastRun = runs[0] ?? null
   const gapSeriesCount = domains.filter((entry) => entry.outcome === 'PARTIAL').length
@@ -68,6 +111,11 @@ export function BackfillPage() {
     (total, entry) => total + (entry.units_remaining ?? 0), 0,
   )
   const totalEstimatedCalls = domains.reduce((total, entry) => total + entry.estimated_calls, 0)
+  // The position of the newest evidence row in the registry, for the "reached X"
+  // label. It is an index into an ordered list, never a share of the work done.
+  const currentPosition = current?.current_series
+    ? current.current_series.sequence.indexOf(current.current_series.series)
+    : -1
 
   const totalRunPages = Math.max(1, Math.ceil(runs.length / runPageSize))
   const clampedRunPage = Math.min(runPage, totalRunPages)
@@ -158,6 +206,103 @@ export function BackfillPage() {
           </div>
         </div>
       )}
+
+      <div className="card">
+        <h3>{t('backfill.currentTitle')}</h3>
+        {currentResource.error && (
+          <p className="status disconnected">{t('backfill.currentLoadError')}</p>
+        )}
+        {!current && !currentResource.error && <TableSkeleton columns={5} rows={3} />}
+        {current && (
+          <>
+            <div className="metric-grid">
+              <article className="metric-card">
+                <span>{t('backfill.lockState')}</span>
+                <strong>
+                  {current.in_flight
+                    ? `${t('backfill.currentInFlight')} · ${current.lock_holder}`
+                    : t('backfill.lockIdle')}
+                </strong>
+                <small className="metric-detail">{fmtDateTime(current.generated_at)}</small>
+              </article>
+              <article className="metric-card">
+                <span>{t('backfill.currentReached')}</span>
+                <strong>{current.current_series?.series ?? '--'}</strong>
+                <small className="metric-detail">
+                  {current.current_series && currentPosition >= 0
+                    ? `${t('backfill.currentPosition')} ${currentPosition + 1}/${current.current_series.sequence.length}`
+                    : t('backfill.currentNoPosition')}
+                </small>
+              </article>
+              <article className="metric-card">
+                <span>{t('backfill.currentBudget')}</span>
+                <strong>
+                  {fmtNumber(current.budget.max_calls, 0)} / {current.budget.max_seconds}s /{' '}
+                  {current.budget.lock_seconds}s
+                </strong>
+              </article>
+              <article className="metric-card">
+                <span>{t('backfill.currentNextBeat')}</span>
+                <strong>
+                  {current.next_beat_fire
+                    ? fmtDateTime(current.next_beat_fire)
+                    : t('backfill.currentNextBeatNone')}
+                </strong>
+              </article>
+            </div>
+
+            {current.current_series && (
+              <p className="subtitle">
+                {t('backfill.currentSequence')}{' '}
+                {current.current_series.sequence.map((name, index) => (
+                  <span key={name}>
+                    {index > 0 ? ' → ' : ''}
+                    {name === current.current_series?.series ? <strong>{name}</strong> : name}
+                  </span>
+                ))}
+              </p>
+            )}
+
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>{t('backfill.colSeries')}</th>
+                    <th>{t('backfill.colOutcome')}</th>
+                    <th>{t('backfill.currentColUnitsDone')}</th>
+                    <th>{t('backfill.colUnitsRemaining')}</th>
+                    <th>{t('backfill.colEstimatedCalls')}</th>
+                    <th>{t('backfill.currentColFinishedAt')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {current.progress.map((row) => (
+                    <tr key={`${row.series}-${row.finished_at ?? ''}`}>
+                      <td>{row.series}</td>
+                      <td>{row.outcome}</td>
+                      <td>{row.units_done}</td>
+                      <td>{row.units_remaining}</td>
+                      <td>{row.estimated_calls}</td>
+                      <td>{fmtDateTime(row.finished_at)}</td>
+                    </tr>
+                  ))}
+                  {current.progress.length === 0 && (
+                    <tr>
+                      <td colSpan={6}>{t('backfill.currentNoEvidence')}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <p className="subtitle">{t('backfill.currentUnavailableTitle')}</p>
+            <ul className="subtitle">
+              <li>{t('backfill.currentTimeUnknown')}</li>
+              <li>{t('backfill.currentTaskUnknown')}</li>
+            </ul>
+          </>
+        )}
+      </div>
 
       {gaps && (
         <div className="card">

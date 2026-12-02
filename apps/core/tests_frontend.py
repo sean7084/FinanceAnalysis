@@ -134,7 +134,7 @@ class PageLoadLatencyHarnessTests(SimpleTestCase):
         Path(__file__).resolve().parents[2] / "scripts" / "measure_browser_time_to_data.sh"
     )
 
-    # The thirteen routed pages, per the router in frontend/src/App.tsx.
+    # The fourteen routed pages, per the router in frontend/src/App.tsx.
     EXPECTED_GROUPS = {
         "Dashboard",
         "Indicator Board",
@@ -149,6 +149,7 @@ class PageLoadLatencyHarnessTests(SimpleTestCase):
         "Settings",
         "Data Limits",
         "Backfill",
+        "Processes",
     }
 
     def _page_files(self):

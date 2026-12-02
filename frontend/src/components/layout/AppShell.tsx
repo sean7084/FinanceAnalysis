@@ -15,7 +15,10 @@ interface NavGroup {
 const navGroups: NavGroup[] = [
   {
     key: 'nav.group.overview',
-    items: [{ to: '/', key: 'nav.dashboard', exact: true }],
+    items: [
+      { to: '/', key: 'nav.dashboard', exact: true },
+      { to: '/processes', key: 'nav.processes', exact: true },
+    ],
   },
   {
     key: 'nav.group.markets',

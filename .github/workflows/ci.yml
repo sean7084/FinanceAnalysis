@@ -285,7 +285,17 @@ jobs:
       # tests included (three detector classes at 5 each, the replay_factor_scores bound
       # at 3, and the survey acceptance test for a fresh dispatcher watermark beside
       # stale tables). Set to measured-minus-four (1796).
-      MIN_TEST_COUNT: "1796"
+      #
+      # Live process visibility (feat/live-processes-visibility). Re-measured at
+      # `Ran 1823 tests` with this PR's 23 new tests included: 7 for the beat forecast
+      # extraction (same instants as the schedule harness, the high-frequency fold, a
+      # never-run row, the interval fallback, the disabled drop and offsets), 9 for
+      # `/catchup/runs/current/` (idle vs in flight, evidence ordering and horizon, the
+      # lock read live over a cached payload, the next-beat shape, and the cache bypass
+      # contract), 3 for `/system/schedule/`, and 4 for `/system/celery-active/`
+      # including the degraded body when the control call raises. Set to
+      # measured-minus-four (1819).
+      MIN_TEST_COUNT: "1819"
 
     steps:
       - uses: actions/checkout@v4
@@ -508,7 +518,15 @@ jobs:
       # well before this batch, which added no frontend tests but did remove three lint
       # warnings and the ratchet that tolerated them. Raised to the measured total so the
       # floor bites again.
-      MIN_TEST_COUNT: "100"
+      # 100 -> 121: the /processes page (seven tests: four sections mounted with their
+      # four resources, the catch-up pass rendered as evidence with no percentage, the
+      # backtest bracket status, the folded beat row plus NEVER_RAN, the worker list with
+      # its stated limits, the degraded celery block, and the manual re-probe bypassing
+      # the cache) and the backfill page's live pass (six: idle, in flight with position
+      # and evidence order, the two unavailable labels, the idle 60 s cadence, the
+      # in-flight 10 s cadence, and a hidden tab that does not poll). Measured by
+      # `npm test`: 125 across 16 files. Set to measured-minus-four (121).
+      MIN_TEST_COUNT: "121"
 
     steps:
       - uses: actions/checkout@v4
