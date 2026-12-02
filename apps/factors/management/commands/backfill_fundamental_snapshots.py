@@ -5,7 +5,19 @@ import pandas as pd
 import tushare as ts
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import Q
+from django.db.models import (
+    Case,
+    Count,
+    Exists,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.core.date_floor import get_historical_data_floor
@@ -20,6 +32,19 @@ from apps.markets.models import Asset, OHLCV
 
 
 FINA_INDICATOR_LOOKBACK_DAYS = 400
+
+# Any of these null in a stored row makes the asset incomplete, for the skip in
+# ``handle`` and for the incomplete-first asset ordering alike -- one definition,
+# because an asset the ordering calls complete while the skip reprocesses it (or
+# the reverse) is how a backlog stops converging.
+CORE_FIELDS_REQUIRED = ('pe', 'pe_ttm', 'pb', 'roe', 'free_share', 'circ_mv')
+
+
+def _missing_core_field_q():
+    query = Q()
+    for field in CORE_FIELDS_REQUIRED:
+        query |= Q(**{f'{field}__isnull': True})
+    return query
 
 
 def _parse_date(value, name):
@@ -64,7 +89,38 @@ class Command(BaseCommand):
             raise CommandError('end-date must be on or after start-date.')
 
         symbols = [token.strip() for token in str(options['symbols'] or '').split(',') if token.strip()]
-        assets = Asset.objects.order_by('ts_code')
+        # Incomplete assets first, then ts_code. With --limit-assets a plain
+        # ts_code ordering re-reads the same head of the list every run and a
+        # backlog never converges. "Incomplete" is the same judgment the loop
+        # below makes -- a bar date without a snapshot row, or a row with a null
+        # core field -- so the ordering can never disagree with what the skip
+        # considers done.
+        window = {'date__gte': start_date, 'date__lte': end_date}
+        bar_count = (OHLCV.objects.filter(asset=OuterRef('pk'), **window)
+                     .order_by().values('asset').annotate(n=Count('pk')).values('n'))
+        snapshot_count = (FundamentalFactorSnapshot.objects
+                          .filter(asset=OuterRef('pk'), **window)
+                          .order_by().values('asset').annotate(n=Count('pk')).values('n'))
+        incomplete_row = FundamentalFactorSnapshot.objects.filter(
+            asset=OuterRef('pk'), **window,
+        ).filter(_missing_core_field_q())
+        assets = (
+            Asset.objects
+            .annotate(
+                # Coalesce to 0: a subquery count returns NULL for an asset with
+                # no rows, and a NULL comparison never matches -- every asset
+                # would then sort as complete.
+                _bar_count=Coalesce(Subquery(bar_count, output_field=IntegerField()), Value(0)),
+                _snapshot_count=Coalesce(Subquery(snapshot_count, output_field=IntegerField()), Value(0)),
+                _incomplete_row=Exists(incomplete_row),
+            )
+            .annotate(_incomplete=Case(
+                When(Q(_incomplete_row=True) | Q(_snapshot_count__lt=F('_bar_count')),
+                     then=Value(0)),
+                default=Value(1), output_field=IntegerField(),
+            ))
+            .order_by('_incomplete', 'ts_code')
+        )
         if symbols:
             assets = assets.filter(symbol__in=symbols)
 
@@ -97,14 +153,7 @@ class Command(BaseCommand):
                 asset=asset,
                 date__gte=trading_dates[0],
                 date__lte=trading_dates[-1],
-            ).filter(
-                Q(pe__isnull=True) |
-                Q(pe_ttm__isnull=True) |
-                Q(pb__isnull=True) |
-                Q(roe__isnull=True) |
-                Q(free_share__isnull=True) |
-                Q(circ_mv__isnull=True)
-            ).exists()
+            ).filter(_missing_core_field_q()).exists()
             if existing_count >= len(trading_dates) and not has_missing_core_fields:
                 if self.repair_same_announcement_roe and self._has_stale_same_announcement_roe_rows(pro, asset, trading_dates):
                     self.stdout.write(

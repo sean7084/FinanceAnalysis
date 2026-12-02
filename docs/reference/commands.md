@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-11-30T11:46:11Z_
+_Generated: 2026-12-01T15:28:25Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -224,7 +224,7 @@ Catch up on the data holes an outage left behind. Beat never replays a missed oc
 | Option | Takes | Default | Required | Help |
 | --- | --- | --- | --- | --- |
 | `--dry-run` | flag | `False` |  | Detect and report gaps without repairing anything. |
-| `--series` | value | `""` |  | Comma-separated subset of: trading_calendar,suspensions,ohlcv,benchmark_index,index_membership,etf_daily,capital_flow,fundamentals,macro_core,macro_yields,technical_indicators,model_data_rs_score,factor_scores,etf_features,predictions |
+| `--series` | value | `""` |  | Comma-separated subset of: trading_calendar,suspensions,ohlcv,benchmark_index,index_membership,etf_daily,capital_flow,fundamentals,macro_core,macro_yields,technical_indicators,model_data_rs_score,factor_scores,etf_features,predictions,etf_rotation_signal |
 | `--max-calls` | value | &mdash; |  | TuShare call budget for this run. |
 | `--max-seconds` | value | &mdash; |  | Wall-clock budget for this run. |
 | `--trigger` | value | `manual` |  |  |

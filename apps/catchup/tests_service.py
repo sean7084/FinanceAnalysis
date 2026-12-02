@@ -119,6 +119,38 @@ class CatchUpRunLoopTests(TestCase):
 
     # --- budget ------------------------------------------------------------
 
+    def test_series_budget_debits_the_parent_exactly_once_per_spend(self):
+        # A capped series must stay visible in the run total. If spend() never
+        # debited the parent the loop's affordability gate would over-commit;
+        # if it debited twice, every later series would starve.
+        parent = self.budget(calls=100)
+        series = service._SeriesBudget(parent, max_calls=10)
+        self.assertEqual(series.remaining_calls, 10)
+        series.spend(4)
+        self.assertEqual((parent.spent_calls, parent.remaining_calls), (4, 96))
+        self.assertEqual(series.remaining_calls, 6)
+        series.spend(6)
+        self.assertEqual((parent.spent_calls, parent.remaining_calls), (10, 90))
+        self.assertEqual(series.remaining_calls, 0)
+        # margin_seconds=0: the helper's deadline is 60s out and the default margin
+        # is 60s, so only an explicit margin isolates the cap from the wall clock.
+        self.assertFalse(series.can_afford(1, margin_seconds=0))
+
+    def test_series_budget_ceiling_bounds_affordability_not_the_parent_budget(self):
+        parent = self.budget(calls=100)
+        series = service._SeriesBudget(parent, max_calls=7)
+        # The cap, not the parent's 100 remaining, decides how many assets fit.
+        self.assertEqual(series.affordable_assets(calls_per_asset=3), 2)
+        self.assertEqual(series.take_dates(list(range(10)), cost_per_unit=2), [0, 1, 2])
+        series.spend(6)
+        self.assertTrue(series.can_afford(1, margin_seconds=0))
+        self.assertFalse(series.can_afford(2, margin_seconds=0))  # cap spent, parent still has 94
+        self.assertEqual(parent.spent_calls, 6)
+        # A nearly exhausted parent is still the binding limit when it is smaller.
+        tight = service._SeriesBudget(self.budget(calls=2), max_calls=40)
+        self.assertEqual(tight.remaining_calls, 2)
+        self.assertEqual(tight.affordable_assets(calls_per_asset=3), 1)
+
     def test_call_budget_stops_run(self):
         ExchangeTradingCalendar.objects.filter(trade_date=OPEN_DAYS[-1]).delete()
         self.seed_dispatcher(days_ago=9)

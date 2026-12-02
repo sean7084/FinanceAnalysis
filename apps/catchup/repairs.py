@@ -268,6 +268,20 @@ def replay_etf_features(ctx, gap, budget):
                dates=gap.missing_dates)
 
 
+def repair_etf_signal(ctx, gap, budget):
+    """The same entry point the beat writes, replayed for the newest session.
+
+    No provider quota, so nothing is spent. The generator resolves the newest
+    eligible snapshot itself, which is why the gap is one unit rather than one
+    per missed session: an older occurrence would only rewrite the same as-of
+    plan under a stale date.
+    """
+    summary = _run('generate_etf_rotation_signal',
+                   signal_type='MONTHLY', model_type='RULE')
+    return _ok(summary or f'rotation signal regenerated for {gap.missing_dates[0]}',
+               calls=0, dates=gap.missing_dates)
+
+
 def delegate_predictions(ctx, gap, budget):
     """Hand the oldest hole to the reconcile task that already owns it.
 

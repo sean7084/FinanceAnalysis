@@ -118,6 +118,37 @@ class Budget:
         return list(dates[:limit])
 
 
+class _SeriesBudget:
+    """A view of ``Budget`` with its own ceiling, for one series.
+
+    A per-asset series on a backlog has no natural bound besides the run budget:
+    ``capital_flow`` alone spent 180 of the 200 calls, the loop broke at
+    ``fundamentals`` and the whole derived layer was never visited. The wrapper
+    caps what one series may spend while every ``spend`` still debits the parent,
+    so the loop's affordability gate and the run total stay honest.
+    """
+
+    def __init__(self, parent, max_calls):
+        self.parent = parent
+        self.remaining_calls = min(parent.remaining_calls, int(max_calls))
+
+    def can_afford(self, calls, margin_seconds=TIME_MARGIN_SECONDS):
+        return (self.remaining_calls >= int(calls)
+                and self.parent.can_afford(calls, margin_seconds))
+
+    def spend(self, calls):
+        self.parent.spend(calls)
+        self.remaining_calls -= int(calls)
+        return self.remaining_calls
+
+    def affordable_assets(self, calls_per_asset):
+        return max(1, self.remaining_calls // max(int(calls_per_asset), 1))
+
+    def take_dates(self, dates, cost_per_unit):
+        limit = max(1, self.remaining_calls // max(int(cost_per_unit), 1))
+        return list(dates[:limit])
+
+
 def lock_ttl_for(max_seconds):
     """The lock lifetime for a run of ``max_seconds``. Never shorter than the run."""
     return max(int(getattr(settings, 'CATCHUP_LOCK_SECONDS', 1500)),
@@ -415,6 +446,13 @@ def _blocking_upstream(descriptor, ctx, memo):
     return blocked
 
 
+def _series_budget(descriptor, budget):
+    """``budget`` capped to the descriptor's per-series ceiling, when it has one."""
+    if descriptor.max_calls_per_run is None:
+        return budget
+    return _SeriesBudget(budget, descriptor.max_calls_per_run)
+
+
 def _without_unclosed_session(gap, ctx):
     """Drop the still-trading session from a gap, keeping any genuine hole behind it.
 
@@ -467,7 +505,7 @@ def _repair_series(descriptor, ctx, budget, memo):
         memo[descriptor.name] = narrowed
         gap = narrowed
     try:
-        result = descriptor.repair(ctx, gap, budget)
+        result = descriptor.repair(ctx, gap, _series_budget(descriptor, budget))
     except SoftTimeLimitExceeded:
         raise _StopCatchUp(_record(descriptor, ctx, gap, memo, RepairResult(
             units_done=0, units_remaining=gap.unit_count, estimated_calls_spent=0,
