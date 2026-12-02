@@ -286,5 +286,8 @@ class DetectorPurityTests(CalendarSeededTests):
                          detectors.detect_capital_flow_gap,
                          detectors.detect_fundamentals_gap, detectors.detect_ohlcv_gap,
                          detectors.detect_etf_features_gap,
-                         detectors.detect_etf_signal_gap):
+                         detectors.detect_etf_signal_gap,
+                         detectors.detect_technical_indicator_gap,
+                         detectors.detect_rs_score_gap,
+                         detectors.detect_factor_score_gap):
             detector(ctx)

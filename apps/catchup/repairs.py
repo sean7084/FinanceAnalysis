@@ -36,6 +36,18 @@ PERMISSION_MARKERS = ('没有权限', '权限', 'permission', 'denied', '抱歉�
 # this prefix, so it is named once here rather than repeated ad hoc.
 DISPATCH_FAILED_PREFIX = 'Dispatch failed: '
 
+# Oldest-first dates one pass may recompute. calculate_factor_scores_for_date is a
+# bulk read-and-upsert over the PIT union (no provider call, no inference), so the
+# bound is wall clock, not quota: CATCHUP_MAX_SECONDS_PER_RUN is 900 s for the whole
+# pass and TIME_MARGIN_SECONDS keeps 60 s in hand. Deliberately NOT max_calls_per_run
+# -- that ceiling is denominated in TuShare calls and this series spends none, so
+# routing it through _SeriesBudget would debit the run's quota for zero calls and
+# steal it from capital_flow. Also deliberately not "let the soft limit stop it":
+# _repair_series turns SoftTimeLimitExceeded into _StopCatchUp, which BREAKS the
+# loop, so a factor-score overrun would cost etf_features, predictions and
+# etf_rotation_signal their turn.
+FACTOR_SCORE_MAX_DATES_PER_RUN = 5
+
 
 @dataclass(frozen=True)
 class RepairResult:
@@ -266,12 +278,33 @@ def replay_model_data(ctx, gap, budget):
 
 
 def replay_factor_scores(ctx, gap, budget):
+    """Oldest dates first, bounded by wall clock rather than by quota.
+
+    ``calculate_factor_scores_for_date`` is a bulk read-and-upsert over the PIT
+    union -- no provider call, no inference -- so the reason to truncate is the
+    run's wall clock, and the reason not to route this through
+    ``max_calls_per_run`` is that the ceiling is denominated in TuShare calls this
+    series never spends. Letting the soft limit stop it is no better: a
+    ``SoftTimeLimitExceeded`` here becomes ``_StopCatchUp``, which breaks the whole
+    loop and costs ``etf_features``, ``predictions`` and ``etf_rotation_signal``
+    their turn.
+
+    No checkpoint file: the unit is one date and the upsert is idempotent per
+    ``(asset, date, mode)``, so the database is the checkpoint.
+    """
     from apps.factors.tasks import calculate_factor_scores_for_date
 
-    for day in gap.missing_dates:
+    dates = list(gap.missing_dates[:FACTOR_SCORE_MAX_DATES_PER_RUN])
+    for day in dates:
         calculate_factor_scores_for_date(target_date=day.isoformat())
-    return _ok(f'factor scores recomputed for {len(gap.missing_dates)} dates',
-               dates=gap.missing_dates)
+    remaining = len(gap.missing_dates) - len(dates)
+    return RepairResult(
+        units_done=len(dates), units_remaining=max(remaining, 0),
+        estimated_calls_spent=0,
+        outcome=(CatchUpRun.Outcome.PARTIAL if remaining else CatchUpRun.Outcome.OK),
+        detail=f'factor scores recomputed for {len(dates)} of {len(gap.missing_dates)} dates',
+        repaired_dates=tuple(dates),
+    )
 
 
 def replay_etf_features(ctx, gap, budget):

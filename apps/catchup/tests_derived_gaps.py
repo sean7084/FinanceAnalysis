@@ -14,15 +14,21 @@ outage, and each test class below pins one of them:
 * A backlogged ``capital_flow`` spent the whole run budget before the loop
   reached priority >= 80, so the derived layer was never visited. The per-series
   call cap is what lets one run cover every layer.
+* The stock derived layer -- indicators, RS_SCORE, factor scores -- shared the
+  feature job's blind spot: they run inside the dispatcher's post-sync chord, so
+  the dispatcher watermark stayed fresh while the 2026-11 backlog kept their
+  steps from running at all. They are detected from their stored rows now.
 """
 
+import time
 from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from apps.catchup import detectors, registry, service
+from apps.analytics.models import TechnicalIndicator
+from apps.catchup import detectors, registry, repairs, service
 from apps.catchup.detectors import CatchUpContext, calendar_scan_start
 from apps.catchup.models import CatchUpRun
 from apps.catchup.tests_detectors import (
@@ -31,13 +37,14 @@ from apps.catchup.tests_detectors import (
     watermark_at,
 )
 from apps.catchup.tests_service import LOC_MEM_CACHE
+from apps.core.date_floor import session_key_timestamp
 from apps.etf_rotation.models import (
     ETFDaily,
     ETFFeatureSnapshot,
     ETFRotationSignal,
     ETFUniverse,
 )
-from apps.factors.models import CapitalFlowSnapshot, FundamentalFactorSnapshot
+from apps.factors.models import CapitalFlowSnapshot, FactorScore, FundamentalFactorSnapshot
 from apps.markets.models import (
     Asset,
     BenchmarkIndexDaily,
@@ -212,10 +219,14 @@ class DerivedLayerCatchUpTests(EtfSeedMixin, TestCase):
                 patch('apps.markets.tasks.sync_daily_a_shares', return_value='synced'), \
                 patch('apps.etf_rotation.tasks.compute_etf_features_daily'), \
                 patch('apps.prediction.tasks.reconcile_prediction_coverage'), \
+                patch('apps.factors.tasks.calculate_factor_scores_for_date'), \
                 patch('apps.catchup.detectors.coverage_gaps', return_value=[]):
             # The predictions stub keeps this harness to the loop's budget
             # behaviour; its detector needs point-in-time membership fixtures
-            # that have nothing to do with the derived-layer reach it tests.
+            # that have nothing to do with the derived-layer reach it tests. The
+            # factor-score stub is the same idea: a data-level detector makes that
+            # repair run for real, and it would raise PITMembershipCoverageError
+            # on this membership-less fixture.
             return service.run_catch_up(**kwargs)
 
     def seed_complete_ohlcv(self, days=OPEN_DAYS):
@@ -334,3 +345,176 @@ class DerivedLayerCatchUpTests(EtfSeedMixin, TestCase):
         budget = captured['budget']
         self.assertEqual(budget.spent_calls, spent)
         self.assertEqual(budget.remaining_calls, 200 - spent)
+
+
+class StockDerivedSeedMixin:
+    """Fixture rows for the three data-level stock derived detectors."""
+
+    def setUp(self):
+        self.market = Market.objects.create(code='CN', name='China')
+        self.asset = Asset.objects.create(
+            market=self.market, symbol='600000', ts_code='600000.SH', name='A0',
+            list_date=date(2015, 1, 1),
+        )
+        self.ctx = CatchUpContext(as_of=AS_OF, open_dates=tuple(OPEN_DAYS),
+                                  window_start=OPEN_DAYS[0])
+
+    def seed_indicator(self, day, indicator_type='SMA'):
+        # ``create`` on purpose: it routes through ``save()``, which fills
+        # ``param_key``; ``bulk_create`` would leave the uniqueness key NULL.
+        return TechnicalIndicator.objects.create(
+            asset=self.asset, timestamp=session_key_timestamp(day),
+            indicator_type=indicator_type, value=1,
+        )
+
+    def seed_factor_score(self, day, mode=FactorScore.FactorMode.COMPOSITE):
+        return FactorScore.objects.create(asset=self.asset, date=day, mode=mode)
+
+    def ctx_ending_at(self, as_of):
+        """The full window, but the session under test is not the newest open day."""
+        return CatchUpContext(as_of=as_of, open_dates=tuple(OPEN_DAYS),
+                              window_start=OPEN_DAYS[0])
+
+
+class TechnicalIndicatorGapTests(StockDerivedSeedMixin, TestCase):
+    """The indicator table's own newest non-RS row, not the dispatcher watermark."""
+
+    def test_a_watermark_level_with_the_calendar_is_empty(self):
+        self.seed_indicator(AS_OF)
+        self.assertTrue(detectors.detect_technical_indicator_gap(self.ctx).is_empty)
+
+    def test_three_sessions_behind_reports_exactly_those_dates(self):
+        self.seed_indicator(OPEN_DAYS[1])
+        gap = detectors.detect_technical_indicator_gap(self.ctx)
+        self.assertEqual(gap.kind, detectors.KIND_REPLAY)
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[2:]))
+        self.assertEqual(gap.estimated_calls, 0)
+
+    def test_an_empty_table_is_an_empty_gap(self):
+        # A repair bounded to ctx.open_dates cannot bootstrap an empty table, and
+        # an unrepairable gap would block every dependent series forever.
+        self.assertTrue(detectors.detect_technical_indicator_gap(self.ctx).is_empty)
+
+    def test_open_dates_after_the_as_of_are_never_reported(self):
+        self.seed_indicator(OPEN_DAYS[0])
+        gap = detectors.detect_technical_indicator_gap(self.ctx_ending_at(OPEN_DAYS[2]))
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[1:3]))
+
+    def test_a_fresh_rs_score_row_does_not_mask_a_stale_indicator_set(self):
+        # RS_SCORE is written and repaired by model_data_rs_score. Without the
+        # exclusion this reads the fresh RS timestamp and reports NO_GAP over a
+        # non-RS set that is four sessions stale -- the original blind spot.
+        self.seed_indicator(OPEN_DAYS[0])
+        self.seed_indicator(AS_OF, indicator_type='RS_SCORE')
+        gap = detectors.detect_technical_indicator_gap(self.ctx)
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[1:]))
+
+
+class RsScoreGapTests(StockDerivedSeedMixin, TestCase):
+    """RS_SCORE only: the slice replay_model_data rewrites."""
+
+    def test_a_watermark_level_with_the_calendar_is_empty(self):
+        self.seed_indicator(AS_OF, indicator_type='RS_SCORE')
+        self.assertTrue(detectors.detect_rs_score_gap(self.ctx).is_empty)
+
+    def test_three_sessions_behind_reports_exactly_those_dates(self):
+        self.seed_indicator(OPEN_DAYS[1], indicator_type='RS_SCORE')
+        gap = detectors.detect_rs_score_gap(self.ctx)
+        self.assertEqual(gap.kind, detectors.KIND_REPLAY)
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[2:]))
+        self.assertEqual(gap.estimated_calls, 0)
+
+    def test_an_empty_table_is_an_empty_gap(self):
+        self.assertTrue(detectors.detect_rs_score_gap(self.ctx).is_empty)
+
+    def test_open_dates_after_the_as_of_are_never_reported(self):
+        self.seed_indicator(OPEN_DAYS[0], indicator_type='RS_SCORE')
+        gap = detectors.detect_rs_score_gap(self.ctx_ending_at(OPEN_DAYS[2]))
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[1:3]))
+
+    def test_a_fresh_non_rs_row_does_not_mask_a_stale_rs_score(self):
+        # Attributing a non-RS indicator's freshness to this series would report
+        # NO_GAP over a hole backfill_model_data is the only repair for.
+        self.seed_indicator(OPEN_DAYS[0], indicator_type='RS_SCORE')
+        self.seed_indicator(AS_OF)
+        gap = detectors.detect_rs_score_gap(self.ctx)
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[1:]))
+
+
+class FactorScoreGapTests(StockDerivedSeedMixin, TestCase):
+    """COMPOSITE only: the same slice the freshness panel reads."""
+
+    def test_a_watermark_level_with_the_calendar_is_empty(self):
+        self.seed_factor_score(AS_OF)
+        self.assertTrue(detectors.detect_factor_score_gap(self.ctx).is_empty)
+
+    def test_three_sessions_behind_reports_exactly_those_dates(self):
+        self.seed_factor_score(OPEN_DAYS[1])
+        gap = detectors.detect_factor_score_gap(self.ctx)
+        self.assertEqual(gap.kind, detectors.KIND_REPLAY)
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[2:]))
+        self.assertEqual(gap.estimated_calls, 0)
+
+    def test_an_empty_table_is_an_empty_gap(self):
+        self.assertTrue(detectors.detect_factor_score_gap(self.ctx).is_empty)
+
+    def test_open_dates_after_the_as_of_are_never_reported(self):
+        self.seed_factor_score(OPEN_DAYS[0])
+        gap = detectors.detect_factor_score_gap(self.ctx_ending_at(OPEN_DAYS[2]))
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[1:3]))
+
+    def test_a_fresh_non_composite_score_does_not_mask_a_stale_composite_set(self):
+        # ``_probe_stock_factor_scores`` filters COMPOSITE only; a detector that
+        # counted every mode would report NO_GAP while the panel stayed red.
+        self.seed_factor_score(OPEN_DAYS[0])
+        self.seed_factor_score(AS_OF, mode=FactorScore.FactorMode.TECHNICAL)
+        gap = detectors.detect_factor_score_gap(self.ctx)
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[1:]))
+
+
+class ReplayFactorScoresTests(TestCase):
+    """The date bound is wall clock, and it must not spend the run's call quota."""
+
+    def setUp(self):
+        self.ctx = CatchUpContext(as_of=AS_OF, open_dates=tuple(OPEN_DAYS),
+                                  window_start=OPEN_DAYS[0])
+        self.budget = service.Budget(max_calls=100, deadline=time.monotonic() + 60,
+                                     lock_ttl=600, holder='manual')
+
+    def gap(self, days):
+        return detectors.SeriesGap('factor_scores', detectors.KIND_REPLAY,
+                                   missing_dates=tuple(days))
+
+    def test_a_seven_date_backlog_recomputes_five_oldest_first(self):
+        days = [AS_OF - timedelta(days=6 - index) for index in range(7)]
+        with patch('apps.factors.tasks.calculate_factor_scores_for_date') as recalc:
+            result = repairs.replay_factor_scores(self.ctx, self.gap(days), self.budget)
+
+        self.assertEqual([call.kwargs['target_date'] for call in recalc.call_args_list],
+                         [day.isoformat() for day in days[:5]])
+        self.assertEqual(result.units_done, 5)
+        self.assertEqual(result.units_remaining, 2)
+        self.assertEqual(result.outcome, CatchUpRun.Outcome.PARTIAL)
+        self.assertEqual(result.estimated_calls_spent, 0)
+        self.assertEqual(result.repaired_dates, tuple(days[:5]))
+
+    def test_a_short_backlog_finishes_ok(self):
+        days = [AS_OF - timedelta(days=2 - index) for index in range(3)]
+        with patch('apps.factors.tasks.calculate_factor_scores_for_date') as recalc:
+            result = repairs.replay_factor_scores(self.ctx, self.gap(days), self.budget)
+
+        self.assertEqual(recalc.call_count, 3)
+        self.assertEqual(result.units_done, 3)
+        self.assertEqual(result.units_remaining, 0)
+        self.assertEqual(result.outcome, CatchUpRun.Outcome.OK)
+        self.assertEqual(result.estimated_calls_spent, 0)
+
+    def test_the_run_budget_is_untouched(self):
+        # The bound is wall clock, never max_calls_per_run: this series spends no
+        # TuShare calls, so debiting the parent's quota here would steal it from
+        # capital_flow.
+        with patch('apps.factors.tasks.calculate_factor_scores_for_date'):
+            repairs.replay_factor_scores(self.ctx, self.gap([AS_OF]), self.budget)
+
+        self.assertEqual(self.budget.spent_calls, 0)
+        self.assertEqual(self.budget.remaining_calls, 100)

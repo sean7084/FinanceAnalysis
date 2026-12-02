@@ -278,7 +278,14 @@ jobs:
       # measured `Ran 1595 tests` (== CI discovered; the fix series adds the reset-index,
       # tuple-feature, training-window, per_date_ic, holding-amortization, board-level, and
       # dedupe guards). Set to measured-minus-four (1591). Frontend floor unchanged (100).
-      MIN_TEST_COUNT: "1682"
+      #
+      # Stock derived-layer data-level detection (fix/catchup-stock-derived-detectors).
+      # The number below had drifted far ahead of this comment's last entry; re-measured
+      # the local --noinput suite at `Ran 1800 tests in 133.675s` with this PR's 19 new
+      # tests included (three detector classes at 5 each, the replay_factor_scores bound
+      # at 3, and the survey acceptance test for a fresh dispatcher watermark beside
+      # stale tables). Set to measured-minus-four (1796).
+      MIN_TEST_COUNT: "1796"
 
     steps:
       - uses: actions/checkout@v4
