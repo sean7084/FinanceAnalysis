@@ -248,6 +248,26 @@ def sync_daily_capital_flow_snapshots(target_date=None, lookback_days=None):
     return f'Capital flow sync completed for {start_date}..{as_of}'
 
 
+@shared_task(soft_time_limit=1800, time_limit=2100)
+def sync_capital_flow_step(previous=None, target_date=None):
+    """Post-sync chain link 5, and the only step allowed to die.
+
+    1800 s / 2100 s is the old monolith's pair, unchanged: the capital-flow backfill
+    still spends >=350 s in inter-call pauses alone (two TuShare calls per asset at a
+    0.35 s pause each), which the global 60 s limit would kill on its first asset.
+    Being last is what makes that budget acceptable -- the 2026-11-20 nights were lost
+    because this leg sat second and starved the three steps behind it, so a timeout
+    here now costs today's snapshot and nothing else.
+
+    ``previous`` is the predecessor's return value, arriving positionally; the merged
+    summary it returns is the chain's final result, which is the one thing an operator
+    inspecting the last link can read to see what the whole night did.
+    """
+    summary = dict(previous) if isinstance(previous, dict) else {}
+    summary['capital_flow'] = sync_daily_capital_flow_snapshots(target_date=target_date)
+    return summary
+
+
 @shared_task
 def calculate_factor_scores_for_date(
     target_date=None,
@@ -423,3 +443,22 @@ def calculate_factor_scores_for_date(
         )
 
     return f'Factor scores calculated for {len(assets)} assets on {as_of}. Created: {created_count}'
+
+
+@shared_task(soft_time_limit=600, time_limit=660)
+def calculate_factor_scores_step(previous=None, target_date=None):
+    """Post-sync chain link 4: score the day, then forward a summary and nothing else.
+
+    The envelope is merged and returned because the capital-flow link behind this one
+    still needs ``target_date`` and ``ts_codes``. What goes into it is
+    ``calculate_factor_scores_for_date``'s own one-line result string, never the score
+    rows: those are ``Decimal``-heavy and the chain's serializer is json, so carrying
+    them would either fail the step or silently stringify every number.
+
+    600 s / 660 s over the global pair: one date, bulk reads, no inference, but the
+    cross-sectional ranks and the technical reversal pass scale with the universe and
+    the global 60 s soft limit is an idle-host number.
+    """
+    summary = dict(previous) if isinstance(previous, dict) else {}
+    summary['factor_scores'] = calculate_factor_scores_for_date(target_date=target_date)
+    return summary

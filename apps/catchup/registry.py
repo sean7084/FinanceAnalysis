@@ -16,8 +16,8 @@ the daily dispatcher rather than at an entry named after the series:
   window by ``sync_daily_a_shares``, whose watermark is the honest one.
 * ``technical_indicators`` / ``model_data_rs_score`` / ``factor_scores`` -- detected
   data-level against the official calendar, not the beat watermark, for the same
-  reason as ``etf_features``: they run inside ``run_post_sync_universal_refresh``, a
-  chord callback off the daily dispatcher whose ``last_run_at`` stayed fresh while a
+  reason as ``etf_features``: they run as links of the post-sync chain, a chord
+  body off the daily dispatcher whose ``last_run_at`` stayed fresh while a
   backlogged ``capital_flow`` step consumed the whole soft limit before these steps
   ran (2026-11). The beat name is kept only so ``classify_cause`` can still separate
   a beat outage from a provider gap.

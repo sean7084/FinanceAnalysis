@@ -1,7 +1,7 @@
 import logging
 import time
 from collections import defaultdict
-from celery import chord, shared_task
+from celery import chain, chord, shared_task
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
@@ -13,9 +13,9 @@ from datetime import date, timedelta
 import tushare as ts
 
 from apps.analytics.indicator_warmup import technical_indicator_warmup_prefill_start_date
-from apps.analytics.tasks import calculate_indicators_for_all_assets, calculate_signals_for_all_assets
+from apps.analytics.tasks import calculate_indicators_step, calculate_signals_step
 from apps.core.date_floor import get_historical_data_floor
-from apps.factors.tasks import calculate_factor_scores_for_date, sync_daily_capital_flow_snapshots
+from apps.factors.tasks import calculate_factor_scores_step, sync_capital_flow_step
 from .benchmarking import ACTIVE_PIT_BENCHMARK_SPECS, refresh_latest_point_in_time_union_benchmark
 
 from .models import Asset, AssetSuspension, BenchmarkIndexDaily, ExchangeTradingCalendar, IndexMembership, OHLCV, Market
@@ -1297,44 +1297,73 @@ def sync_asset_history(
         return f"Error for {stock_code}: {str(e)}"
 
 
-@shared_task(soft_time_limit=1800, time_limit=2100)
-def run_post_sync_universal_refresh(sync_results=None, target_date=None):
-    """
-    Refresh cross-asset daily metrics after all OHLCV sync fan-out tasks complete.
+@shared_task(soft_time_limit=600, time_limit=660)
+def refresh_pit_benchmarks_step(previous=None, target_date=None, ts_codes=None):
+    """Post-sync chain link 1: refresh every PIT benchmark series for the day.
 
-    Overrides the global 60s / 300s pair, same as ``run_backtest``: this task runs
-    the PIT benchmark refresh, capital-flow sync, factor scores, technical
-    indicators and signals across the whole effective universe in sequence. It fits
-    inside 60s only on an idle host, so a backlog replay or a concurrent retrain
-    used to kill it with ``SoftTimeLimitExceeded`` and leave the PIT benchmark and
-    daily predictions silently stuck on the last successful date.
+    ``previous`` comes first and defaults because celery hands a chain link its
+    predecessor's return value as positional argument 0 -- on the daily dispatcher's
+    chord path that value is the header's list of ``sync_asset_history`` results, and
+    on the no-signatures path there is no predecessor at all. Every business argument
+    is a kwarg for the same reason: a business positional would silently receive that
+    list, and ``ts_codes`` would quietly become the wrong thing.
+
+    What it returns is the chain's envelope, so it holds JSON scalars only
+    (``CELERY_TASK_SERIALIZER`` is json). ``ts_codes`` is the dispatcher's own current
+    union -- the exact assets whose bars the header just wrote, and the only narrowing
+    the fan-outs behind it can trust. Re-deriving it from
+    ``effective_universe_tradeable_assets`` would return model objects, full-scan
+    ``OHLCV.date`` and raise ``PITMembershipCoverageError`` when membership coverage is
+    short, turning "stale data" into "the whole derived layer is down".
+
+    600 s / 660 s over the global pair, mirroring ``sync_etf_daily_recent``: three
+    incremental specs of local compute, but a series with no rows yet builds its seed
+    from scratch.
     """
     as_of = _resolve_target_date(target_date)
-    pit_benchmark_results = []
+    refreshed_series = []
     for spec_index_codes, spec_policy, spec_code in ACTIVE_PIT_BENCHMARK_SPECS:
-        pit_benchmark_results.append(refresh_latest_point_in_time_union_benchmark(
+        result = refresh_latest_point_in_time_union_benchmark(
             target_date=as_of.isoformat(),
             index_codes=spec_index_codes,
             policy=spec_policy,
             benchmark_code=spec_code,
-        ))
-    factor_result = calculate_factor_scores_for_date(target_date=as_of.isoformat())
-    technical_indicator_result = calculate_indicators_for_all_assets()
-    signal_result = calculate_signals_for_all_assets()
-    # Last, deliberately. capital_flow is the leg that ate this task's entire 1800s
-    # budget: the three SoftTimeLimitExceeded tracebacks of 2026-11-20 (10:12 /
-    # 15:56 / 16:57) all die inside backfill_capital_flow_snapshots._fetch_margin_detail,
-    # one asset at a time at two calls and a 0.35s pause each -- about 22 minutes of
-    # sleeping alone for 1,886 assets. It used to sit second, so factor scores,
-    # indicators and signals never ran on any recorded night. Nothing after it here
-    # waits on it: factor scores read the newest CapitalFlowSnapshot at or before
-    # as_of, and the 02:00/02:30 prediction jobs read FactorScore.
-    capital_flow_result = sync_daily_capital_flow_snapshots(target_date=as_of.isoformat())
-    synced_assets = len(sync_results or [])
-    return (
-        f"Post-sync refresh queued for {as_of}: synced_assets={synced_assets}; "
-        f"pit_benchmark={pit_benchmark_results}; capital_flow={capital_flow_result}; "
-        f"factor_scores={factor_result}; technical_indicators={technical_indicator_result}; signals={signal_result}"
+        )
+        refreshed_series.append(f"{result.get('benchmark_code')}={result.get('refresh_mode')}")
+    return {
+        'target_date': as_of.isoformat(),
+        'ts_codes': [str(ts_code) for ts_code in (ts_codes or ())],
+        'synced_assets': len(previous) if isinstance(previous, (list, tuple)) else 0,
+        'pit_benchmarks': ', '.join(refreshed_series),
+    }
+
+
+def _post_sync_chain(as_of, ts_codes):
+    """The post-sync refresh as one dependency-ordered chain, one step per link.
+
+    It used to be a single task holding five inline calls, which meant one 1800 s
+    budget shared by all of them and one exception losing the rest: a slow indicator
+    fan-out starved the signal and factor steps, and only the whole-task timeout ever
+    reported it. A chain gives every step its own limit and its own failure line.
+
+    No ``group`` anywhere: a group inside a chain becomes a chord, and a chord barrier
+    is what silently lost the 2026-11-08 night -- one header task's Redis
+    ``ConnectionError`` raised ``ChordError`` and the callback was never delivered.
+
+    ``chain`` is safe under ``CELERY_TASK_IGNORE_RESULT=True`` because ``trace.py``
+    hands the predecessor's in-process return value straight to the next link instead
+    of reading it back from the result backend, so no result is stored for any link.
+
+    The order is load-bearing, and capital flow being last is the whole point: see
+    ``sync_capital_flow_step`` and ``apps/catchup/detectors.py``.
+    """
+    iso_date = _resolve_target_date(as_of).isoformat()
+    return chain(
+        refresh_pit_benchmarks_step.s(target_date=iso_date, ts_codes=list(ts_codes)),
+        calculate_indicators_step.s(target_date=iso_date),
+        calculate_signals_step.s(target_date=iso_date),
+        calculate_factor_scores_step.s(target_date=iso_date),
+        sync_capital_flow_step.s(target_date=iso_date),
     )
 
 
@@ -1422,10 +1451,11 @@ def sync_daily_a_shares(target_date=None):
             )
         )
 
+        body = _post_sync_chain(today, summary.get('current_union_ts_codes', []))
         if signatures:
-            chord(signatures)(run_post_sync_universal_refresh.s(target_date=today.isoformat()))
+            chord(signatures)(body)
         else:
-            run_post_sync_universal_refresh.delay(target_date=today.isoformat())
+            body.apply_async()
 
         print(
             f"Fetched current constituents: union={summary['current_union_count']} overlap={summary['overlap_count']} "

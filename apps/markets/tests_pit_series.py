@@ -70,15 +70,38 @@ class DualPitSeriesTests(TestCase):
             self.assertEqual(seed.daily_return, Decimal('0'))
 
     def test_daily_loop_refreshes_every_active_spec(self):
-        with patch.object(market_tasks, 'refresh_latest_point_in_time_union_benchmark') as refresh, \
-             patch.object(market_tasks, 'sync_daily_capital_flow_snapshots', return_value={}), \
-             patch.object(market_tasks, 'calculate_factor_scores_for_date', return_value={}), \
-             patch.object(market_tasks, 'calculate_indicators_for_all_assets', return_value={}), \
-             patch.object(market_tasks, 'calculate_signals_for_all_assets', return_value={}):
-            market_tasks.run_post_sync_universal_refresh(target_date=self.d2.isoformat())
+        """One refresh per active spec, each with its own policy and series code.
+
+        This used to patch the five steps of the old post-sync monolith from
+        ``apps.markets.tasks``; those steps now live in three apps, so the patches
+        intercepted nothing and the test passed while verifying almost nothing. It
+        exercises the step that owns the loop instead -- the loop is the behaviour, and
+        the chain's link order is pinned separately in ``apps.markets.tests``.
+        """
+        stub_summary = {'benchmark_code': 'CSI500_PIT', 'refresh_mode': 'incremental'}
+        with patch.object(market_tasks, 'refresh_latest_point_in_time_union_benchmark',
+                          return_value=stub_summary) as refresh:
+            summary = market_tasks.refresh_pit_benchmarks_step(
+                target_date=self.d2.isoformat(),
+                ts_codes=[self.main.ts_code, self.chinext.ts_code],
+            )
         self.assertEqual(refresh.call_count, len(ACTIVE_PIT_BENCHMARK_SPECS))
+        for spec, call in zip(ACTIVE_PIT_BENCHMARK_SPECS, refresh.call_args_list):
+            index_codes, policy, benchmark_code = spec
+            self.assertEqual(call.kwargs, {
+                'target_date': self.d2.isoformat(),
+                'index_codes': index_codes,
+                'policy': policy,
+                'benchmark_code': benchmark_code,
+            })
         called_codes = [call.kwargs.get('benchmark_code') for call in refresh.call_args_list]
         self.assertIn('CSI500_PIT', called_codes)
+        # The link's envelope is what the rest of the chain reads, so it has to name the
+        # day, the assets and a summary that is a JSON scalar rather than the raw dicts.
+        self.assertEqual(summary['target_date'], self.d2.isoformat())
+        self.assertEqual(summary['ts_codes'], [self.main.ts_code, self.chinext.ts_code])
+        self.assertEqual(summary['synced_assets'], 0)
+        self.assertIsInstance(summary['pit_benchmarks'], str)
 
     def test_official_comparison_specs_include_csi1000(self):
         from apps.backtest.comparison import BENCHMARK_SERIES_SPECS

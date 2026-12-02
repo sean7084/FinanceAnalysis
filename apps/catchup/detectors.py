@@ -59,9 +59,9 @@ KIND_REPLAY = 'replay'
 CALENDAR_DAY_PADDING = 2
 
 # Beat entry that owns the daily dispatcher and its post-sync chain. Indicators,
-# factor scores and RS_SCORE have no beat entry of their own -- they run inside
-# run_post_sync_universal_refresh, which is a chord callback -- so the dispatcher's
-# watermark is the only evidence available for them.
+# factor scores and RS_SCORE have no beat entry of their own -- they run as links of
+# the post-sync chain, which the dispatcher starts as a chord body -- so the
+# dispatcher's watermark is the only evidence available for them.
 DAILY_DISPATCHER_ENTRY = 'sync-a-shares-daily-from-tushare'
 
 
@@ -374,8 +374,8 @@ def _session_watermark_gap(series, watermark_date, ctx, detail):
 def detect_technical_indicator_gap(ctx):
     """The indicator table's newest non-RS row, not the dispatcher watermark.
 
-    ``technical_indicators`` runs inside ``run_post_sync_universal_refresh``, a chord
-    callback off the daily dispatcher, so the dispatcher's ``last_run_at`` stayed
+    ``technical_indicators`` runs as a link of the post-sync chain, a chord body off
+    the daily dispatcher, so the dispatcher's ``last_run_at`` stayed
     fresh through the 2026-11 backlog while a budget-eating ``capital_flow`` step kept
     the indicator step from running at all -- and a watermark detector cannot see a
     step that never started.

@@ -286,16 +286,11 @@ jobs:
       # at 3, and the survey acceptance test for a fresh dispatcher watermark beside
       # stale tables). Set to measured-minus-four (1796).
       #
-      # Live process visibility (feat/live-processes-visibility). Re-measured at
-      # `Ran 1823 tests` with this PR's 23 new tests included: 7 for the beat forecast
-      # extraction (same instants as the schedule harness, the high-frequency fold, a
-      # never-run row, the interval fallback, the disabled drop and offsets), 9 for
-      # `/catchup/runs/current/` (idle vs in flight, evidence ordering and horizon, the
-      # lock read live over a cached payload, the next-beat shape, and the cache bypass
-      # contract), 3 for `/system/schedule/`, and 4 for `/system/celery-active/`
-      # including the degraded body when the control call raises. Set to
-      # measured-minus-four (1819).
-      MIN_TEST_COUNT: "1819"
+      # Live process visibility (feat/live-processes-visibility) and the post-sync chain
+      # split (refactor/post-sync-chain) each raised this floor from their own branch.
+      # Re-measured on the merged tree; the convention is measured-minus-four, and to
+      # re-measure after a merge rather than add the two deltas.
+      MIN_TEST_COUNT: "1831"
 
     steps:
       - uses: actions/checkout@v4
