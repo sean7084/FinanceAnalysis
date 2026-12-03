@@ -1,16 +1,11 @@
 """#183: a column that has gone dark must be nameable, and a permanent provider error must
 not be retried like a transient one."""
 from datetime import date
-from unittest.mock import patch
 
 from django.test import TestCase
 
 from apps.macro.models import MacroSnapshot, macro_column_outage
 from apps.macro.providers import call_tushare_with_retries, classify_provider_error
-
-YIELDS = ['cn6m_yield', 'cn1y_yield', 'cn3y_yield', 'cn5y_yield',
-          'cn7y_yield', 'cn10y_yield', 'cn30y_yield']
-
 
 def _snapshot(day, **fields):
     return MacroSnapshot.objects.create(date=day, **fields)
