@@ -78,7 +78,6 @@ at every window, not a timing.
 | [#137](https://github.com/sean7084/FinanceAnalysis/issues/137) | ETF ML rematch + RULE-default re-arbitration under the new instrument | `blocked`, by #136 |
 | [#144](https://github.com/sean7084/FinanceAnalysis/issues/144) | Stock 7d: measure the purged holdout t-stat, expose holdout provenance, audit the 36 features | the holdout t-stat is the verdict, not the 0.4874 |
 | [#145](https://github.com/sean7084/FinanceAnalysis/issues/145) | Provenance fields on artifacts and backtest runs | two windows distinguishable from their rows alone |
-| [#146](https://github.com/sean7084/FinanceAnalysis/issues/146) | Persist the feature schema; strict validation at inference | mismatch raises instead of neutral-filling |
 | [#147](https://github.com/sean7084/FinanceAnalysis/issues/147) | Per-date candidate snapshots across the full cross-section | closes the zero-trade reference blind spot |
 | [#148](https://github.com/sean7084/FinanceAnalysis/issues/148) | Prediction audit: predictions vs realised returns by horizon | stored predictions only, no re-training |
 

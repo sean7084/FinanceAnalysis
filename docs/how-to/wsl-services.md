@@ -7,7 +7,7 @@ in. Vite is opt-in (`STACK_FRONTEND=1`); the day-to-day flow needs no second por
 ## Quick start
 
 ```bash
-cd ~/Armillary-wsl2
+cd ~/FinanceAnalysis-wsl2
 ./scripts/run_local_stack.sh
 ```
 
@@ -80,8 +80,8 @@ export https_proxy=http://localhost:10808 http_proxy=http://localhost:10808
 
 ## Preflight (first run, or after a pull)
 
-The clone at `~/Armillary-wsl2` talks to GitHub **directly**: its git `origin` is
-`https://github.com/sean7084/Armillary.git`, so one `git fetch` sees every merged PR with no
+The clone at `~/FinanceAnalysis-wsl2` talks to GitHub **directly**: its git `origin` is
+`https://github.com/sean7084/FinanceAnalysis.git`, so one `git fetch` sees every merged PR with no
 intermediate clone. (This replaces an older two-hop setup that relayed through a Windows clone at
 `/mnt/c/…/FinanceAnalysis` as `origin`; that hop is retired. A Windows clone, if you keep one, is
 now an independent peer that also points at GitHub.)
@@ -98,7 +98,7 @@ Two one-time prerequisites make the direct link work from WSL:
 Before the first start — and after any pull — sync and align dependencies:
 
 ```bash
-cd ~/Armillary-wsl2
+cd ~/FinanceAnalysis-wsl2
 git fetch origin
 git status -sb                        # confirm clean, and how far behind
 git merge --ff-only origin/main
@@ -136,7 +136,7 @@ PostgreSQL connects, the `.env` credentials are stale — the server needs a rea
 
 ## Must run from the ext4 clone, not `/mnt/c`
 
-`cd ~/Armillary-wsl2` and confirm `pwd` does **not** begin with `/mnt/`. This is not a
+`cd ~/FinanceAnalysis-wsl2` and confirm `pwd` does **not** begin with `/mnt/`. This is not a
 style preference — `scripts/_native_env.sh` (sourced by every launcher) hard-guards it and
 exits 1:
 
@@ -378,7 +378,7 @@ an unsupported Node API.
 
 **`node_modules` is per-clone.** The WSL clone does not share `node_modules` with the Windows
 checkout, and native modules are not interchangeable across OSes. Run `npm ci` inside
-`~/Armillary-wsl2/frontend` after cloning and after any `package-lock.json` change.
+`~/FinanceAnalysis-wsl2/frontend` after cloning and after any `package-lock.json` change.
 
 **A stale `frontend/dist` serves old JS with no error at all.** Now that Django serves the bundle
 instead of compiling on demand, every frontend change needs `npm run build`, and the browser can

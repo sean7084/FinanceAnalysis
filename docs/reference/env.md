@@ -6,7 +6,7 @@
 
 # Environment Variable Reference
 
-_Generated: 2026-12-02T02:11:01Z_
+_Generated: 2026-12-03T17:18:47Z_
 
 `.env` at the repository root is the only env file the native stack needs; `manage.py` sets `DJANGO_READ_DOT_ENV_FILE=True` when it exists. OS environment variables take precedence over `.env` values.
 
@@ -130,12 +130,7 @@ These are not Django settings. A key consumed by a launcher under `scripts/` or 
 | --- | --- |
 | `CELERY_RESULT_BACKEND` | read by `scripts/_native_env.ps1`, `scripts/_native_env.sh` |
 | `CELERY_WORKER_QUEUES` | read by `scripts/restart_cold_stack.sh`, `scripts/run_celery_worker.ps1`, `scripts/run_celery_worker.sh`, `scripts/run_local_stack.sh`, `compose/local/django/start-celeryworker` |
-| `DB_WEDGE_CLIENT_WRITE_MAX_AGE_SECONDS` | **no consumer found -- inert** |
-| `DB_WEDGE_IDLE_IN_TXN_MAX_AGE_SECONDS` | **no consumer found -- inert** |
-| `DB_WEDGE_TERMINATE` | read by `scripts/run_local_stack.sh` |
-| `DB_WEDGE_WATCH_INTERVAL_SECONDS` | **no consumer found -- inert** |
-| `NEWS_BACKFILL_CHUNK_DAYS` | **no consumer found -- inert** |
-| `NEWS_BACKFILL_ENABLED` | **no consumer found -- inert** |
-| `NEWS_BACKFILL_FLOOR` | **no consumer found -- inert** |
-| `NEWS_BACKFILL_LIMIT_PER_PROVIDER` | **no consumer found -- inert** |
-| `NEWS_BACKFILL_PROVIDER` | **no consumer found -- inert** |
+| `DB_WEDGE_CLIENT_WRITE_MAX_AGE_SECONDS` | read by `scripts/_stack_probe.py`, `scripts/db_wedge_watch.py` |
+| `DB_WEDGE_IDLE_IN_TXN_MAX_AGE_SECONDS` | read by `scripts/_stack_probe.py`, `scripts/db_wedge_watch.py` |
+| `DB_WEDGE_TERMINATE` | read by `scripts/db_wedge_watch.py`, `scripts/run_local_stack.sh` |
+| `DB_WEDGE_WATCH_INTERVAL_SECONDS` | read by `scripts/db_wedge_watch.py` |
