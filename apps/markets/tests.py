@@ -1242,7 +1242,9 @@ class IndexConstituentSyncTests(TestCase):
             'apps.analytics.tasks.calculate_indicators_step': (calculate_indicators_step, 600, 660),
             'apps.analytics.tasks.calculate_signals_step': (calculate_signals_step, 600, 660),
             'apps.factors.tasks.calculate_factor_scores_step': (calculate_factor_scores_step, 600, 660),
-            'apps.factors.tasks.sync_capital_flow_step': (sync_capital_flow_step, 1800, 2100),
+            # 3000/3300, not the monolith's 1800/2100: the 2026-12-03 canary measured a
+            # full-universe pass dying at exactly 1800 s. See the step's docstring.
+            'apps.factors.tasks.sync_capital_flow_step': (sync_capital_flow_step, 3000, 3300),
         }
         self.assertEqual(set(expected), {link.task for link in _post_sync_chain(date(2026, 4, 25), []).tasks})
         for name, (task, soft_limit, hard_limit) in expected.items():
