@@ -2887,7 +2887,9 @@ class Command(BaseCommand):
         # A column NULL on the newest N snapshots is not a per-date gap: the feed has stopped
         # delivering it. Per-date warnings above cannot say that, and stale_macro_snapshot only
         # looks at the snapshot DATE -- a row that arrives with NULL yields passes it.
-        from apps.macro.models import MacroSnapshot, macro_column_outage
+        # MacroSnapshot is already a module-level import; re-importing it here would make
+        # it local to this function and break the method's very first line.
+        from apps.macro.models import macro_column_outage
         from apps.macro.providers import YIELD_TENOR_SPECS
 
         tenor_error_keys = {field: error_key for _, field, error_key in YIELD_TENOR_SPECS}
