@@ -62,7 +62,9 @@ class SyncAssetHistoryAdjustmentTests(TestCase):
             [{'trade_date': '20240103', 'adj_factor': 1.0}],
             repair_start_date='2024-01-02', repair_end_date='2024-01-05',
         )
-        self.assertIn('Completed 600001', result)
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(result['ts_code'], '600001')
+        self.assertGreater(result['written'], 0)
         row = self.stored('2024-01-03')
         self.assertEqual(row.raw_close, Decimal('10.0000'))
         self.assertEqual(row.adj_factor, Decimal('1.000000'))
@@ -118,7 +120,8 @@ class SyncAssetHistoryAdjustmentTests(TestCase):
     def test_no_factor_anywhere_refuses_to_write(self):
         result = self.sync([bar('20240103', 10.00)], [],
                            repair_start_date='2024-01-02', repair_end_date='2024-01-05')
-        self.assertIn('No adjustment factor', result)
+        self.assertEqual(result['status'], 'skipped')
+        self.assertIn('adjustment factor', result['reason'])
         self.assertEqual(OHLCV.objects.filter(asset=self.asset).count(), 0)
 
     def test_sessions_before_the_first_known_factor_are_reported_not_silent(self):
@@ -130,7 +133,7 @@ class SyncAssetHistoryAdjustmentTests(TestCase):
             [{'trade_date': '20240105', 'adj_factor': 1.0}],
             repair_start_date='2024-01-02', repair_end_date='2024-01-05',
         )
-        self.assertIn('dropped_nofactor=2', result)
+        self.assertEqual(result['dropped_nofactor'], 2)
         self.assertEqual(OHLCV.objects.filter(asset=self.asset).count(), 1)
 
     def test_incomplete_ohlc_drops_are_counted(self):
@@ -142,7 +145,7 @@ class SyncAssetHistoryAdjustmentTests(TestCase):
              {'trade_date': '20240104', 'adj_factor': 1.0}],
             repair_start_date='2024-01-02', repair_end_date='2024-01-05',
         )
-        self.assertIn('dropped_ohlc=1', result)
+        self.assertEqual(result['dropped_ohlc'], 1)
 
     def test_return_states_written_and_inserted_separately(self):
         # A pure-repair sync inserts nothing because every row already exists; saying
@@ -153,8 +156,8 @@ class SyncAssetHistoryAdjustmentTests(TestCase):
             [{'trade_date': '20240102', 'adj_factor': 1.0},
              {'trade_date': '20240103', 'adj_factor': 1.0}],
         )
-        self.assertIn('2 written', result)
-        self.assertIn('0 inserted', result)
+        self.assertEqual(result['written'], 2)
+        self.assertEqual(result['inserted'], 0)
 
     def test_resyncing_a_window_overwrites_instead_of_silently_dropping(self):
         # The old ignore_conflicts=True writer could never repair a row it had already
@@ -199,8 +202,8 @@ class SyncAssetHistoryAdjustmentTests(TestCase):
         result = self.sync([bar('20240104', 11.00)],
                            [{'trade_date': '20240104', 'adj_factor': 1.1}])
 
-        self.assertIn('stale_legacy=1', result)
-        self.assertIn('rebased=0', result)
+        self.assertEqual(result['stale_legacy'], 1)
+        self.assertEqual(result['rebased'], 0)
         # Untouched, not half-migrated: the asset stays as broken as it was rather
         # than gaining a second seam.
         self.assertEqual(self.stored('2024-01-02').close, Decimal('10.0000'))
@@ -210,7 +213,7 @@ class SyncAssetHistoryAdjustmentTests(TestCase):
         self.seed_rebasable_history()
         result = self.sync([bar('20240104', 11.00)],
                            [{'trade_date': '20240104', 'adj_factor': 1.0}])
-        self.assertIn('rebased=0', result)
+        self.assertEqual(result['rebased'], 0)
         self.assertEqual(self.stored('2024-01-02').close, Decimal('10.0000'))
         self.assertEqual(self.stored('2024-01-03').close, Decimal('10.5000'))
 

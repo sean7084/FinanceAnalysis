@@ -2,6 +2,7 @@ import logging
 import time
 from collections import defaultdict
 from celery import chain, chord, shared_task
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
@@ -1097,7 +1098,17 @@ def _rebase_pre_window_bars(asset, window_start, prior_basis, basis):
     }
 
 
-@shared_task
+def _sync_result(ts_code, status, **extra):
+    """One asset's sync outcome, as structured data the caller can count.
+
+    Returning a string -- the old behaviour -- made a swallowed timeout indistinguishable
+    from a success, because the only consumer did ``len(previous)``. ``status`` is one of
+    ok / empty / skipped / failed / timeout; only ``ok`` means rows were written.
+    """
+    return {'ts_code': ts_code, 'status': status, **extra}
+
+
+@shared_task(soft_time_limit=120, time_limit=150)
 def sync_asset_history(
     stock_code,
     stock_name,
@@ -1117,7 +1128,7 @@ def sync_asset_history(
     try:
         token = getattr(settings, 'TUSHARE_TOKEN', None)
         if not token:
-            return 'TUSHARE_TOKEN is not configured.'
+            return _sync_result(stock_code, 'failed', reason='TUSHARE_TOKEN is not configured.')
 
         pro = ts.pro_api(token)
 
@@ -1175,7 +1186,8 @@ def sync_asset_history(
             end_dt = asset.delist_date
 
         if end_dt < start_dt:
-            return f"No sync window for {ts_code}: start={start_dt} end={end_dt}"
+            return _sync_result(stock_code, 'skipped',
+                                reason=f'no sync window: start={start_dt} end={end_dt}')
 
         start_date = start_dt.strftime('%Y%m%d')
         end_date = end_dt.strftime('%Y%m%d')
@@ -1187,7 +1199,7 @@ def sync_asset_history(
 
         if raw_df is None or raw_df.empty:
             print(f"No historical data found for {ts_code}. Skipping.")
-            return f"No data for {ts_code}"
+            return _sync_result(stock_code, 'empty', reason='provider returned no rows')
 
         factor_df = _call_tushare_with_retry(
             lambda: pro.adj_factor(ts_code=ts_code, start_date=start_date, end_date=end_date),
@@ -1207,7 +1219,7 @@ def sync_asset_history(
         if basis is None:
             # Guessing a basis is how the series drifted in the first place, so refuse
             # rather than write another silently mis-scaled row.
-            return f"No adjustment factor for {ts_code}: skipping"
+            return _sync_result(stock_code, 'skipped', reason='no adjustment factor')
         prior_basis = latest.adj_factor if latest is not None else None
 
         rows = []
@@ -1286,15 +1298,58 @@ def sync_asset_history(
         # written total is stated alongside it.
         print(f"Processed {ts_code}: wrote {len(rows)} OHLCV row(s), "
               f"{ohlcv_count} newly inserted.")
-        return (
-            f"Completed {ts_code}: {len(rows)} written, {ohlcv_count} inserted, "
-            f"rebased={rebase['rebased']}, stale_legacy={rebase['stale_legacy_rows']}, "
-            f"dropped_ohlc={dropped_incomplete_ohlc}, dropped_nofactor={dropped_no_factor}"
+        return _sync_result(
+            stock_code, 'ok', written=len(rows), inserted=ohlcv_count,
+            rebased=rebase['rebased'], stale_legacy=rebase['stale_legacy_rows'],
+            dropped_ohlc=dropped_incomplete_ohlc, dropped_nofactor=dropped_no_factor,
         )
 
-    except Exception as e:
-        print(f"Error processing {stock_code}: {e}")
-        return f"Error for {stock_code}: {str(e)}"
+    except SoftTimeLimitExceeded:
+        # Not a generic error: the worker interrupted us at the soft limit. Report it as its
+        # own status so the caller can count it, instead of letting it look like a success.
+        logger.warning("sync_asset_history hit the soft time limit for %s", stock_code)
+        return _sync_result(stock_code, 'timeout', reason='soft time limit exceeded')
+    except Exception as e:  # noqa: BLE001 - one bad asset must not kill the chord
+        logger.warning("sync_asset_history failed for %s: %s", stock_code, e)
+        return _sync_result(stock_code, 'failed', reason=f'{type(e).__name__}: {e}')
+
+
+def _record_sync_shortfall(previous):
+    """Count non-ok header results and persist them where a human can see them.
+
+    ``CatchUpRun`` already carries a ``task_failure`` cause and PARTIAL/units semantics;
+    it just was never reachable -- ``classify_cause`` cannot return TASK_FAILURE and the
+    nightly dispatch wrote no row at all. This is that row.
+    """
+    if not isinstance(previous, (list, tuple)):
+        return 0
+    # Anything that is not an explicit {'status': 'ok'} counts as not-ok: a legacy string
+    # result in flight during a deploy could be either, so never report it as success.
+    failed = [item for item in previous
+              if not (isinstance(item, dict) and item.get('status') == 'ok')]
+    if not failed:
+        return 0
+    from apps.catchup.models import CatchUpRun
+
+    def _describe(item):
+        if isinstance(item, dict):
+            return f"{item.get('ts_code')}={item.get('status')}"
+        return f'legacy-result={str(item)[:40]}'
+
+    detail = ', '.join(_describe(item) for item in failed[:20])
+    CatchUpRun.objects.create(
+        series='ohlcv_daily_dispatch',
+        triggered_by=CatchUpRun.Trigger.BEAT,
+        outcome=CatchUpRun.Outcome.PARTIAL,
+        cause=CatchUpRun.Cause.TASK_FAILURE,
+        units_done=len(previous) - len(failed),
+        units_remaining=len(failed),
+        detail=f'{len(failed)} of {len(previous)} asset syncs did not succeed: {detail}',
+        finished_at=timezone.now(),
+    )
+    logger.warning('OHLCV dispatch: %d of %d asset syncs did not succeed: %s',
+                   len(failed), len(previous), detail)
+    return len(failed)
 
 
 @shared_task(soft_time_limit=600, time_limit=660)
@@ -1333,7 +1388,11 @@ def refresh_pit_benchmarks_step(previous=None, target_date=None, ts_codes=None):
     return {
         'target_date': as_of.isoformat(),
         'ts_codes': [str(ts_code) for ts_code in (ts_codes or ())],
-        'synced_assets': len(previous) if isinstance(previous, (list, tuple)) else 0,
+        'synced_assets': sum(
+            1 for item in (previous if isinstance(previous, (list, tuple)) else [])
+            if isinstance(item, dict) and item.get('status') == 'ok'
+        ),
+        'sync_failures': _record_sync_shortfall(previous),
         'pit_benchmarks': ', '.join(refreshed_series),
     }
 
