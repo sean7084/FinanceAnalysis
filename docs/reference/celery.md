@@ -6,7 +6,7 @@
 
 # Celery Task and Queue Reference
 
-_Generated: 2026-12-03T16:29:19Z_
+_Generated: 2026-12-03T17:18:11Z_
 
 Operational guidance -- which worker to start, how to scale backtests, what to do when a task times out -- lives in `docs/how-to/local-setup.md` and `docs/how-to/runbook-sync-failure.md`.
 
@@ -111,7 +111,7 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.macro.tasks.refresh_current_market_context` | `ops` | default | global | global | &mdash; |
 | `apps.macro.tasks.sync_macro_data_monthly` | `ops` | default | global | global | `sync-macro-data-monthly` |
 | `apps.markets.tasks.refresh_pit_benchmarks_step` | `ops` | default | **600** | **660** | &mdash; |
-| `apps.markets.tasks.sync_asset_history` | `ops` | default | global | global | &mdash; |
+| `apps.markets.tasks.sync_asset_history` | `ops` | default | **120** | **150** | &mdash; |
 | `apps.markets.tasks.sync_asset_suspensions_weekly` | `ops` | default | global | global | `sync-asset-suspensions-weekly` |
 | `apps.markets.tasks.sync_daily_a_shares` | `ops` | default | global | global | `sync-a-shares-daily-from-tushare` |
 | `apps.markets.tasks.sync_monthly_index_memberships` | `ops` | default | global | global | `sync-index-memberships-monthly` |
@@ -154,6 +154,7 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.factors.tasks.calculate_factor_scores_step` | **600** | **660** |
 | `apps.factors.tasks.sync_capital_flow_step` | **3000** | **3300** |
 | `apps.markets.tasks.refresh_pit_benchmarks_step` | **600** | **660** |
+| `apps.markets.tasks.sync_asset_history` | **120** | **150** |
 | `apps.prediction.tasks.generate_predictions_for_date` | **3600** | **3900** |
 | `apps.prediction.tasks.reconcile_prediction_coverage` | **1500** | **1800** |
 | `apps.prediction.tasks_lightgbm.generate_lightgbm_predictions_for_date` | **3600** | **3900** |

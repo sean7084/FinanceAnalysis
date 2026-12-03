@@ -400,7 +400,8 @@ class MarketAdminAndBackfillTests(TestCase):
                 repair_end_date='2024-01-05',
             )
 
-        self.assertIn('Completed 600001', result)
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(result['ts_code'], '600001')
         self.assertEqual(daily_kwargs[0]['start_date'], '20240102')
         self.assertEqual(daily_kwargs[0]['end_date'], '20240105')
         self.assertTrue(OHLCV.objects.filter(asset=self.active_asset, date='2024-01-03').exists())
@@ -440,7 +441,8 @@ class MarketAdminAndBackfillTests(TestCase):
                 allow_pre_floor_repair=True,
             )
 
-        self.assertIn('Completed 600001', result)
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(result['ts_code'], '600001')
         self.assertEqual(daily_kwargs[0]['start_date'], '20091030')
         self.assertEqual(daily_kwargs[0]['end_date'], '20100105')
 
@@ -1397,12 +1399,13 @@ class PostSyncChainLinkContractTests(TestCase):
         self.assertEqual(
             sorted(final),
             ['capital_flow', 'factor_scores', 'indicators', 'pit_benchmarks', 'signals',
-             'synced_assets', 'target_date', 'ts_codes'],
+             'sync_failures', 'synced_assets', 'target_date', 'ts_codes'],
         )
         for value in final.values():
             self.assertIsInstance(value, (str, int, list), f'not a JSON scalar: {value!r}')
 
-    @patch('apps.markets.tasks.sync_asset_history.run', return_value='synced-asset')
+    @patch('apps.markets.tasks.sync_asset_history.run',
+           return_value={'ts_code': 'mock', 'status': 'ok'})
     @patch('apps.factors.tasks.sync_daily_capital_flow_snapshots', return_value='capital-flow-ok')
     @patch('apps.factors.tasks.calculate_factor_scores_for_date', return_value='factor-scores-ok')
     @patch('apps.analytics.tasks.calculate_signals_for_all_assets', return_value='signals-ok')
