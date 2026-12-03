@@ -11,7 +11,9 @@ required to resolve, and the check can still fail -- `--self-test` proves it.
 """
 
 import argparse
+import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -21,6 +23,7 @@ ARCHIVE = REPO / "BACKLOG_ARCHIVE.md"
 EXTERNAL_REPOS = ("HomeServer",)
 
 LINK_RE = re.compile(r"\[[^\]]*\]\((?!https?://|mailto:|#[^)])([^)#]+)")
+ISSUE_RE = re.compile(r"#(\d+)")
 CODE_REF_RE = re.compile(r"`(apps/[A-Za-z0-9_/.]+|docs/[A-Za-z0-9_/.]+|scripts/[A-Za-z0-9_/.]+)`")
 
 
@@ -64,6 +67,42 @@ def referring_files_failure():
     return failures
 
 
+def issue_state_failures(text, source, states):
+    """Table rows must not present a CLOSED issue as open work.
+
+    Only table rows are checked. ``BACKLOG.md``'s own convention is that a closing issue's
+    row leaves the file, so a row naming a closed issue is drift; prose that records history
+    (for example the sentence about what closed on 2026-11-18) is not. That distinction is the
+    whole design, not a detail.
+    """
+    failures = []
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        for number in ISSUE_RE.findall(line):
+            if states.get(int(number)) == "CLOSED":
+                failures.append(
+                    f"{source}: closed issue #{number} is still listed as open work: "
+                    f"{line.strip()[:100]}"
+                )
+    return failures
+
+
+def fetch_issue_states():
+    """One call, not one per issue. Fails loudly: a networking check that skips itself is not a check."""
+    proc = subprocess.run(
+        ["gh", "issue", "list", "--state", "all", "--limit", "500",
+         "--json", "number,state"],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(
+            "--check-issue-state needs gh on PATH and an authenticated session; refusing to "
+            f"silently skip. gh said: {proc.stderr.strip()[:200]}"
+        )
+    return {item["number"]: item["state"] for item in json.loads(proc.stdout)}
+
+
 def self_test():
     """The gate must be able to fail. Each fixture is a defect that has to be caught."""
     fixtures = [
@@ -92,12 +131,31 @@ def self_test():
         f"  archive prose: {len(missing_in_reality)} deleted-path mention(s) present "
         f"(e.g. {missing_in_reality[0]}), flagged as link failures: {len(link_only_failures)}"
     )
-    return caught == len(fixtures) and not link_only_failures
+    # Issue-state fixtures use a fake map, so the self-test stays offline.
+    closed_row = "| [#141](https://example.invalid/141) | still treated as open work | |"
+    if issue_state_failures(closed_row, "fixture", {141: "CLOSED"}):
+        caught += 1
+        print("  caught: closed issue listed as open work")
+    else:
+        print("  MISSED: closed issue listed as open work")
+    if issue_state_failures(closed_row, "fixture", {141: "OPEN"}):
+        print("  MISSED: an open issue was flagged as closed")
+        return False
+    if issue_state_failures("Prose: #141 closed 2026-11-18 via PR #174.",
+                            "fixture", {141: "CLOSED"}):
+        print("  MISSED: prose history was treated as an open-work row")
+        return False
+    return caught == len(fixtures) + 1 and not link_only_failures
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true", help="prove the gate can fail")
+    parser.add_argument(
+        "--check-issue-state", action="store_true",
+        help="networked and opt-in: fail when a BACKLOG table row names a closed issue. "
+             "Not run in CI, which has no network at this step.",
+    )
     args = parser.parse_args()
 
     if args.self_test:
@@ -111,6 +169,10 @@ def main():
         if path == INDEX:
             failures += index_pointer_failures(text, path.name)
     failures += referring_files_failure()
+    if args.check_issue_state:
+        failures += issue_state_failures(
+            INDEX.read_text(encoding="utf-8"), INDEX.name, fetch_issue_states()
+        )
 
     print(f"backlog reference gate: {len(failures)} failure(s)", flush=True)
     for failure in failures:
