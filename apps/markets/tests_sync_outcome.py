@@ -20,7 +20,8 @@ class SyncAssetHistoryOutcomeTests(TestCase):
         # It inherited the global 60 s / 300 s pair and CELERY_TASK_IGNORE_RESULT=True.
         self.assertEqual(sync_asset_history.soft_time_limit, 120)
         self.assertEqual(sync_asset_history.time_limit, 150)
-        self.assertFalse(sync_asset_history.ignore_result)
+        # Deliberately NOT ignore_result=False: the chord already delivers the header results,
+        # and test_only_the_two_task_health_consumers_store_results forbids extra writers.
 
     def test_a_soft_time_limit_returns_a_timeout_result(self):
         with patch('apps.markets.tasks.ts.pro_api', side_effect=SoftTimeLimitExceeded()):
