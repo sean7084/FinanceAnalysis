@@ -298,6 +298,9 @@ MACRO_FIELDS = (
     'ppi_yoy',
 )
 EXPECTED_FIELD_NULL_ISSUE_TYPE = 'expected_field_null'
+#: How many of the newest snapshots a column must be NULL on before it is an outage
+#: rather than a per-date gap. Two would trip on one skipped fetch; three is a trend.
+MACRO_OUTAGE_CONSECUTIVE_MONTHS = 3
 SUSPICIOUS_FIELD_NULL_ISSUE_TYPE = 'suspicious_field_null'
 FUNDAMENTAL_RECONCILIATION_FIELDNAMES = [
     'metric_family', 'metric_name', 'rule_name', 'report_scope', 'audit_status',
@@ -2880,6 +2883,43 @@ class Command(BaseCommand):
                     trading_date=trading_date,
                     details=f'{field} is NULL on MacroSnapshot {trading_date}.',
                 )
+
+        # A column NULL on the newest N snapshots is not a per-date gap: the feed has stopped
+        # delivering it. Per-date warnings above cannot say that, and stale_macro_snapshot only
+        # looks at the snapshot DATE -- a row that arrives with NULL yields passes it.
+        from apps.macro.models import MacroSnapshot, macro_column_outage
+        from apps.macro.providers import YIELD_TENOR_SPECS
+
+        tenor_error_keys = {field: error_key for _, field, error_key in YIELD_TENOR_SPECS}
+        fields = list(dict.fromkeys(
+            [*CRITICAL_MACRO_FIELDS, *[field for _, field, _ in YIELD_TENOR_SPECS]]
+        ))
+        dark = macro_column_outage(fields, consecutive=MACRO_OUTAGE_CONSECUTIVE_MONTHS)
+        newest = (
+            MacroSnapshot.objects.order_by('-date').values_list('date', flat=True).first()
+        )
+        for field, metadata in dark.items():
+            error_key = tenor_error_keys.get(field, field)
+            error_class = (metadata.get('error_classes') or {}).get(error_key)
+            note = ''
+            if error_class == 'entitlement':
+                note = (f'; the provider recorded an entitlement error for {error_key} '
+                        '(the token tier cannot read this interface)')
+            self._record_date_issue(
+                writer,
+                counters,
+                table_counters,
+                field_counters,
+                issue_type='macro_column_outage',
+                severity='critical',
+                table='macro_snapshot',
+                field=field,
+                trading_date=newest,
+                details=(
+                    f'{field} is NULL on the {MACRO_OUTAGE_CONSECUTIVE_MONTHS} most recent '
+                    f'MacroSnapshot rows (through {newest}){note}.'
+                ),
+            )
 
     def _validate_default_buckets(self, assets, start_date, end_date, technical_indicators, writer, counters, field_counters, reason_counters):
         asset_ids = [asset.id for asset in assets]

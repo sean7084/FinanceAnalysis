@@ -98,3 +98,22 @@ def macro_freshness(as_of=None, *, max_age_days: int = 45) -> dict:
         'latest': newest.isoformat(), 'age_days': age_days,
         'stale': age_days > max_age_days, 'max_age_days': max_age_days,
     }
+
+
+def macro_column_outage(fields, *, consecutive: int = 3) -> dict:
+    """Fields that are NULL on every one of the newest ``consecutive`` snapshots.
+
+    ``macro_freshness`` answers "how old is the newest row"; a row can keep arriving every
+    month while a column inside it has stopped. This is the column-level counterpart, and
+    it returns ``{field: newest_metadata}`` so a caller can name the recorded cause.
+    """
+    rows = list(
+        MacroSnapshot.objects.order_by('-date').values('date', 'metadata', *fields)[:consecutive]
+    )
+    if len(rows) < consecutive:
+        return {}
+    return {
+        field: (rows[0]['metadata'] or {})
+        for field in fields
+        if all(row[field] is None for row in rows)
+    }

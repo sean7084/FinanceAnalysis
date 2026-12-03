@@ -274,6 +274,23 @@ def _sleep_if_needed():
         sleep(delay)
 
 
+#: Provider messages that mean "this token will never be allowed this interface".
+#: Retrying cannot change them; treating them like a transient error burns the retry budget
+#: and records the same failure three times.
+ENTITLEMENT_ERROR_MARKERS = ('没有接口', '访问权限')
+RATE_LIMIT_ERROR_MARKERS = ('频率超限', '最多访问')
+
+
+def classify_provider_error(exc) -> str:
+    """``entitlement`` | ``rate_limit`` | ``other``, from the provider's own message."""
+    text = str(exc)
+    if any(marker in text for marker in ENTITLEMENT_ERROR_MARKERS):
+        return 'entitlement'
+    if any(marker in text for marker in RATE_LIMIT_ERROR_MARKERS):
+        return 'rate_limit'
+    return 'other'
+
+
 def call_tushare_with_retries(fetcher, *, metadata=None, error_key=None, attempts=None, retry_sleep_seconds=None):
     max_attempts = attempts
     if max_attempts is None:
@@ -298,8 +315,13 @@ def call_tushare_with_retries(fetcher, *, metadata=None, error_key=None, attempt
             return result
         except Exception as exc:
             last_exc = exc
+            error_class = classify_provider_error(exc)
             if metadata is not None and error_key:
                 metadata.setdefault('retry_errors', {}).setdefault(error_key, []).append(str(exc))
+                metadata.setdefault('error_classes', {})[error_key] = error_class
+            if error_class == 'entitlement':
+                # Permanent: a second attempt gets the same answer. Record and stop.
+                raise
             if attempt >= attempts:
                 raise
             if retry_sleep > 0:
