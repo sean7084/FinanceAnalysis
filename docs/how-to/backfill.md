@@ -109,7 +109,7 @@ regeneration, in order - see
 
 ---
 
-## 3. Stage 2 — Raw factor, macro, and news sources
+## 3. Stage 2 — Raw factor and macro sources
 
 These are independent of each other and can run in any order or in parallel
 terminals. They depend only on Stage 1.
@@ -123,17 +123,10 @@ python manage.py backfill_capital_flow_snapshots \
 
 python manage.py backfill_macro_snapshots \
   --start-date 2010-01-04 --end-date <today>
-
-python manage.py backfill_news \
-  --start-at "2010-01-04 00:00:00" --end-at "<today> 23:59:59" --run-pipeline
 ```
 
 Notes:
 
-- `backfill_news` takes **datetime** handles (`--start-at`, `--end-at`), not
-  date-only ones. This is the only command in the set that does.
-- `--run-pipeline` also refreshes `SentimentScore` and `ConceptHeat` after
-  ingest. Without it you get articles but no scores.
 - `--repair-same-announcement-roe` corrects ROE rows that were written against
   the wrong announcement date. Safe to re-run.
 - Capital-flow coverage has structural gaps from upstream moneyflow and
@@ -174,7 +167,7 @@ This is the most common source of wasted hours:
 | `RSI`, `MACD`, `BBANDS`, `SMA`, `EMA`, `STOCH`, `ADX`, `OBV`, `FIB_RET` | `backfill_technical_indicators` | — |
 | `MOM_5D/10D/20D`, `RETURN_3D/5D/10D`, `RELATIVE_VOLUME_5D/20D`, `REALIZED_VOLATILITY_5D` | `backfill_technical_indicators` | — |
 | **`RS_SCORE`, `HIGH_RS_SCORE`** | **`backfill_model_data`** | `backfill_technical_indicators` will not write these |
-| `SentimentScore`, `FactorScore` | `backfill_model_data` | — |
+| `FactorScore` | `backfill_model_data` | — |
 | Non-RS `SignalEvent` families | `backfill_signal_events` | — |
 | `MarketContext` | `backfill_market_context` | — |
 

@@ -1060,7 +1060,13 @@ def _scan_script_consumers(keys):
     under ``compose/``. The Compose entrypoints are extensionless shell scripts
     (``start-celeryworker``), and a key consumed only there -- ``CELERY_WORKER_QUEUES``
     for example -- would otherwise be reported as inert even though a container reads
-    it on every boot.
+    it on every boot. ``.py`` launchers (``db_wedge_watch.py``, ``_stack_probe.py``) are
+    read for the same reason: they are processes that consume these keys.
+
+    A match is any occurrence of the key in the file, **including comments** -- the
+    existing ``DB_WEDGE_TERMINATE`` row was only non-inert because a comment mentioned
+    it. That is deliberately the loose side: reporting a live setting as inert sends an
+    operator to delete a key that something reads, which is worse than the reverse.
     """
     root = Path(settings.BASE_DIR)
     candidates = []
@@ -1068,7 +1074,7 @@ def _scan_script_consumers(keys):
     scripts_dir = root / 'scripts'
     if scripts_dir.is_dir():
         for path in sorted(scripts_dir.iterdir()):
-            if path.suffix in ('.sh', '.ps1') or path.name.startswith('_native_env'):
+            if path.suffix in ('.sh', '.ps1', '.py') or path.name.startswith('_native_env'):
                 candidates.append(path)
 
     compose_dir = root / 'compose'

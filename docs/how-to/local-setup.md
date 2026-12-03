@@ -20,7 +20,7 @@ backtests, training, the worker fleet, or any long-lived migration runbook, set 
 > | Clone | Path | venv layout | Activate with |
 > | --- | --- | --- | --- |
 > | Windows | `C:\Users\<you>\Documents\FinanceAnalysis` | `.venv\Scripts\` | `.\.venv\Scripts\Activate.ps1` |
-> | WSL2 | `~/Armillary-wsl2` (ext4) | `.venv/bin/` | `source .venv/bin/activate` |
+> | WSL2 | `~/FinanceAnalysis-wsl2` (ext4) | `.venv/bin/` | `source .venv/bin/activate` |
 >
 > The Windows clone is *also* visible from inside WSL at
 > `/mnt/c/Users/<you>/Documents/FinanceAnalysis`. **Never work there from WSL.** It
@@ -235,8 +235,8 @@ If it imports under your login shell but not under the launcher scripts, the
 **One venv per clone.** Each of the two clones needs its own, created inside it.
 
 ```bash
-# Linux / WSL2 -- from ~/Armillary-wsl2, NOT from /mnt/c/...
-cd ~/Armillary-wsl2
+# Linux / WSL2 -- from ~/FinanceAnalysis-wsl2, NOT from /mnt/c/...
+cd ~/FinanceAnalysis-wsl2
 python3 -m venv .venv
 source .venv/bin/activate          # 'source' is required; ./.venv/bin/activate alone
                                    # fails with Permission denied
@@ -324,8 +324,8 @@ exists. OS environment variables take precedence over `.env` values.
 `.env.example` declares a subset of what settings actually reads. The complete
 inventory, with defaults and the file:line of each read, is generated in
 [`../reference/env.md`](../reference/env.md). Notably absent from the example:
-`HISTORICAL_DATA_FLOOR` (defaults to `2010-01-01`), all `MACRO_*` and
-`NEWS_BACKFILL_*` tuning keys, and the `EMAIL_*` group.
+`HISTORICAL_DATA_FLOOR` (defaults to `2010-01-01`), the `MACRO_*` tuning keys,
+and the `EMAIL_*` group.
 
 **Model artifact store (optional).** `ARTIFACT_STORE_BACKEND` defaults to `local`
 (model files stay under `models/`), which needs no extra service. To externalize them
@@ -498,7 +498,7 @@ daily syncs and predictions but will **never** execute a backtest or a retrain.
 
 | Queue | Consumes | Needed for |
 | --- | --- | --- |
-| `ops` (default) | syncs, indicators, sentiment, daily predictions | Normal operation |
+| `ops` (default) | syncs, indicators, daily predictions | Normal operation |
 | `backtest` | `run_backtest` | Any queued backtest |
 | `train-lightgbm` | `train_lightgbm_models` | Queued LightGBM retrain |
 | `train-lstm` | `train_lstm_models` | Queued LSTM retrain |
@@ -642,8 +642,8 @@ sudo apt-get install -y python3-venv python3-full postgresql-client
 # TA-Lib C library: see §4, "Linux / WSL2".
 
 cd ~
-git clone https://github.com/sean7084/Armillary.git Armillary-wsl2
-cd Armillary-wsl2
+git clone https://github.com/sean7084/FinanceAnalysis.git FinanceAnalysis-wsl2
+cd FinanceAnalysis-wsl2
 # .env is not tracked; copy it from an existing clone, or seed it from the template:
 cp /mnt/c/Users/<you>/Documents/FinanceAnalysis/.env .env 2>/dev/null || cp .env.example .env
 
@@ -661,7 +661,7 @@ via `gh auth login` + `gh auth setup-git`, and reads are anonymous (the repo is 
 ### Keeping the clone in sync
 
 ```bash
-cd ~/Armillary-wsl2
+cd ~/FinanceAnalysis-wsl2
 git fetch origin
 git status -sb                                      # confirm clean, and how far behind
 git merge --ff-only origin/main
@@ -686,10 +686,10 @@ hosts at once.
 ### Working in it
 
 **To start the services, see [`wsl-services.md`](wsl-services.md)** — the day-to-day
-procedure from `cd ~/Armillary-wsl2` to a running backend, beat, worker fleet and
+procedure from `cd ~/FinanceAnalysis-wsl2` to a running backend, beat, worker fleet and
 dashboard. The rest of this section covers the surrounding habits.
 
-Open `~/Armillary-wsl2` in VS Code Remote - WSL. The task labels in
+Open `~/FinanceAnalysis-wsl2` in VS Code Remote - WSL. The task labels in
 `.vscode/tasks.json` carry `linux` overrides, so they route to the `.sh` launchers
 automatically.
 
@@ -786,20 +786,3 @@ that the removed auth surface stays gone — `POST /auth/login/` and
 Requires the backend to be running. Set `API_BASE` to override the default
 `http://localhost:8000/api/v1`.
 
-### `run_staged_news_backfill.sh`
-
-Helper for staged news backfill. Computes the backfill window from the earliest
-existing `NewsArticle` row and runs the backfill in chunks. Useful for gradually
-filling in historical news data without overwhelming provider rate limits.
-
-```bash
-./scripts/run_staged_news_backfill.sh
-```
-
-Environment variables:
-- `PROVIDER`: News provider (default: `tushare_major`)
-- `CHUNK_DAYS`: Days per chunk (default: `31`)
-- `BACKFILL_FLOOR`: Earliest date to backfill (default: `2021-04-15 00:00:00`)
-- `RUN_PIPELINE`: Run sentiment pipeline after ingest (default: `1`)
-
-Requires at least one `NewsArticle` row to exist (seed current news first).
