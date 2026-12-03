@@ -393,7 +393,7 @@ def _domain_entry(key, *, now, today, dates, positions, expected, universe):
 
 
 def _macro_entry(*, today):
-    from apps.macro.models import macro_freshness
+    from apps.macro.models import macro_column_outage, macro_freshness
 
     info = macro_freshness(as_of=today, max_age_days=MACRO_MAX_AGE_DAYS)
     latest = info['latest']
@@ -403,6 +403,14 @@ def _macro_entry(*, today):
         status, reason_code = 'stale', ReasonCode.MACRO_STALE
     else:
         status, reason_code = 'ok', ''
+    # The row can arrive every month while a column inside it has stopped. A critical column
+    # NULL on every one of the newest snapshots is a stale feed even when ``latest`` is
+    # yesterday -- that is exactly the 2026-09..11 yield outage, which the date check passed.
+    from apps.macro.providers import CRITICAL_MACRO_FIELDS
+
+    dark = sorted(macro_column_outage(CRITICAL_MACRO_FIELDS, consecutive=3))
+    if dark and status == 'ok':
+        status, reason_code = 'stale', ReasonCode.MACRO_STALE
     return {
         'key': 'macro',
         'label': DOMAIN_LABELS['macro'],
@@ -419,7 +427,8 @@ def _macro_entry(*, today):
         'due_time': None,
         'due_at': None,
         'beat_entry': None,
-        'detail': {'basis': 'natural_days', 'max_age_days': MACRO_MAX_AGE_DAYS},
+        'detail': {'basis': 'natural_days', 'max_age_days': MACRO_MAX_AGE_DAYS,
+                   'dark_columns': dark},
     }
 
 
