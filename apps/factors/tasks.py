@@ -252,23 +252,42 @@ def sync_daily_capital_flow_snapshots(target_date=None, lookback_days=None):
 def sync_capital_flow_step(previous=None, target_date=None):
     """Post-sync chain link 5, and the only step allowed to die.
 
-    3000 s / 3300 s, raised from the old monolith's 1800/2100 after the canary run of
-    2026-12-03 measured the truth: a full-universe pass over the 20-day window died at
-    exactly its soft limit (SoftTimeLimitExceeded at 1800 s, 23:54:59-00:24:59), because
-    the backfill spends >=350 s in inter-call pauses alone (two TuShare calls per asset
-    at a 0.35 s pause each) before any request latency. Bounding it with --limit-assets
-    instead was considered and rejected: once the universe is covered the uncovered-first
-    ordering ties on ts_code, so a capped pass would re-process the same slice every
-    night for no gain. Being last is what makes a 50-minute budget acceptable -- the
-    2026-11-20 nights were lost because this leg sat second and starved the three steps
-    behind it, so a timeout here now costs today's snapshot and nothing else.
+    3000 s / 3300 s, raised from the old monolith's 1800/2100 after two canary rounds
+    measured the truth: a full-universe pass over the wrapper's 20-day lookback died at
+    exactly its soft limit both times (1800 s on 2026-12-03 23:54-00:24, 3000 s on
+    2026-12-04 00:32-01:22). The window, not the limit, was the problem: measured at
+    300 assets over a single session the backfill costs 314 s (~1.05 s per asset, two
+    TuShare calls at a 0.35 s pause plus latency), so the whole 1,886-asset universe
+    fits in ~2,000 s once the window is one session.
+
+    Hence the single-session window below instead of ``sync_daily_capital_flow_snapshots``
+    and its ``CAPITAL_FLOW_DAILY_SYNC_LOOKBACK_DAYS``: the nightly job is "today's rows",
+    while healing missing history is the catch-up ``capital_flow`` series' job -- its
+    class-C detector flags collapsed dates and its repair passes the full gap window.
+    Bounding with --limit-assets instead was considered and rejected: once the universe
+    is covered the uncovered-first ordering ties on ts_code, so a capped pass would
+    re-process the same slice every night for no gain. Being last is what makes the
+    budget acceptable -- the 2026-11-20 nights were lost because this leg sat second and
+    starved the three steps behind it, so a timeout here now costs today's snapshot and
+    nothing else.
 
     ``previous`` is the predecessor's return value, arriving positionally; the merged
     summary it returns is the chain's final result, which is the one thing an operator
     inspecting the last link can read to see what the whole night did.
     """
+    as_of = _resolve_target_date(target_date)
+    iso = as_of.isoformat()
+    output = StringIO()
+    call_command(
+        'backfill_capital_flow_snapshots',
+        start_date=iso,
+        end_date=iso,
+        stdout=output,
+    )
     summary = dict(previous) if isinstance(previous, dict) else {}
-    summary['capital_flow'] = sync_daily_capital_flow_snapshots(target_date=target_date)
+    summary['capital_flow'] = (
+        output.getvalue().strip() or f'Capital flow sync completed for {iso}'
+    )
     return summary
 
 

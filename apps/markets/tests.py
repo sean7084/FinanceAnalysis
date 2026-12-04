@@ -1252,6 +1252,22 @@ class IndexConstituentSyncTests(TestCase):
         for name, (task, soft_limit, hard_limit) in expected.items():
             self.assertEqual((task.soft_time_limit, task.time_limit), (soft_limit, hard_limit), name)
 
+    @patch('apps.factors.tasks.call_command')
+    def test_capital_flow_step_refreshes_one_session_not_the_lookback_window(self, mock_call):
+        """The window, not the limit, is what made two canary passes die.
+
+        Measured at 300 assets over a single session the backfill costs ~1.05 s per
+        asset, so the full universe fits the 3000 s limit; over the wrapper's 20-day
+        lookback it does not. Healing missing history is the catch-up capital_flow
+        series' job, so this link must not reach for it.
+        """
+        sync_capital_flow_step({'target_date': '2026-04-25'}, target_date='2026-04-25')
+
+        args, kwargs = mock_call.call_args
+        self.assertEqual(args[0], 'backfill_capital_flow_snapshots')
+        self.assertEqual(kwargs['start_date'], '2026-04-25')
+        self.assertEqual(kwargs['end_date'], '2026-04-25')
+
 
     @patch('apps.markets.tasks.sync_asset_history.delay')
     @patch('apps.markets.tasks.ts.pro_api')
@@ -1368,7 +1384,7 @@ class PostSyncChainLinkContractTests(TestCase):
         project_app.conf.task_always_eager = self._original_eager_settings[0]
         project_app.conf.task_eager_propagates = self._original_eager_settings[1]
 
-    @patch('apps.factors.tasks.sync_daily_capital_flow_snapshots', return_value='capital-flow-ok')
+    @patch('apps.factors.tasks.call_command')
     @patch('apps.factors.tasks.calculate_factor_scores_for_date', return_value='factor-scores-ok')
     @patch('apps.analytics.tasks.calculate_signals_for_all_assets', return_value='signals-ok')
     @patch('apps.analytics.tasks.calculate_indicators_for_all_assets', return_value='indicators-ok')
@@ -1393,9 +1409,15 @@ class PostSyncChainLinkContractTests(TestCase):
         self.assertEqual(mock_indicators.call_args.kwargs['ts_codes'], source_ts_codes)
         self.assertEqual(mock_signals.call_args.kwargs['ts_codes'], source_ts_codes)
         # The date has to survive every hop, including the two that only forward it.
-        for mock in (mock_pit_benchmark, mock_indicators, mock_signals, mock_factor_scores, mock_capital_flow):
+        for mock in (mock_pit_benchmark, mock_indicators, mock_signals, mock_factor_scores):
             self.assertEqual(mock.call_args.kwargs['target_date'], '2026-04-25')
-        self.assertEqual(final['capital_flow'], 'capital-flow-ok')
+        # Link 5 no longer goes through the lookback wrapper: the nightly job is one
+        # session, and healing missing history belongs to the catch-up capital_flow
+        # series. The window is the thing two canary passes proved unfinishable.
+        self.assertEqual(mock_capital_flow.call_args.args[0], 'backfill_capital_flow_snapshots')
+        self.assertEqual(mock_capital_flow.call_args.kwargs['start_date'], '2026-04-25')
+        self.assertEqual(mock_capital_flow.call_args.kwargs['end_date'], '2026-04-25')
+        self.assertEqual(final['capital_flow'], 'Capital flow sync completed for 2026-04-25')
         self.assertEqual(
             sorted(final),
             ['capital_flow', 'factor_scores', 'indicators', 'pit_benchmarks', 'signals',
@@ -1406,7 +1428,7 @@ class PostSyncChainLinkContractTests(TestCase):
 
     @patch('apps.markets.tasks.sync_asset_history.run',
            return_value={'ts_code': 'mock', 'status': 'ok'})
-    @patch('apps.factors.tasks.sync_daily_capital_flow_snapshots', return_value='capital-flow-ok')
+    @patch('apps.factors.tasks.call_command')
     @patch('apps.factors.tasks.calculate_factor_scores_for_date', return_value='factor-scores-ok')
     @patch('apps.analytics.tasks.calculate_signals_for_all_assets', return_value='signals-ok')
     @patch('apps.analytics.tasks.calculate_indicators_for_all_assets', return_value='indicators-ok')
