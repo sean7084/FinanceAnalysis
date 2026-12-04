@@ -83,9 +83,10 @@ class Command(BaseCommand):
                 allow_pre_floor_repair=True,
             )
             calls += 2
-            if isinstance(result, str) and result.startswith('Error'):
+            if not (isinstance(result, dict) and result.get('status') == 'ok'):
                 failed += 1
-                self.stdout.write(self.style.ERROR(f'  {asset.ts_code}: {result}'))
+                reason = result.get('reason') if isinstance(result, dict) else result
+                self.stdout.write(self.style.ERROR(f'  {asset.ts_code}: {reason}'))
             else:
                 repaired += 1
             if position % 25 == 0 or position == len(assets):

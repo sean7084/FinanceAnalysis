@@ -543,6 +543,7 @@ class DataStaleAlertTests(FreshnessFixture):
                 patch('apps.analytics.tasks.send_alert_notifications.delay'):
             return check_alert_rules()
 
+    @override_settings(ALERT_NOTIFY_EMAILS=[], ALERTS_ENABLE_SMS=False, SMS_WEBHOOK_URL='')
     def test_check_alert_rules_seeds_one_rule_per_stock_and_macro_domain(self):
         self._run(_at(D, 23))
 
