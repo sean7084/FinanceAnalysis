@@ -50,6 +50,27 @@ KEY_SQL = """
 """
 
 
+def sql_param_keys(ids):
+    """Run ``KEY_SQL`` over the given row ids; returns ``{id: canonical_key}``."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'SELECT id, {KEY_SQL} FROM analytics_technicalindicator t WHERE id = ANY(%s)',
+            [list(ids)],
+        )
+        return dict(cursor.fetchall())
+
+
+def compare_sql_and_python(rows, sql_keys):
+    """Return the ``(id, type, python_key, sql_key)`` tuples that disagree."""
+    mismatches = []
+    for row in rows:
+        expected = canonical_param_key(row['indicator_type'], row['parameters'])
+        actual = sql_keys.get(row['id'])
+        if actual != expected:
+            mismatches.append((row['id'], row['indicator_type'], expected, actual))
+    return mismatches
+
+
 class Command(BaseCommand):
     help = 'Backfill TechnicalIndicator.param_key (dry-run unless --execute).'
 
@@ -299,18 +320,7 @@ class Command(BaseCommand):
             self.stdout.write('verify-sample: no NULL-key rows available to compare; skipped.')
             return
         ids = [row['id'] for row in rows]
-        with connection.cursor() as cursor:
-            cursor.execute(
-                f'SELECT id, {KEY_SQL} FROM analytics_technicalindicator t WHERE id = ANY(%s)',
-                [ids],
-            )
-            sql_keys = dict(cursor.fetchall())
-        mismatches = []
-        for row in rows:
-            expected = canonical_param_key(row['indicator_type'], row['parameters'])
-            actual = sql_keys.get(row['id'])
-            if actual != expected:
-                mismatches.append((row['id'], row['indicator_type'], expected, actual))
+        mismatches = compare_sql_and_python(rows, sql_param_keys(ids))
         self.stdout.write(f'verify-sample: compared={len(rows)} mismatches={len(mismatches)}')
         if mismatches:
             for mismatch in mismatches[:10]:
