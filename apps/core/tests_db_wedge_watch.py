@@ -12,6 +12,10 @@ copy: three copies of ``redact()`` once existed and two were defective different
 
 import importlib.util
 import io
+import os
+import shutil
+import subprocess
+import time
 from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 
@@ -264,6 +268,140 @@ class StackProbePgstatTests(SimpleTestCase):
         self.assertNotIn('pw', probe.redact('redis://host/user:pw@6379'))
         # Not a URL at all: must not raise, and must not invent credentials.
         self.assertIsInstance(probe.redact('not a url at all'), str)
+
+
+def _test_database_dsn():
+    """Key=value DSN for the *test* database, from Django's own connection settings.
+
+    Deliberately not ``watch._database_url()``: that reads ``DATABASE_URL`` or ``.env``,
+    which point at production in a developer shell. This test executes
+    ``pg_terminate_backend``; it must never be one environment variable away from the
+    real database.
+    """
+    import psycopg2.extensions
+
+    from django.db import connection
+
+    settings = connection.settings_dict
+    params = {
+        'dbname': settings['NAME'],
+        'user': settings['USER'],
+        'host': settings['HOST'] or 'localhost',
+        'port': str(settings['PORT'] or 5432),
+        'connect_timeout': '5',
+    }
+    if settings.get('PASSWORD'):
+        params['password'] = settings['PASSWORD']
+    return psycopg2.extensions.make_dsn(**params)
+
+
+class WedgeEndToEndTests(TestCase):
+    """A genuine ``Client/ClientWrite`` backend, two real samples, a real terminate, a survivor.
+
+    The pure classifier tests pin the rules, and ``TerminateActionTests`` proves the action
+    runs against a real backend -- but neither covers the path between them, which is where
+    the first live run failed (the classifier was right and the action threw). This drives
+    ``run_pass`` end to end: ``psql`` is made into the client that does not read (a COPY
+    stream into an unread pipe parks the server in ``Client/ClientWrite``), a concurrent
+    long query shares the same ``application_name`` and must not be touched, and the wedged
+    backend is terminated by the real ``pg_terminate_backend``.
+
+    The age floor is passed as 0: duration is only a floor on the signature match, and a
+    real client cannot be made 300 s old without sleeping the suite. The floor itself is
+    pinned by ``test_the_age_is_a_floor_on_the_signature_not_the_test``.
+    """
+
+    def setUp(self):
+        from django.db import connection
+
+        if connection.vendor != 'postgresql':
+            self.skipTest('pg_stat_activity/ClientWrite is PostgreSQL-specific')
+        if shutil.which('psql') is None:
+            self.skipTest('psql is required to act as the client that does not read')
+        self.dsn = _test_database_dsn()
+        self.processes = []
+
+    def tearDown(self):
+        for process in self.processes:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=10)
+        for pid, row in watch.sample(self.dsn).items():
+            prefix = row.get('query_prefix') or ''
+            if prefix.startswith(('COPY (SELECT repeat', 'SELECT pg_sleep')):
+                try:
+                    watch.terminate(self.dsn, pid)
+                except Exception:
+                    pass
+
+    def _psql(self, sql):
+        env = dict(os.environ, PGAPPNAME=watch.APPLICATION_NAME)
+        process = subprocess.Popen(
+            ['psql', self.dsn, '-X', '-q', '-c', sql],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+        )
+        self.processes.append(process)
+        return process
+
+    def _await_backend(self, predicate, timeout=15.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            for pid, row in watch.sample(self.dsn).items():
+                if predicate(row):
+                    return pid, row
+            time.sleep(0.2)
+        return None, None
+
+    def _await_gone(self, pid, timeout=10.0):
+        """pg_terminate_backend signals; the backend exits at its next interrupt check."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if pid not in watch.sample(self.dsn):
+                return True
+            time.sleep(0.2)
+        return False
+
+    def test_run_pass_terminates_a_real_wedge_and_spares_the_long_scan(self):
+        wedged_process = self._psql(
+            "COPY (SELECT repeat('x', 4096) FROM generate_series(1, 5000000)) TO STDOUT"
+        )
+        wedged_pid, _ = self._await_backend(
+            lambda row: row.get('wait_event_type') == 'Client'
+            and row.get('wait_event') == 'ClientWrite'
+        )
+        self.assertIsNotNone(wedged_pid, 'the unread COPY never reached Client/ClientWrite')
+        self.assertIsNone(wedged_process.poll(), 'psql exited instead of blocking on the pipe')
+
+        self._psql('SELECT pg_sleep(30)')
+        healthy_pid, _ = self._await_backend(
+            lambda row: row.get('state') == 'active'
+            and 'pg_sleep' in (row.get('query_prefix') or '')
+        )
+        self.assertIsNotNone(healthy_pid, 'the control query never appeared')
+
+        previous = watch.sample(self.dsn)
+        self.assertEqual(previous[wedged_pid]['wait_event'], 'ClientWrite')
+        time.sleep(0.3)
+
+        out = io.StringIO()
+        _, findings, status = watch.run_pass(
+            self.dsn, previous,
+            client_write_max_age=0, idle_in_txn_max_age=1800,
+            do_terminate=True, out=out,
+        )
+
+        self.assertEqual(status, 1, out.getvalue())
+        verdicts = {pid: verdict for pid, verdict, _ in findings}
+        self.assertEqual(verdicts.get(wedged_pid), watch.WEDGED, out.getvalue())
+        self.assertNotIn(healthy_pid, verdicts, 'the long scan was condemned')
+        self.assertIn(f'pg_terminate_backend({wedged_pid}) -> True', out.getvalue())
+
+        # The backend is gone from the server and the long scan is still there -- the
+        # false-positive control at the scale that matters. The psql process itself stays
+        # blocked writing into the unread stdout pipe even after its backend dies; its exit
+        # is tearDown's business, not the watcher's. The server-side state is the signal.
+        self.assertTrue(self._await_gone(wedged_pid), 'the backend survived pg_terminate_backend')
+        self.assertIn(healthy_pid, watch.sample(self.dsn))
 
 
 class ShortStatementTimeoutTests(TestCase):
