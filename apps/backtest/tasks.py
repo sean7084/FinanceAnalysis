@@ -63,6 +63,7 @@ from apps.markets.benchmarking import (
     effective_universe_tradeable_asset_ids,
     pit_benchmark_code_for,
 )
+from apps.markets.st_history import st_asset_ids_by_dates
 from apps.markets.models import OHLCV, Asset, AssetSuspension, ExchangeTradingCalendar
 from apps.markets.price_limits import NEW_LISTING_FREE_SESSIONS, limit_pct_for
 from apps.markets.universe_policy import (
@@ -2269,15 +2270,17 @@ def _deserialize_pending_entries(rows):
 
 def _session_fill_lock(
     detail_map, asset_id, current_date, trading_dates, current_index,
-    ts_code_map, first_bar_map, suspension_set, side,
+    ts_code_map, first_bar_map, suspension_set, st_by_date, side,
 ):
     """(locked, detail, raw_open) for a fill attempt at ``current_date``'s open.
 
     Locked when the bar is missing, the asset is suspended, or the raw open sits
     at the board's limit in the fill direction (buy: limit-up; sell: limit-down).
-    Limits apply to the RAW price (exchange rounding 0.01, half-up); the as-of ST
-    override is wired by card B2 — until then is_st=False (TODO(B2): pass the
-    ST-interval state for current_date, not the current name).
+    Limits apply to the RAW price (exchange rounding 0.01, half-up).
+
+    ``st_by_date`` is the **as-of** ST state (``{date: asset_ids}``), not today's name:
+    an ST name trades against a 5% board limit instead of 10%, so judging it with the
+    wide limit under-locks and the backtest fills on a day it could not have.
     """
     detail = detail_map.get((asset_id, current_date))
     if detail is None or detail['open'] is None or detail['open'] <= 0:
@@ -2305,7 +2308,8 @@ def _session_fill_lock(
             sessions = current_index - bisect_left(trading_dates, first_bar)
     limit = limit_pct_for(
         ts_code_map.get(asset_id, ''), current_date,
-        is_st=False, sessions_since_listing=sessions,
+        is_st=asset_id in (st_by_date.get(current_date) or ()),
+        sessions_since_listing=sessions,
     )
     if limit is not None and prev_raw is not None and prev_raw > 0 and raw_open is not None:
         if side == 'buy':
@@ -2323,7 +2327,7 @@ def _process_pending_fills(
     run, current_date, trading_dates, current_index,
     pending_entries, open_positions, cash,
     detail_map, price_map, fee_config, slippage_bps,
-    closed_pnls, max_positions, suspension_set, first_bar_map, ts_code_map,
+    closed_pnls, max_positions, suspension_set, st_by_date, first_bar_map, ts_code_map,
     trade_buffer=None,
 ):
     """Fill queued entries/exits at today's open under next_day_open (A4 / STK-05).
@@ -2342,7 +2346,7 @@ def _process_pending_fills(
     for entry in pending_entries:
         locked, _detail, _raw_open = _session_fill_lock(
             detail_map, entry['asset_id'], current_date, trading_dates, current_index,
-            ts_code_map, first_bar_map, suspension_set, 'buy',
+            ts_code_map, first_bar_map, suspension_set, st_by_date, 'buy',
         )
         if locked:
             entry['retries'] = int(entry.get('retries', 0)) + 1
@@ -2422,7 +2426,7 @@ def _process_pending_fills(
         asset_id = position['asset_id']
         locked, detail, _raw_open = _session_fill_lock(
             detail_map, asset_id, current_date, trading_dates, current_index,
-            ts_code_map, first_bar_map, suspension_set, 'sell',
+            ts_code_map, first_bar_map, suspension_set, st_by_date, 'sell',
         )
         if locked or detail is None:
             pending_exit['retries'] = int(pending_exit.get('retries', 0)) + 1
@@ -2981,6 +2985,7 @@ def run_backtest(self, backtest_run_id):
         execution_model = _execution_model(run)
         detail_map = {}
         suspension_set = set()
+        st_by_date = {}
         first_bar_map = {}
         ts_code_map = {}
         if execution_model == EXECUTION_MODEL_NEXT_DAY:
@@ -2990,6 +2995,7 @@ def run_backtest(self, backtest_run_id):
                     trade_date__gte=run.start_date, trade_date__lte=run.end_date,
                 ).values_list('asset_id', 'trade_date')
             )
+            st_by_date = st_asset_ids_by_dates(trading_dates)
             first_bar_map = dict(
                 OHLCV.objects.values('asset_id').annotate(first=models.Min('date')).values_list('asset_id', 'first')
             )
@@ -3039,7 +3045,7 @@ def run_backtest(self, backtest_run_id):
                     run, current_date, trading_dates, session_index,
                     pending_entries, open_positions, cash,
                     detail_map, price_map, fee_config, slippage_bps,
-                    closed_pnls, max_positions, suspension_set, first_bar_map, ts_code_map,
+                    closed_pnls, max_positions, suspension_set, st_by_date, first_bar_map, ts_code_map,
                     trade_buffer=trade_buffer,
                 )
             cash, open_positions = _close_positions_for_date(
