@@ -1986,8 +1986,11 @@ class Command(BaseCommand):
                 variants.append((indicator_type, dict(parameters or {})))
         return variants
 
-    def _technical_indicator_parameters_key(self, parameters):
-        return json.dumps(dict(parameters or {}), ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    def _technical_indicator_parameters_key(self, indicator_type, parameters):
+        # Canonical, not raw jsonb: a payload-keyed writer (BBANDS/FIB_RET keep their
+        # computed outputs) and the inputs-only replay would otherwise never join, and
+        # every such row was reported as recompute_missing.
+        return canonical_param_key(indicator_type, parameters)
 
     def _technical_indicator_variant_name(self, indicator_type, parameters):
         normalized_parameters = dict(parameters or {})
@@ -2606,7 +2609,9 @@ class Command(BaseCommand):
                         (
                             timezone.localtime(technical_row.timestamp).date(),
                             technical_row.indicator_type,
-                            self._technical_indicator_parameters_key(technical_row.parameters),
+                            self._technical_indicator_parameters_key(
+                                technical_row.indicator_type, technical_row.parameters
+                            ),
                         ): technical_row.value
                         for technical_row in recomputed_rows
                     }
@@ -2631,7 +2636,9 @@ class Command(BaseCommand):
                         (
                             timezone.localtime(row.timestamp).date(),
                             row.indicator_type,
-                            self._technical_indicator_parameters_key(parameters),
+                            self._technical_indicator_parameters_key(
+                                row.indicator_type, parameters
+                            ),
                         )
                     )
                     if recomputed_value is None:

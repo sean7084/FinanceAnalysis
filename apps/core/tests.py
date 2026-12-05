@@ -1898,6 +1898,62 @@ class TechnicalIndicatorValidationRegressionTests(TestCase):
             self.assertEqual(Decimal(row['recomputed_value']), stored_row.value)
             self.assertNotEqual(Decimal(row['stored_value']), Decimal(row['recomputed_value']))
 
+    def test_technical_indicator_reconciliation_matches_a_payload_keyed_writer(self):
+        """A row written the way the celery FIB_RET task writes it must still reconcile.
+
+        The stored payload carries the computed outputs (high/low/range/levels/close) while
+        the replay side emits inputs only, so joining on the raw ``json.dumps`` of each side
+        reports ``recompute_missing`` for every row a celery writer produced.
+        """
+        market = Market.objects.create(code='SSE', name='Shanghai Stock Exchange')
+        asset = Asset.objects.create(
+            market=market,
+            symbol='600255',
+            ts_code='600255.SH',
+            name='FIB Payload Asset',
+            list_date=timezone.datetime(2024, 1, 2).date(),
+        )
+        trade_dates = [timezone.datetime(2024, 1, 2).date() + datetime.timedelta(days=index) for index in range(30)]
+        self._create_calendar('SSE', trade_dates)
+        self._create_ohlcv_series(asset, trade_dates)
+
+        fib_rows = self._build_indicator_rows(asset, trade_dates[0], trade_dates[-1], ('FIB_RET',))
+        stored_row = next(
+            row for row in reversed(fib_rows)
+            if timezone.localtime(row.timestamp).date() == trade_dates[-1]
+        )
+        TechnicalIndicator.objects.create(
+            asset=asset,
+            timestamp=stored_row.timestamp,
+            indicator_type=stored_row.indicator_type,
+            value=stored_row.value,
+            parameters={
+                **stored_row.parameters,
+                'high': 12.0, 'low': 8.0, 'range': 4.0, 'close': 10.5,
+                'levels': {'0.236': 10.556, '0.5': 10.0, '0.618': 9.528},
+            },
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            call_command(
+                'validate_data_quality',
+                start_date=trade_dates[-1].isoformat(),
+                end_date=trade_dates[-1].isoformat(),
+                output_dir=temp_dir,
+                symbols=asset.ts_code,
+                technical_indicators='FIB_RET',
+                only_report='technical_indicator_reconciliation_audit.csv',
+                technical_indicator_reconciliation_sample_size=10,
+                technical_indicator_reconciliation_seed=1,
+            )
+
+            rows = read_csv(Path(temp_dir) / 'technical_indicator_reconciliation_audit.csv')
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertEqual(row['audit_status'], 'matched')
+            self.assertEqual(row['indicator_type'], 'FIB_RET')
+            self.assertEqual(Decimal(row['recomputed_value']), stored_row.value)
+
 
 class PurgePreFloorHistoricalDataCommandTests(TestCase):
     def setUp(self):
