@@ -97,6 +97,20 @@ class TerminateActionTests(TestCase):
             own_pid = cursor.fetchone()[0]
         self.assertIn(own_pid, samples)
 
+    def test_connect_opens_an_autocommit_connection(self):
+        """A read-only probe must not leave an implicit transaction open.
+
+        Without autocommit, every pass opened a transaction with its SELECT and
+        disconnected without committing. PostgreSQL counts each one as an aborted
+        transaction -- at the 15 s default that is 4/minute, ~5,800/day, and it held
+        netdata's rollback-ratio alarm in WARNING on an idle database.
+        """
+        connection = watch._connect(watch._database_url())
+        try:
+            self.assertIs(connection.autocommit, True)
+        finally:
+            connection.close()
+
 
 class ClassifyBackendTests(SimpleTestCase):
     def test_the_observed_signature_is_wedged(self):
