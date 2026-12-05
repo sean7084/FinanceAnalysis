@@ -359,11 +359,14 @@ class MacroProviderAndBackfillTests(TestCase):
 
     @patch('apps.macro.providers._sleep_if_needed')
     @patch('apps.macro.providers._safe_tushare_client')
-    def test_fetch_macro_snapshot_from_tushare_uses_curve_type_zero_and_first_trade_date_in_month(self, mock_client, _mock_sleep):
+    @patch('apps.macro.providers._akshare_module')
+    def test_fetch_macro_snapshot_from_tushare_selects_treasury_curve_and_first_trade_date_in_month(
+        self,
+        mock_akshare,
+        mock_client,
+        _mock_sleep,
+    ):
         class StubClient:
-            def __init__(self):
-                self.yc_cb_calls = []
-
             def cn_cpi(self, **kwargs):
                 return pd.DataFrame([
                     {'month': '202604', 'nt_yoy': 0.8},
@@ -379,21 +382,6 @@ class MacroProviderAndBackfillTests(TestCase):
                     {'month': '202604', 'PMI010000': 50.2, 'PMI020100': 51.0},
                 ])
 
-            def yc_cb(self, curve_term, **kwargs):
-                self.yc_cb_calls.append((curve_term, kwargs.get('curve_type'), kwargs.get('start_date'), kwargs.get('end_date')))
-                if curve_term == 10:
-                    return pd.DataFrame([
-                        {'trade_date': '20260402', 'curve_type': '0', 'yield': 2.7},
-                        {'trade_date': '20260401', 'curve_type': '1', 'yield': 2.8},
-                        {'trade_date': '20260401', 'curve_type': '0', 'yield': 2.5},
-                    ])
-                if curve_term == 3:
-                    return pd.DataFrame([
-                        {'trade_date': '20260402', 'curve_type': '0', 'yield': 2.3},
-                        {'trade_date': '20260401', 'curve_type': '0', 'yield': 2.1},
-                    ])
-                return pd.DataFrame([])
-
             def fx_daily(self, ts_code, **kwargs):
                 if ts_code == 'USDOLLAR.FXCM':
                     return pd.DataFrame([])
@@ -407,19 +395,74 @@ class MacroProviderAndBackfillTests(TestCase):
                     ])
                 raise AssertionError(f'unexpected ts_code: {ts_code}')
 
-        stub_client = StubClient()
-        mock_client.return_value = stub_client
+        class StubAkshare:
+            def __init__(self):
+                self.bond_china_yield_calls = []
+
+            def bond_china_yield(self, start_date, end_date):
+                self.bond_china_yield_calls.append({'start_date': start_date, 'end_date': end_date})
+                # chinabond publishes several curves per day. Only 中债国债收益率曲线 may reach
+                # the payload, and the earliest trade date in the month must beat the later one
+                # (build_monthly_yield_points takes each month's first day, #154).
+                return pd.DataFrame([
+                    {
+                        '曲线名称': '中债商业银行普通债收益率曲线(AAA)', '日期': '2026-04-01',
+                        '6月': 8.51, '1年': 8.62, '3年': 8.83, '5年': 9.04, '7年': 9.25,
+                        '10年': 9.51, '30年': 9.99,
+                    },
+                    {
+                        '曲线名称': '中债国债收益率曲线', '日期': '2026-04-01',
+                        '6月': 1.25, '1年': 1.42, '3年': 2.1, '5年': 2.33, '7年': 2.44,
+                        '10年': 2.5, '30年': 2.91,
+                    },
+                    {
+                        '曲线名称': '中债国债收益率曲线', '日期': '2026-04-02',
+                        '6月': 1.35, '1年': 1.52, '3年': 2.2, '5年': 2.43, '7年': 2.54,
+                        '10年': 2.6, '30年': 3.01,
+                    },
+                ])
+
+            def bond_zh_us_rate(self, start_date):
+                # Agrees only on 2026-04-01, so the cross-check also fails if the lookup
+                # date is not the earliest trade date of the month.
+                return pd.DataFrame([
+                    {
+                        '日期': '2026-04-01', '中国国债收益率5年': 2.33,
+                        '中国国债收益率10年': 2.5, '中国国债收益率30年': 2.91,
+                    },
+                    {
+                        '日期': '2026-04-02', '中国国债收益率5年': 5.0,
+                        '中国国债收益率10年': 5.0, '中国国债收益率30年': 5.0,
+                    },
+                ])
+
+        stub_akshare = StubAkshare()
+        mock_akshare.return_value = stub_akshare
+        mock_client.return_value = StubClient()
 
         payload = providers.fetch_macro_snapshot_from_tushare(snapshot_date=timezone.datetime(2026, 4, 1).date())
 
-        self.assertEqual(payload['cn10y_yield'], Decimal('2.5'))
+        self.assertEqual(payload['cn6m_yield'], Decimal('1.25'))
+        self.assertEqual(payload['cn1y_yield'], Decimal('1.42'))
         self.assertEqual(payload['cn3y_yield'], Decimal('2.1'))
+        self.assertEqual(payload['cn5y_yield'], Decimal('2.33'))
+        self.assertEqual(payload['cn7y_yield'], Decimal('2.44'))
+        self.assertEqual(payload['cn10y_yield'], Decimal('2.5'))
+        self.assertEqual(payload['cn30y_yield'], Decimal('2.91'))
         self.assertNotIn('cn2y_yield', payload)
-        self.assertEqual([call[0] for call in stub_client.yc_cb_calls], [0.5, 1, 3, 5, 7, 10, 30])
-        self.assertEqual(payload['metadata']['yield_sources']['cn10y_yield']['curve_type'], '0')
-        self.assertEqual(payload['metadata']['yield_sources']['cn10y_yield']['trade_date'], '20260401')
-        self.assertEqual(payload['metadata']['yield_sources']['cn3y_yield']['trade_date'], '20260401')
-        self.assertTrue(all(call[1] == '0' for call in stub_client.yc_cb_calls))
+        self.assertEqual(
+            stub_akshare.bond_china_yield_calls,
+            [{'start_date': '20260401', 'end_date': '20260401'}],
+        )
+        sources = payload['metadata']['yield_sources']
+        self.assertEqual(sources['cn10y_yield']['source'], 'chinabond_akshare')
+        self.assertEqual(sources['cn10y_yield']['curve'], '中债国债收益率曲线')
+        self.assertEqual(sources['cn10y_yield']['curve_column'], '10年')
+        self.assertEqual(sources['cn10y_yield']['trade_date'], '20260401')
+        self.assertEqual(sources['cn3y_yield']['curve_column'], '3年')
+        self.assertEqual(sources['cn3y_yield']['trade_date'], '20260401')
+        self.assertNotIn('curve_type', sources['cn10y_yield'])
+        self.assertIs(payload['metadata']['yield_cross_check']['ok'], True)
 
     @patch('apps.macro.providers._sleep_if_needed')
     @patch('apps.macro.providers._safe_tushare_client')
@@ -499,6 +542,7 @@ class MacroProviderAndBackfillTests(TestCase):
         self.assertEqual(payload['metadata']['field_sources']['cn10y_yield'], 'tushare')
         self.assertEqual(payload['metadata']['field_sources']['cny_usd'], 'akshare')
 
+    @patch('apps.macro.management.commands.backfill_macro_snapshots.fetch_chinabond_yield_frame')
     @patch('apps.macro.management.commands.backfill_macro_snapshots.refresh_current_market_context')
     @patch('apps.macro.management.commands.backfill_macro_snapshots.ts.pro_api')
     @patch('apps.macro.management.commands.backfill_macro_snapshots.fetch_macro_snapshot_from_akshare')
@@ -506,7 +550,9 @@ class MacroProviderAndBackfillTests(TestCase):
     @patch('apps.macro.management.commands.backfill_macro_snapshots._yield_sleep_if_needed')
     @patch('apps.macro.providers.sleep')
     @patch('apps.macro.management.commands.backfill_macro_snapshots.settings.TUSHARE_TOKEN', 'test-token')
-    def test_backfill_macro_snapshots_reads_uppercase_pmi_month(self, mock_provider_sleep, mock_yield_sleep, mock_command_sleep, mock_fallback, mock_pro_api, mock_refresh):
+    def test_backfill_macro_snapshots_reads_uppercase_pmi_month(self, mock_provider_sleep, mock_yield_sleep, mock_command_sleep, mock_fallback, mock_pro_api, mock_refresh, mock_chinabond):
+        # The yield band now reaches a real provider; without this the test would need network.
+        mock_chinabond.return_value = pd.DataFrame([])
         class StubPro:
             def cn_cpi(self, **kwargs):
                 return pd.DataFrame([])
@@ -559,9 +605,11 @@ class MacroProviderAndBackfillTests(TestCase):
     @patch('apps.macro.management.commands.backfill_macro_snapshots._sleep_if_needed')
     @patch('apps.macro.management.commands.backfill_macro_snapshots._yield_sleep_if_needed')
     @patch('apps.macro.providers.sleep')
+    @patch('apps.macro.providers._akshare_module')
     @patch('apps.macro.management.commands.backfill_macro_snapshots.settings.TUSHARE_TOKEN', 'test-token')
-    def test_backfill_macro_snapshots_retries_yields_and_fills_missing_fx_per_field(
+    def test_backfill_macro_snapshots_persists_yields_and_fills_missing_fx_per_field(
         self,
+        mock_akshare,
         mock_provider_sleep,
         mock_yield_sleep,
         mock_command_sleep,
@@ -570,9 +618,6 @@ class MacroProviderAndBackfillTests(TestCase):
         mock_refresh,
     ):
         class StubPro:
-            def __init__(self):
-                self.yield_10y_calls = 0
-
             def cn_cpi(self, **kwargs):
                 return pd.DataFrame([
                     {'month': '202401', 'nt_yoy': 0.8},
@@ -588,20 +633,6 @@ class MacroProviderAndBackfillTests(TestCase):
                     {'month': '202401', 'PMI010000': 50.2, 'PMI020100': 50.7},
                 ])
 
-            def yc_cb(self, curve_term, **kwargs):
-                if curve_term == 10:
-                    self.yield_10y_calls += 1
-                    if self.yield_10y_calls == 1:
-                        raise Exception('抱歉，您每分钟最多访问该接口2次')
-                    return pd.DataFrame([
-                        {'trade_date': '20240131', 'curve_type': '1', 'yield': 2.7},
-                        {'trade_date': '20240131', 'curve_type': '0', 'yield': 2.5},
-                    ])
-                return pd.DataFrame([
-                    {'trade_date': '20240131', 'curve_type': '1', 'yield': 2.2},
-                    {'trade_date': '20240131', 'curve_type': '0', 'yield': 2.1},
-                ])
-
             def fx_daily(self, ts_code, **kwargs):
                 if ts_code == 'USDOLLAR.FXCM':
                     return pd.DataFrame([])
@@ -613,6 +644,17 @@ class MacroProviderAndBackfillTests(TestCase):
                     return pd.DataFrame([])
                 raise AssertionError(f'unexpected ts_code: {ts_code}')
 
+        class StubAkshare:
+            def bond_china_yield(self, start_date, end_date):
+                return pd.DataFrame([
+                    {
+                        '曲线名称': '中债国债收益率曲线', '日期': '2024-01-31',
+                        '6月': 1.8, '1年': 1.9, '3年': 2.1, '5年': 2.2, '7年': 2.3,
+                        '10年': 2.5, '30年': 2.85,
+                    },
+                ])
+
+        mock_akshare.return_value = StubAkshare()
         mock_pro_api.return_value = StubPro()
         mock_fallback.return_value = {
             'date': timezone.localdate().replace(day=1),
@@ -643,12 +685,13 @@ class MacroProviderAndBackfillTests(TestCase):
         snapshot = MacroSnapshot.objects.get(date='2024-01-01')
         self.assertEqual(snapshot.cn10y_yield, Decimal('2.5'))
         self.assertEqual(snapshot.cn3y_yield, Decimal('2.1'))
+        # fxcm_usdollar is filled by the second TuShare code while the empty USDCNH.FXCM
+        # answer for cny_usd must not leak into it -- and cny_usd comes from the fallback.
         self.assertEqual(snapshot.fxcm_usdollar, Decimal('104.2400'))
         self.assertEqual(snapshot.cny_usd, Decimal('0.1389'))
-        self.assertEqual(snapshot.metadata['retries']['yield_10y'], 1)
-        self.assertEqual(snapshot.metadata['yield_sources']['cn10y_yield']['curve_type'], '0')
+        self.assertEqual(snapshot.metadata['yield_sources']['cn10y_yield']['source'], 'chinabond_akshare')
+        self.assertEqual(snapshot.metadata['yield_sources']['cn10y_yield']['trade_date'], '20240131')
         self.assertEqual(snapshot.metadata['fallback_fields'], ['cny_usd'])
-        self.assertIn('yield_10y', snapshot.metadata['retry_errors'])
         self.assertIn('fallback_used=1', output.getvalue())
         mock_refresh.assert_called_once()
 
@@ -658,9 +701,11 @@ class MacroProviderAndBackfillTests(TestCase):
     @patch('apps.macro.management.commands.backfill_macro_snapshots._sleep_if_needed')
     @patch('apps.macro.management.commands.backfill_macro_snapshots._yield_sleep_if_needed')
     @patch('apps.macro.providers.sleep')
+    @patch('apps.macro.providers._akshare_module')
     @patch('apps.macro.management.commands.backfill_macro_snapshots.settings.TUSHARE_TOKEN', 'test-token')
     def test_backfill_macro_snapshots_resume_yields_skips_completed_months(
         self,
+        mock_akshare,
         mock_provider_sleep,
         mock_yield_sleep,
         mock_command_sleep,
@@ -669,9 +714,6 @@ class MacroProviderAndBackfillTests(TestCase):
         mock_refresh,
     ):
         class StubPro:
-            def __init__(self):
-                self.yc_cb_calls = []
-
             def cn_cpi(self, **kwargs):
                 return pd.DataFrame([
                     {'month': '202401', 'nt_yoy': 0.8},
@@ -690,12 +732,6 @@ class MacroProviderAndBackfillTests(TestCase):
                     {'month': '202402', 'PMI010000': 50.5, 'PMI020100': 51.2},
                 ])
 
-            def yc_cb(self, curve_term, **kwargs):
-                self.yc_cb_calls.append((curve_term, kwargs['start_date'], kwargs['end_date']))
-                return pd.DataFrame([
-                    {'trade_date': '20240229', 'curve_type': '0', 'yield': 2.5 if curve_term == 10 else 2.1},
-                ])
-
             def fx_daily(self, ts_code, **kwargs):
                 if ts_code == 'USDOLLAR.FXCM':
                     return pd.DataFrame([])
@@ -709,6 +745,28 @@ class MacroProviderAndBackfillTests(TestCase):
                     ])
                 raise AssertionError(f'unexpected ts_code: {ts_code}')
 
+        class StubAkshare:
+            def __init__(self):
+                self.bond_china_yield_calls = []
+
+            def bond_china_yield(self, start_date, end_date):
+                self.bond_china_yield_calls.append({'start_date': start_date, 'end_date': end_date})
+                # January is complete already: its fetched rows must be filtered out by the
+                # resume start, so these obviously different January values must never be
+                # written over the stored ones.
+                return pd.DataFrame([
+                    {
+                        '曲线名称': '中债国债收益率曲线', '日期': '2024-01-31',
+                        '6月': 3.05, '1年': 3.15, '3年': 3.25, '5年': 3.35, '7年': 3.45,
+                        '10年': 3.55, '30年': 3.95,
+                    },
+                    {
+                        '曲线名称': '中债国债收益率曲线', '日期': '2024-02-29',
+                        '6月': 1.8, '1年': 1.9, '3年': 2.1, '5年': 2.2, '7年': 2.3,
+                        '10年': 2.5, '30年': 2.85,
+                    },
+                ])
+
         MacroSnapshot.objects.create(
             date='2024-01-01',
             cn6m_yield=Decimal('1.8'),
@@ -721,8 +779,9 @@ class MacroProviderAndBackfillTests(TestCase):
             metadata={'yield_sources': {'cn10y_yield': {'curve_type': '0'}}},
         )
 
-        stub_pro = StubPro()
-        mock_pro_api.return_value = stub_pro
+        stub_akshare = StubAkshare()
+        mock_akshare.return_value = stub_akshare
+        mock_pro_api.return_value = StubPro()
         mock_fallback.return_value = {
             'date': timezone.localdate().replace(day=1),
             'fxcm_usdollar': None,
@@ -748,18 +807,17 @@ class MacroProviderAndBackfillTests(TestCase):
             resume_yields=True,
         )
 
+        january_snapshot = MacroSnapshot.objects.get(date='2024-01-01')
         feb_snapshot = MacroSnapshot.objects.get(date='2024-02-01')
         self.assertEqual(feb_snapshot.cn10y_yield, Decimal('2.5'))
         self.assertEqual(feb_snapshot.cn3y_yield, Decimal('2.1'))
-        self.assertEqual(stub_pro.yc_cb_calls, [
-            (0.5, '20240201', '20240229'),
-            (1, '20240201', '20240229'),
-            (3, '20240201', '20240229'),
-            (5, '20240201', '20240229'),
-            (7, '20240201', '20240229'),
-            (10, '20240201', '20240229'),
-            (30, '20240201', '20240229'),
-        ])
+        self.assertEqual(january_snapshot.cn6m_yield, Decimal('1.8'))
+        self.assertEqual(january_snapshot.cn10y_yield, Decimal('2.4'))
+        self.assertEqual(january_snapshot.metadata['yield_sources'], {'cn10y_yield': {'curve_type': '0'}})
+        self.assertEqual(
+            stub_akshare.bond_china_yield_calls,
+            [{'start_date': '20240101', 'end_date': '20240229'}],
+        )
         mock_refresh.assert_called_once()
 
     @patch('apps.macro.management.commands.backfill_macro_snapshots.refresh_current_market_context')
@@ -868,9 +926,11 @@ class MacroProviderAndBackfillTests(TestCase):
     @patch('apps.macro.management.commands.backfill_macro_snapshots._sleep_if_needed')
     @patch('apps.macro.management.commands.backfill_macro_snapshots._yield_sleep_if_needed')
     @patch('apps.macro.providers.sleep')
+    @patch('apps.macro.providers._akshare_module')
     @patch('apps.macro.management.commands.backfill_macro_snapshots.settings.TUSHARE_TOKEN', 'test-token')
     def test_backfill_macro_snapshots_uses_csv_before_tushare_yield_start(
         self,
+        mock_akshare,
         mock_provider_sleep,
         mock_yield_sleep,
         mock_command_sleep,
@@ -888,48 +948,32 @@ class MacroProviderAndBackfillTests(TestCase):
             def cn_pmi(self, **kwargs):
                 return pd.DataFrame([])
 
-            def yc_cb(self, curve_term, **kwargs):
-                if curve_term == 10:
-                    return pd.DataFrame([
-                        {'trade_date': '20160729', 'curve_type': '0', 'yield': 2.7768},
-                        {'trade_date': '20160701', 'curve_type': '1', 'yield': 2.8348},
-                        {'trade_date': '20160701', 'curve_type': '0', 'yield': 2.8038},
-                    ])
-                if curve_term == 3:
-                    return pd.DataFrame([
-                        {'trade_date': '20160729', 'curve_type': '0', 'yield': 2.4802},
-                        {'trade_date': '20160701', 'curve_type': '0', 'yield': 2.5293},
-                    ])
-                if curve_term == 0.5:
-                    return pd.DataFrame([
-                        {'trade_date': '20160729', 'curve_type': '0', 'yield': 2.1951},
-                        {'trade_date': '20160701', 'curve_type': '0', 'yield': 2.2692},
-                    ])
-                if curve_term == 1:
-                    return pd.DataFrame([
-                        {'trade_date': '20160729', 'curve_type': '0', 'yield': 2.2394},
-                        {'trade_date': '20160701', 'curve_type': '0', 'yield': 2.3611},
-                    ])
-                if curve_term == 5:
-                    return pd.DataFrame([
-                        {'trade_date': '20160729', 'curve_type': '0', 'yield': 2.5827},
-                        {'trade_date': '20160701', 'curve_type': '0', 'yield': 2.6556},
-                    ])
-                if curve_term == 7:
-                    return pd.DataFrame([
-                        {'trade_date': '20160729', 'curve_type': '0', 'yield': 2.7752},
-                        {'trade_date': '20160701', 'curve_type': '0', 'yield': 2.8102},
-                    ])
-                if curve_term == 30:
-                    return pd.DataFrame([
-                        {'trade_date': '20160729', 'curve_type': '0', 'yield': 3.3486},
-                        {'trade_date': '20160701', 'curve_type': '0', 'yield': 3.5248},
-                    ])
-                raise AssertionError(f'unexpected curve_term: {curve_term}')
-
             def fx_daily(self, ts_code, **kwargs):
                 return pd.DataFrame([])
 
+        class StubAkshare:
+            def __init__(self):
+                self.bond_china_yield_calls = []
+
+            def bond_china_yield(self, start_date, end_date):
+                self.bond_china_yield_calls.append({'start_date': start_date, 'end_date': end_date})
+                # July is the first month past the CSV band. The 07-01 row must beat the later
+                # 07-29 row, so every expected value below differs from its 07-29 twin.
+                return pd.DataFrame([
+                    {
+                        '曲线名称': '中债国债收益率曲线', '日期': '2016-07-01',
+                        '6月': 2.2692, '1年': 2.3611, '3年': 2.5293, '5年': 2.6556, '7年': 2.8102,
+                        '10年': 2.8038, '30年': 3.5248,
+                    },
+                    {
+                        '曲线名称': '中债国债收益率曲线', '日期': '2016-07-29',
+                        '6月': 2.1951, '1年': 2.2394, '3年': 2.4802, '5年': 2.5827, '7年': 2.7752,
+                        '10年': 2.7768, '30年': 3.3486,
+                    },
+                ])
+
+        stub_akshare = StubAkshare()
+        mock_akshare.return_value = stub_akshare
         mock_pro_api.return_value = StubPro()
         mock_fallback.return_value = {
             'date': timezone.localdate().replace(day=1),
@@ -976,7 +1020,11 @@ class MacroProviderAndBackfillTests(TestCase):
         self.assertEqual(july_snapshot.cn10y_yield, Decimal('2.8038'))
         self.assertEqual(july_snapshot.cn3y_yield, Decimal('2.5293'))
         self.assertEqual(july_snapshot.cn6m_yield, Decimal('2.2692'))
-        self.assertEqual(july_snapshot.metadata['yield_sources']['cn10y_yield']['source'], 'tushare_yc_cb')
+        self.assertEqual(july_snapshot.metadata['yield_sources']['cn10y_yield']['source'], 'chinabond_akshare')
         self.assertEqual(july_snapshot.metadata['yield_sources']['cn10y_yield']['trade_date'], '20160701')
-        self.assertEqual(july_snapshot.metadata['yield_sources']['cn10y_yield']['curve_type'], '0')
+        # The chinabond band starts where the CSV band ends: July only, never June as well.
+        self.assertEqual(
+            stub_akshare.bond_china_yield_calls,
+            [{'start_date': '20160701', 'end_date': '20160731'}],
+        )
         mock_refresh.assert_called_once()

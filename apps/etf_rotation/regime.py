@@ -83,7 +83,7 @@ def macro_regime_inputs(session: date, *, rows=None) -> dict:
         yield_status = 'available'
     else:
         yield_slope = None
-        yield_status = 'unavailable: yc_cb denied'
+        yield_status = 'unavailable: yield curve missing'
     return {
         'pmi_level': (
             float(pmi_now['pmi_manufacturing'])

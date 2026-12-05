@@ -2897,16 +2897,37 @@ class Command(BaseCommand):
         # MacroSnapshot is already a module-level import; re-importing it here would make
         # it local to this function and break the method's very first line.
         from apps.macro.models import macro_column_outage
-        from apps.macro.providers import CRITICAL_MACRO_FIELDS, YIELD_TENOR_SPECS
+        from apps.macro.providers import (
+            CRITICAL_MACRO_FIELDS,
+            YIELD_TENOR_SPECS,
+            yield_cross_check_failures,
+        )
 
         tenor_error_keys = {field: error_key for _, field, error_key in YIELD_TENOR_SPECS}
         fields = list(dict.fromkeys(
             [*CRITICAL_MACRO_FIELDS, *[field for _, field, _ in YIELD_TENOR_SPECS]]
         ))
         dark = macro_column_outage(fields, consecutive=MACRO_OUTAGE_CONSECUTIVE_MONTHS)
-        newest = (
-            MacroSnapshot.objects.order_by('-date').values_list('date', flat=True).first()
+        newest_row = (
+            MacroSnapshot.objects.order_by('-date').values('date', 'metadata').first()
         )
+        newest = (newest_row or {}).get('date')
+        # The second opinion is recorded at sync time; surfacing it here is what makes a
+        # divergence visible instead of sitting in metadata that nobody reads.
+        cross_check_reason = yield_cross_check_failures((newest_row or {}).get('metadata'))
+        if cross_check_reason:
+            self._record_date_issue(
+                writer,
+                counters,
+                table_counters,
+                field_counters,
+                issue_type='yield_cross_check_mismatch',
+                severity='warning',
+                table='macro_snapshot',
+                field='yield_curve',
+                trading_date=newest,
+                details=f'{cross_check_reason}.',
+            )
         for field, metadata in dark.items():
             error_key = tenor_error_keys.get(field, field)
             error_class = (metadata.get('error_classes') or {}).get(error_key)
