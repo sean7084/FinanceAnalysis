@@ -114,21 +114,30 @@ def classify_backend(previous, current, *, client_write_max_age=300,
 
 
 def _connect(database_url):
-    """A fresh connection per pass, with its own short statement timeout.
+    """A fresh connection per pass, in autocommit, with its own short statement timeout.
 
     Never reused across passes: a watcher that inherits a wedged connection is just
     another wedged client. The statement timeout bounds the watcher's own query so it
     cannot become the next thing that needs rescuing.
+
+    Autocommit matters to the *server*: psycopg2 defaults it off, so the probe's SELECT
+    opened a transaction and ``close()`` dropped the connection without committing.
+    PostgreSQL counts that as an aborted transaction -- at the 15 s default, 4/minute
+    (~5,800/day) -- and it held netdata's rollback-ratio alarm in WARNING on an idle
+    database. ``sample()`` and ``terminate()`` share this factory, so both stop leaving
+    a transaction behind.
     """
     import psycopg2
     import psycopg2.extras
 
-    return psycopg2.connect(
+    connection = psycopg2.connect(
         database_url,
         connect_timeout=5,
         options='-c statement_timeout=10000 -c application_name=db_wedge_watch',
         cursor_factory=psycopg2.extras.RealDictCursor,
     )
+    connection.autocommit = True
+    return connection
 
 
 def sample(database_url):
