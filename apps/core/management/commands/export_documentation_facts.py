@@ -474,6 +474,21 @@ def _scan_disk_artifacts():
     return lightgbm_rows, lstm_rows
 
 
+#: The conventional two-sigma line. Below it a rank IC is not distinguishable from zero at
+#: that threshold -- which is a very different statement from "the signal is inverted".
+IC_T_THRESHOLD = 2.0
+
+
+def _ic_t_reading(value, threshold=IC_T_THRESHOLD) -> str:
+    """A mechanical reading of a t-statistic, not a verdict about any one model."""
+    magnitude = abs(float(value))
+    if magnitude >= threshold:
+        return 'clears'
+    if magnitude >= threshold - 0.1:
+        return 'borderline, not distinguishable from zero'
+    return 'not distinguishable from zero'
+
+
 def build_models():
     """Report the model registry, active artifacts, and on-disk artifact state."""
     parts = [_header(
@@ -549,6 +564,24 @@ def build_models():
                 ],
                 rows,
             ))
+
+            # State the reading rule next to the numbers it applies to: a |t| under 2 is not
+            # distinguishable from zero, and it is certainly not evidence of an inverted signal.
+            readings = []
+            for artifact in active_artifacts:
+                tstat = (artifact.metrics_json or {}).get('rank_ic_tstat')
+                if tstat is None:
+                    continue
+                readings.append(
+                    f'{artifact.horizon_days}d t={float(tstat):.3f} '
+                    f'({_ic_t_reading(tstat)})'
+                )
+            if readings:
+                parts.append(
+                    f'\n**Reading the IC t-stat.** A |t| below {IC_T_THRESHOLD:g} is not '
+                    'distinguishable from zero at that threshold; it is **not** evidence of '
+                    'an inverted signal. Active fleet: ' + '; '.join(readings) + '.\n'
+                )
 
         total_artifacts = LightGBMModelArtifact.objects.count()
         parts.append(
