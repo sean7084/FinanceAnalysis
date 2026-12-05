@@ -217,7 +217,7 @@ class PendingFillMechanismTests(TestCase):
             self.backtest_run, self.d2, self.trading_dates, 1,
             [self._entry()], [], Decimal('100000'),
             self._detail(Decimal('20')), {}, self.fee_config, Decimal('5'),
-            [], 5, set(), self.first_bar_map, self.ts_code_map,
+            [], 5, set(), {}, self.first_bar_map, self.ts_code_map,
             trade_buffer=buffer,
         )
         self.assertEqual(len(positions), 1)
@@ -237,7 +237,7 @@ class PendingFillMechanismTests(TestCase):
             self.backtest_run, self.d2, self.trading_dates, 1,
             [self._entry()], [], Decimal('100000'),
             self._detail(Decimal('18')), {}, self.fee_config, Decimal('5'),  # up limit 19.80, raw_open 20
-            [], 5, set(), self.first_bar_map, self.ts_code_map,
+            [], 5, set(), {}, self.first_bar_map, self.ts_code_map,
             trade_buffer=buffer,
         )
         self.assertEqual(positions, [])
@@ -253,7 +253,7 @@ class PendingFillMechanismTests(TestCase):
             self.backtest_run, self.d2, self.trading_dates, 1,
             [], [position], Decimal('0'),
             self._detail(Decimal('23')), {}, self.fee_config, Decimal('5'),  # down limit 20.70, raw_open 20
-            [], 5, set(), self.first_bar_map, self.ts_code_map,
+            [], 5, set(), {}, self.first_bar_map, self.ts_code_map,
             trade_buffer=buffer,
         )
         self.assertEqual(len(positions), 1)  # never force-close
@@ -266,7 +266,7 @@ class PendingFillMechanismTests(TestCase):
             self.backtest_run, self.d2, self.trading_dates, 1,
             [self._entry()], [], Decimal('100000'),
             self._detail(Decimal('20')), {}, self.fee_config, Decimal('5'),
-            [], 5, {(self.asset.id, self.d2)}, self.first_bar_map, self.ts_code_map,
+            [], 5, {(self.asset.id, self.d2)}, {}, self.first_bar_map, self.ts_code_map,
         )
         self.assertEqual(positions, [])
         self.assertEqual(len(deferred), 1)
@@ -277,7 +277,7 @@ class PendingFillMechanismTests(TestCase):
             self.backtest_run, self.d2, self.trading_dates, 1,
             [self._entry(retries=3)], [], Decimal('100000'),
             self._detail(Decimal('18')), {}, self.fee_config, Decimal('5'),
-            [], 5, set(), self.first_bar_map, self.ts_code_map,
+            [], 5, set(), {}, self.first_bar_map, self.ts_code_map,
         )
         self.assertEqual(deferred, [])  # retries 4 > 3 -> dropped
 
@@ -378,3 +378,41 @@ class NextDayExecutionIntegrationTests(Phase15BacktestTests):
         self.assertEqual(chunked.status, BacktestRun.Status.COMPLETED)
         self.assertEqual(single.final_value, chunked.final_value)
         self.assertEqual(single.total_trades, chunked.total_trades)
+
+class StLimitLockTests(TestCase):
+    """The lock must use the board limit that applied ON THAT DATE.
+
+    An ST name has a 5% band, a normal name 10%. With is_st=False the engine judged every
+    name at 10%, so an open sitting exactly at the 5% limit looked tradable.
+    """
+
+    def _lock(self, *, asset_id=1, open_price=Decimal('10.50'), side='buy', st_by_date=None):
+        from apps.backtest.tasks import _session_fill_lock
+
+        d1, d2 = date(2026, 4, 1), date(2026, 4, 2)
+        # raw_close == close keeps raw_open == open_price, so the arithmetic is exact.
+        detail_map = {
+            (asset_id, d1): {'open': None, 'raw_close': Decimal('10'), 'close': Decimal('10')},
+            (asset_id, d2): {'open': open_price, 'raw_close': Decimal('10'), 'close': Decimal('10')},
+        }
+        return _session_fill_lock(
+            detail_map, asset_id, d2, [d1, d2], 1,
+            {asset_id: '600001.SH'}, {}, set(), st_by_date or {}, side,
+        )[0]
+
+    def test_an_st_name_at_the_five_percent_limit_is_locked(self):
+        # prev raw close 10.00 -> ST limit-up is exactly 10.50
+        self.assertTrue(self._lock(st_by_date={date(2026, 4, 2): {1}}))
+
+    def test_the_same_open_is_not_locked_for_a_non_st_name(self):
+        # 10.50 is well below the 10% limit of 11.00
+        self.assertFalse(self._lock(st_by_date={}))
+
+    def test_st_state_is_date_scoped(self):
+        # ST on another day must not lock this one
+        self.assertFalse(self._lock(st_by_date={date(2026, 4, 1): {1}}))
+
+    def test_an_st_name_at_the_five_percent_down_limit_blocks_a_sell(self):
+        # prev 10.00 -> ST limit-down 9.50
+        self.assertTrue(self._lock(open_price=Decimal('9.50'), side='sell',
+                                   st_by_date={date(2026, 4, 2): {1}}))
