@@ -93,6 +93,7 @@ The purged holdout (#144) exists, **has been run** (fleet `lgb-*-2026-11-09`: 30
 | [#185](https://github.com/sean7084/FinanceAnalysis/issues/185) | BACKLOG index contradicts GitHub issue state; the reference gate cannot catch it (this reconciliation) |
 | [#186](https://github.com/sean7084/FinanceAnalysis/issues/186) | `validate_data_quality.py` generator docstring still asserts the retracted two-year attribution |
 | [#187](https://github.com/sean7084/FinanceAnalysis/issues/187) | Sentiment decommission residue: a launcher that ImportErrors and docs for a deleted pipeline |
+| [#265](https://github.com/sean7084/FinanceAnalysis/issues/265) | STOCH/ADX `param_key` embeds computed outputs: ~1,000 aborted transactions per burst, 2,994 polluted rows; writers keyed on inputs in PR-1, bounded repair still owed |
 
 ## Recorded by the backfill page (PR-4) — issues not yet filed
 

@@ -49,6 +49,30 @@ class CanonicalParamKeyTests(SimpleTestCase):
             canonical_param_key('SMA', {'timeperiod': 20, 'upper': 1.5}), 'timeperiod=20,upper=1.5'
         )
 
+    def test_stoch_strips_computed_outputs(self):
+        stored = {
+            'fastk_period': 14, 'slowk_period': 3, 'slowd_period': 3,
+            'slowk': 60.62212796041016, 'slowd': 65.69136452487474,
+        }
+        inputs_only = {'fastk_period': 14, 'slowk_period': 3, 'slowd_period': 3}
+        self.assertEqual(
+            canonical_param_key('STOCH', stored),
+            'fastk_period=14,slowd_period=3,slowk_period=3',
+        )
+        self.assertEqual(
+            canonical_param_key('STOCH', stored), canonical_param_key('STOCH', inputs_only)
+        )
+
+    def test_adx_strips_computed_outputs(self):
+        stored = {
+            'timeperiod': 14, 'adx': 15.342694062668945,
+            'plus_di': 24.000348495729174, 'minus_di': 17.239283296712856,
+        }
+        self.assertEqual(canonical_param_key('ADX', stored), 'timeperiod=14')
+        self.assertEqual(
+            canonical_param_key('ADX', stored), canonical_param_key('ADX', {'timeperiod': 14})
+        )
+
     def test_float_and_decimal_formatting_matches_python_str(self):
         self.assertEqual(canonical_param_key('SMA', {'timeperiod': 2.0}), 'timeperiod=2.0')
         self.assertEqual(canonical_param_key('SMA', {'timeperiod': Decimal('2.0')}), 'timeperiod=2.0')
@@ -98,3 +122,11 @@ class CanonicalParamKeyTests(SimpleTestCase):
             'STOCH', {'fastk_period': 14, 'slowk_period': 3, 'slowd_period': 3}
         )
         self.assertLessEqual(len(longest), 120)
+        # save() derives the key from the stored payload, so the width guarantee has
+        # to hold for that shape too -- not only for the inputs-only dict.
+        stored = canonical_param_key(
+            'STOCH',
+            {'fastk_period': 14, 'slowk_period': 3, 'slowd_period': 3,
+             'slowk': 60.62212796041016, 'slowd': 65.69136452487474},
+        )
+        self.assertLessEqual(len(stored), 120)

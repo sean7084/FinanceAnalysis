@@ -42,6 +42,8 @@ KEY_SQL = """
             WHERE NOT (
                 (t.indicator_type = 'BBANDS' AND k IN ('upper', 'middle', 'lower'))
                 OR (t.indicator_type = 'FIB_RET' AND k IN ('high', 'low', 'range', 'levels', 'close'))
+                OR (t.indicator_type = 'STOCH' AND k IN ('slowk', 'slowd'))
+                OR (t.indicator_type = 'ADX' AND k IN ('adx', 'plus_di', 'minus_di'))
             )
         ), '')
     END
