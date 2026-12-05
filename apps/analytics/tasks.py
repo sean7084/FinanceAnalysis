@@ -362,7 +362,7 @@ def calculate_stochastic_for_asset(asset_id, fastk_period=14, slowk_period=3, sl
         print(f"Skipping stale Stochastic calculation for asset {asset_id}.")
         return
 
-    slowk, slowd = talib.STOCH(
+    slowk, _slowd = talib.STOCH(
         df['high'], df['low'], df['close'],
         fastk_period=fastk_period,
         slowk_period=slowk_period,
@@ -379,35 +379,28 @@ def calculate_stochastic_for_asset(asset_id, fastk_period=14, slowk_period=3, sl
     latest_date = last_valid_index
     latest_timestamp = session_key_timestamp(latest_date)
     
+    # Look up by the canonical INPUT key, and store inputs only. The computed %K lives in
+    # ``value``; %D is not persisted (the bulk backfill never stored it either). A
+    # payload-keyed lookup could never match the row it just wrote, so every re-run
+    # inserted instead of updating and then collided on ti_session_variant_uniq.
+    stoch_inputs = {
+        'fastk_period': fastk_period,
+        'slowk_period': slowk_period,
+        'slowd_period': slowd_period,
+    }
     obj, created = TechnicalIndicator.objects.get_or_create(
         asset=asset,
         timestamp=latest_timestamp,
         indicator_type='STOCH',
-        parameters={
-            'fastk_period': fastk_period,
-            'slowk_period': slowk_period,
-            'slowd_period': slowd_period
-        },
+        param_key=canonical_param_key('STOCH', stoch_inputs),
         defaults={
             'value': float(slowk[last_valid_index]),
-            'parameters': {
-                'fastk_period': fastk_period,
-                'slowk_period': slowk_period,
-                'slowd_period': slowd_period,
-                'slowk': float(slowk[last_valid_index]),
-                'slowd': float(slowd[last_valid_index])
-            }
+            'parameters': stoch_inputs,
         }
     )
     if not created:
         obj.value = float(slowk[last_valid_index])
-        obj.parameters = {
-            'fastk_period': fastk_period,
-            'slowk_period': slowk_period,
-            'slowd_period': slowd_period,
-            'slowk': float(slowk[last_valid_index]),
-            'slowd': float(slowd[last_valid_index])
-        }
+        obj.parameters = stoch_inputs
         obj.save()
     
     action = "Created" if created else "Updated"
@@ -435,8 +428,6 @@ def calculate_adx_for_asset(asset_id, timeperiod=14):
         return
 
     adx = talib.ADX(df['high'], df['low'], df['close'], timeperiod=timeperiod)
-    plus_di = talib.PLUS_DI(df['high'], df['low'], df['close'], timeperiod=timeperiod)
-    minus_di = talib.MINUS_DI(df['high'], df['low'], df['close'], timeperiod=timeperiod)
     
     last_valid_index = adx.last_valid_index()
     if last_valid_index is None:
@@ -446,29 +437,24 @@ def calculate_adx_for_asset(asset_id, timeperiod=14):
     latest_date = last_valid_index
     latest_timestamp = session_key_timestamp(latest_date)
     
+    # Inputs only, and keyed on the canonical input key: the computed ADX lives in
+    # ``value``, and +DI/-DI are not persisted (the bulk backfill never computed them).
+    # A payload-keyed lookup could never match the row it just wrote, so every re-run
+    # inserted instead of updating and then collided on ti_session_variant_uniq.
+    adx_inputs = {'timeperiod': timeperiod}
     obj, created = TechnicalIndicator.objects.get_or_create(
         asset=asset,
         timestamp=latest_timestamp,
         indicator_type='ADX',
-        parameters={'timeperiod': timeperiod},
+        param_key=canonical_param_key('ADX', adx_inputs),
         defaults={
             'value': float(adx[last_valid_index]),
-            'parameters': {
-                'timeperiod': timeperiod,
-                'adx': float(adx[last_valid_index]),
-                'plus_di': float(plus_di[last_valid_index]),
-                'minus_di': float(minus_di[last_valid_index])
-            }
+            'parameters': adx_inputs,
         }
     )
     if not created:
         obj.value = float(adx[last_valid_index])
-        obj.parameters = {
-            'timeperiod': timeperiod,
-            'adx': float(adx[last_valid_index]),
-            'plus_di': float(plus_di[last_valid_index]),
-            'minus_di': float(minus_di[last_valid_index])
-        }
+        obj.parameters = adx_inputs
         obj.save()
     
     action = "Created" if created else "Updated"

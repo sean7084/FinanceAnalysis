@@ -724,6 +724,41 @@ class Phase8IndicatorTests(TestCase):
         self.assertIn('upper', rows.first().parameters)
         self.assertIn('lower', rows.first().parameters)
 
+    def test_stochastic_is_idempotent(self):
+        from apps.analytics.tasks import calculate_stochastic_for_asset
+
+        # The class fixture seeds six bars; the task needs
+        # max(fastk_period, slowk_period) + slowd_period of them.
+        calculate_stochastic_for_asset(
+            self.asset.id, fastk_period=3, slowk_period=1, slowd_period=1
+        )
+        calculate_stochastic_for_asset(
+            self.asset.id, fastk_period=3, slowk_period=1, slowd_period=1
+        )
+
+        rows = TechnicalIndicator.objects.filter(asset=self.asset, indicator_type='STOCH')
+        self.assertEqual(rows.count(), 1)
+        self.assertEqual(
+            rows.first().param_key, 'fastk_period=3,slowd_period=1,slowk_period=1'
+        )
+        # Computed outputs live in .value; the payload stays inputs-only so the
+        # canonical key can never embed the row's own result.
+        self.assertEqual(
+            set(rows.first().parameters), {'fastk_period', 'slowk_period', 'slowd_period'}
+        )
+
+    def test_adx_is_idempotent(self):
+        from apps.analytics.tasks import calculate_adx_for_asset
+
+        # ADX needs len(df) >= 2 * timeperiod.
+        calculate_adx_for_asset(self.asset.id, timeperiod=2)
+        calculate_adx_for_asset(self.asset.id, timeperiod=2)
+
+        rows = TechnicalIndicator.objects.filter(asset=self.asset, indicator_type='ADX')
+        self.assertEqual(rows.count(), 1)
+        self.assertEqual(rows.first().param_key, 'timeperiod=2')
+        self.assertEqual(set(rows.first().parameters), {'timeperiod'})
+
     @patch('apps.analytics.views.calculate_fibonacci_retracement_for_asset.delay')
     def test_recalculate_endpoint_queues_with_custom_params(self, mock_delay):
         payload = {
