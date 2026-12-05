@@ -13,7 +13,6 @@ from apps.macro.models import MacroSnapshot
 from apps.macro.providers import (
     FXCM_USDOLLAR_TUSHARE_CODES,
     MACRO_FIELDS,
-    TUSHARE_YIELD_CURVE_TYPE,
     YIELD_TENOR_SPECS,
     _sleep_if_needed,
     build_monthly_yield_points,
@@ -23,6 +22,11 @@ from apps.macro.providers import (
     fetch_macro_snapshot_from_akshare,
     normalize_fxcm_usdollar_quote,
     normalize_cny_usd_from_usd_quote,
+)
+from apps.macro.providers import (
+    YIELD_SOURCE_CHINABOND,
+    fetch_chinabond_yield_frame,
+    monthly_yield_points_from_chinabond_frame,
 )
 from apps.macro.tasks import refresh_current_market_context
 
@@ -311,54 +315,50 @@ class Command(BaseCommand):
 
         return monthly_values, monthly_sources
 
-    def _backfill_tushare_yields(self, start_date, end_date, resume_yields=False):
-        token = getattr(settings, 'TUSHARE_TOKEN', None)
-        if not token:
-            raise CommandError('TUSHARE_TOKEN is not configured.')
+    def _backfill_chinabond_yields(self, start_date, end_date, resume_yields=False):
+        """Backfill the curve from 中国债券信息网 (via akshare).
 
+        The provider rejects windows of a year or longer, and ``_month_window_end`` returns an
+        inclusive month end, so the configured window is clamped to 11 months. The loop is
+        window-outer: one fetch answers all seven tenors, where the TuShare band needed one call
+        per tenor per window.
+        """
         if end_date.replace(day=1) < TUSHARE_YIELD_MONTH_START:
             return 0, 0
 
-        pro = ts.pro_api(token)
         updated = 0
         windows_completed = 0
+        curve_start_date = max(start_date.replace(day=1), TUSHARE_YIELD_MONTH_START)
+        months_per_window = min(self._yield_window_months(), 11)
 
-        tushare_start_date = max(start_date.replace(day=1), TUSHARE_YIELD_MONTH_START)
+        for window_start, window_end in _iter_fetch_windows(
+            curve_start_date,
+            end_date,
+            months_per_window=months_per_window,
+        ):
+            retry_metadata = {'retries': {}, 'retry_errors': {}}
+            frame = fetch_chinabond_yield_frame(
+                window_start.strftime('%Y%m%d'), window_end.strftime('%Y%m%d'),
+            )
+            _yield_sleep_if_needed(self._yield_call_sleep_seconds())
 
-        for curve_term, field_name, retry_key in YIELD_TENOR_SPECS:
-            term_start = self._yield_resume_start(field_name, tushare_start_date, end_date, resume_yields)
-            if term_start is None:
-                continue
-
-            for window_start, window_end in _iter_fetch_windows(
-                term_start,
-                end_date,
-                months_per_window=self._yield_window_months(),
-            ):
-                retry_metadata = {'retries': {}, 'retry_errors': {}}
-                yield_df = call_tushare_with_retries(
-                    lambda curve_term=curve_term, window_start=window_start, window_end=window_end: pro.yc_cb(
-                        curve_term=curve_term,
-                        curve_type=TUSHARE_YIELD_CURVE_TYPE,
-                        start_date=window_start.strftime('%Y%m%d'),
-                        end_date=window_end.strftime('%Y%m%d'),
-                        limit=2000,
-                    ),
-                    metadata=retry_metadata,
-                    error_key=retry_key,
-                    attempts=self._yield_retry_attempts(),
-                    retry_sleep_seconds=self._yield_retry_sleep_seconds(),
+            monthly_by_field = monthly_yield_points_from_chinabond_frame(frame)
+            for curve_term, field_name, retry_key in YIELD_TENOR_SPECS:
+                term_start = self._yield_resume_start(
+                    field_name, curve_start_date, end_date, resume_yields,
                 )
-                _yield_sleep_if_needed(self._yield_call_sleep_seconds())
-
-                monthly_points = build_monthly_yield_points(yield_df, required_curve_type=TUSHARE_YIELD_CURVE_TYPE)
+                if term_start is None:
+                    continue
                 filtered_points = {
                     month: point
-                    for month, point in monthly_points.items()
+                    for month, point in (monthly_by_field.get(field_name) or {}).items()
                     if term_start.strftime('%Y%m') <= month <= end_date.strftime('%Y%m')
                 }
-                updated += self._persist_yield_points(field_name, retry_key, curve_term, filtered_points, retry_metadata)
-                windows_completed += 1
+                updated += self._persist_yield_points(
+                    field_name, retry_key, curve_term, filtered_points, retry_metadata,
+                    source=YIELD_SOURCE_CHINABOND,
+                )
+            windows_completed += 1
 
         return updated, windows_completed
 
@@ -587,7 +587,7 @@ class Command(BaseCommand):
             end_date,
             resume_yields=options['resume_yields'],
         )
-        yield_updated_count, yield_window_count = self._backfill_tushare_yields(
+        yield_updated_count, yield_window_count = self._backfill_chinabond_yields(
             start_date,
             end_date,
             resume_yields=options['resume_yields'],

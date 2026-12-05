@@ -2,6 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from time import sleep
 
+import pandas as pd
 from django.conf import settings
 from django.utils import timezone
 
@@ -229,6 +230,150 @@ def build_monthly_yield_points(yield_df, *, required_curve_type=None):
     return points
 
 
+CHINABOND_GOV_CURVE = '中债国债收益率曲线'
+#: akshare's 中债国债收益率曲线 columns -> our MacroSnapshot fields. ``3月`` has no field here.
+CHINABOND_TENOR_COLUMNS = (
+    ('6月', 'cn6m_yield'),
+    ('1年', 'cn1y_yield'),
+    ('3年', 'cn3y_yield'),
+    ('5年', 'cn5y_yield'),
+    ('7年', 'cn7y_yield'),
+    ('10年', 'cn10y_yield'),
+    ('30年', 'cn30y_yield'),
+)
+CHINABOND_TENOR_COLUMNS_BY_FIELD = {field: column for column, field in CHINABOND_TENOR_COLUMNS}
+YIELD_SOURCE_CHINABOND = 'chinabond_akshare'
+
+EASTMONEY_CROSS_CHECK_COLUMNS = (
+    ('cn5y_yield', '中国国债收益率5年'),
+    ('cn10y_yield', '中国国债收益率10年'),
+    ('cn30y_yield', '中国国债收益率30年'),
+)
+#: 1 bp. Measured 2026-12-05 over every session both sources cover in 2026-06 and 2026-11:
+#: 126 of 126 tenor-days identical to 4 dp, so this is ten times the observed disagreement and
+#: still catches a genuinely different curve, which differs by tens of bp.
+YIELD_CROSS_CHECK_TOLERANCE = Decimal('0.0001')
+
+
+def yield_cross_check_failures(metadata):
+    """A human-readable reason when the recorded eastmoney cross-check failed, else None.
+
+    Pure, so the DQ command can call it on a stored snapshot and a test can exercise it
+    without a database.
+    """
+    check = (metadata or {}).get('yield_cross_check') or {}
+    if check.get('ok') is not False:
+        return None
+    tenors = ', '.join(
+        f"{field}={point.get('delta')}"
+        for field, point in (check.get('tenors') or {}).items()
+    )
+    return (
+        f"eastmoney cross-check exceeded {check.get('tolerance')} "
+        f"(max |delta| {check.get('max_abs_delta')}; {tenors or 'no tenor compared'})"
+    )
+
+
+def _akshare_module():
+    """The akshare module behind one seam, the way ``_safe_tushare_client`` wraps TuShare.
+
+    Tests patch this instead of mocking the HTTP layer, and it keeps the import lazy so a
+    host without akshare can still import this module.
+    """
+    import akshare as ak
+
+    return ak
+
+
+def fetch_chinabond_yield_frame(start_date, end_date):
+    """Daily treasury curve from 中国债券信息网 (chinabond), via akshare.
+
+    akshare returns THREE curves per day; only ``中债国债收益率曲线`` is ours. The provider
+    rejects windows of a year or longer. Failures **raise**: returning an empty frame here would
+    recreate the silent-failure shape this change exists to remove.
+    """
+    client = _akshare_module()
+
+    if (pd.Timestamp(end_date) - pd.Timestamp(start_date)).days >= 365:
+        raise ValueError('chinabond requires a window shorter than one year')
+    raw = client.bond_china_yield(start_date=start_date, end_date=end_date)
+    if raw is None or len(raw) == 0:
+        raise RuntimeError('chinabond returned no rows')
+    gov = raw[raw['曲线名称'] == CHINABOND_GOV_CURVE]
+    if len(gov) == 0:
+        raise RuntimeError(f'chinabond returned no {CHINABOND_GOV_CURVE} rows')
+    working = gov.copy()
+    working['trade_date'] = pd.to_datetime(working['日期']).dt.strftime('%Y%m%d')
+    return working
+
+
+def monthly_yield_points_from_chinabond_frame(frame):
+    """``{field: {YYYYMM: point}}`` using the SAME rule as the TuShare path.
+
+    ``build_monthly_yield_points`` takes the earliest ``trade_date`` in the month, which is also
+    what #154 means by "each month's first-day data". Unpivoting and handing it the frame keeps
+    that rule byte-for-byte instead of restating it.
+    """
+    monthly = {}
+    for column, field in CHINABOND_TENOR_COLUMNS:
+        if column not in frame.columns:
+            continue
+        points = frame[['trade_date', column]].rename(columns={column: 'yield'})
+        points = points.assign(curve_type=TUSHARE_YIELD_CURVE_TYPE)
+        points['yield'] = pd.to_numeric(points['yield'], errors='coerce')
+        monthly[field] = build_monthly_yield_points(points)
+    return monthly
+
+
+def cross_check_yields_against_eastmoney(payload, *, start_date):
+    """A second opinion on 5y/10y/30y from 东方财富. Records deltas; never raises.
+
+    This is a cross-check, not a second source: on the measured window the two were identical,
+    so a divergence means one of them moved. It must not be able to fail the sync.
+    """
+    sources = (payload.get('metadata') or {}).get('yield_sources') or {}
+    targets = {
+        field: sources[field]['trade_date']
+        for field, _column in EASTMONEY_CROSS_CHECK_COLUMNS
+        if payload.get(field) is not None and sources.get(field, {}).get('trade_date')
+    }
+    if not targets:
+        return
+    try:
+        client = _akshare_module()
+
+        raw = client.bond_zh_us_rate(start_date=start_date)
+        working = raw.copy()
+        working['trade_date'] = pd.to_datetime(working['日期']).dt.strftime('%Y%m%d')
+        by_date = working.drop_duplicates('trade_date').set_index('trade_date')
+    except Exception as exc:  # noqa: BLE001 - a second opinion must not break the sync
+        payload['metadata']['yield_cross_check'] = {
+            'ok': None, 'error': f'{type(exc).__name__}: {exc}',
+        }
+        return
+
+    tenors = {}
+    worst = Decimal('0')
+    for field, column in EASTMONEY_CROSS_CHECK_COLUMNS:
+        reference = targets.get(field)
+        if reference is None or reference not in by_date.index or column not in by_date.columns:
+            continue
+        other = _parse_decimal(by_date.at[reference, column])
+        if other is None:
+            continue
+        delta = abs(Decimal(str(payload[field])) - other)
+        worst = max(worst, delta)
+        tenors[field] = {
+            'chinabond': str(payload[field]), 'eastmoney': str(other), 'delta': str(delta),
+        }
+    payload['metadata']['yield_cross_check'] = {
+        'ok': bool(worst <= YIELD_CROSS_CHECK_TOLERANCE),
+        'tolerance': str(YIELD_CROSS_CHECK_TOLERANCE),
+        'max_abs_delta': str(worst),
+        'tenors': tenors,
+    }
+
+
 def _empty_payload(snapshot_date, source):
     return {
         'date': snapshot_date,
@@ -439,35 +584,34 @@ def fetch_macro_snapshot_from_tushare(snapshot_date=None):
     start_date = as_of.replace(day=1).strftime('%Y%m01')
     end_date = as_of.strftime('%Y%m%d')
     current_month = _yyyymm(as_of)
-    for term, field, error_key in YIELD_TENOR_SPECS:
-        try:
-            y_df = call_tushare_with_retries(
-                lambda term=term: client.yc_cb(
-                    curve_term=term,
-                    curve_type=TUSHARE_YIELD_CURVE_TYPE,
-                    start_date=start_date,
-                    end_date=end_date,
-                    limit=50,
-                ),
-                metadata=payload['metadata'],
-                error_key=error_key,
-            )
-            _sleep_if_needed()
-            if y_df is not None and not y_df.empty:
-                monthly_points = build_monthly_yield_points(y_df, required_curve_type=TUSHARE_YIELD_CURVE_TYPE)
-                point = monthly_points.get(current_month)
-                if point is not None:
-                    payload[field] = point['yield']
-                    payload['metadata'].setdefault('yield_sources', {})[field] = {
-                        'source': 'tushare_yc_cb',
-                        'curve_term': term,
-                        'trade_date': point.get('trade_date') or '',
-                    }
-                    curve_type = _normalize_curve_type(point.get('curve_type'))
-                    if curve_type:
-                        payload['metadata']['yield_sources'][field]['curve_type'] = curve_type
-        except Exception as exc:
+    # The curve no longer comes from TuShare: the yc_cb entitlement was lost in 2026-09, and
+    # 中国债券信息网 is where that curve is published. The stored 2026-06-01 row and chinabond's
+    # same-day 中债国债收益率曲线 agree to the last decimal on all seven tenors, so this is a
+    # source change, not a re-baseline.
+    yield_frame = None
+    try:
+        yield_frame = fetch_chinabond_yield_frame(start_date, end_date)
+    except Exception as exc:
+        error_class = classify_provider_error(exc)
+        for _term, field, error_key in YIELD_TENOR_SPECS:
             payload['metadata'][f'{error_key}_error'] = str(exc)
+            payload['metadata'].setdefault('error_classes', {})[error_key] = error_class
+
+    if yield_frame is not None:
+        monthly_by_field = monthly_yield_points_from_chinabond_frame(yield_frame)
+        for term, field, error_key in YIELD_TENOR_SPECS:
+            point = (monthly_by_field.get(field) or {}).get(current_month)
+            if point is None:
+                continue
+            payload[field] = point['yield']
+            payload['metadata'].setdefault('yield_sources', {})[field] = {
+                'source': YIELD_SOURCE_CHINABOND,
+                'curve': CHINABOND_GOV_CURVE,
+                'curve_column': CHINABOND_TENOR_COLUMNS_BY_FIELD[field],
+                'curve_term': term,
+                'trade_date': point.get('trade_date') or '',
+            }
+        cross_check_yields_against_eastmoney(payload, start_date=start_date)
 
     fx_specs = [
         ('fxcm_usdollar', FXCM_USDOLLAR_TUSHARE_CODES, normalize_fxcm_usdollar_quote),
@@ -476,6 +620,10 @@ def fetch_macro_snapshot_from_tushare(snapshot_date=None):
     for field, ts_codes, normalizer in fx_specs:
         field_errors = []
         for ts_code in ts_codes:
+            if payload.get(field) is not None:
+                # An earlier provider already answered. Letting a later fallback overwrite it
+                # masked provenance: the value looked like it came from whichever code ran last.
+                break
             try:
                 fx_df = call_tushare_with_retries(
                     lambda ts_code=ts_code: client.fx_daily(
