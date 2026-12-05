@@ -1369,6 +1369,36 @@ class _BuildTimer:
         )
 
 
+#: A column whose existing values do not vary by more than this cannot rank anything.
+#: Same threshold and the same stance as apps/etf_rotation/verdict_stats.MIN_DISPERSION: below
+#: it, report nothing rather than a fabricated number.
+MIN_FEATURE_DISPERSION = 1e-10
+
+
+def degenerate_feature_columns(matrix) -> dict:
+    """``{column: reason}`` for columns that carry no ranking information.
+
+    Three shapes, all of which a "is it populated?" audit would pass:
+      * ``no values``          -- every row NaN;
+      * ``constant``           -- one distinct value (the sentiment_score failure mode);
+      * ``numerically flat``   -- values differ only by float noise.
+
+    A column is judged on the values it **has**, not on how many it has: a feature that is
+    legitimately sparse still varies where it exists, and flagging it would train an operator
+    to ignore this warning.
+    """
+    findings = {}
+    for column in matrix.columns:
+        values = pd.to_numeric(matrix[column], errors='coerce').dropna()
+        if values.empty:
+            findings[str(column)] = 'no values'
+        elif values.nunique() <= 1:
+            findings[str(column)] = 'constant'
+        elif float(values.std(ddof=1)) <= MIN_FEATURE_DISPERSION:
+            findings[str(column)] = 'numerically flat'
+    return findings
+
+
 def _create_feature_matrix(
     start_date,
     end_date,
@@ -2309,6 +2339,16 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
         pit_index_codes=pit_index_codes,
     )
     feature_names = list(X_df.attrs.get('feature_names') or [col for col in X_df.columns if col not in ['date', 'asset_id']])
+    # Say it at retrain time, which is the only moment it can still change anything.
+    degenerate = degenerate_feature_columns(X_df[feature_names])
+    if degenerate:
+        print(
+            f'Feature degeneracy: {len(degenerate)} of {len(feature_names)} training '
+            'column(s) carry no ranking information: '
+            + ', '.join(f'{name}({reason})' for name, reason in sorted(degenerate.items()))
+        )
+    else:
+        print(f'Feature degeneracy: none of {len(feature_names)} training columns is constant.')
 
     results = {
         horizon: {
