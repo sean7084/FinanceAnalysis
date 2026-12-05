@@ -2218,11 +2218,12 @@ class Command(BaseCommand):
         it was, and peak memory stays one chunk instead of one history.
 
         Prefetch time is accumulated here because the two-year penalty could not be
-        attributed from outside: replays of the reads came out 6.85 s CHEAPER than the
-        per-asset queries they replace, while the real phase regressed, which means the cost
-        lives in the loop body rather than the SQL. Only in-process sub-timers can separate
-        them, and the replay method's own noise floor (~6 s) is the same order as the
-        residual being chased.
+        attributed from outside. **The residual is in the reads, not the loop body** -- the
+        replay that reported the bulk read as 6.85 s cheaper was wrong, and its own noise
+        floor was the same order as the effect. The corrected numbers, the sub-timer split
+        and the caveats are in the module comment above this class; the short version is that
+        the bulk prefetch front-loads ~9.0 M row fetches and then leaves the link idle while
+        the per-asset queries it replaced interleaved I/O with the Python work that follows.
         """
         self._prefetch_seconds = 0.0
         for chunk in _chunked(assets, self._prefetch_chunk_size(total_sessions)):

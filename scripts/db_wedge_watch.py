@@ -84,8 +84,17 @@ UNDECIDED = 'undecided'
 GONE = 'gone'
 
 
-def classify_backend(previous, current, *, client_write_max_age=300,
-                     idle_in_txn_max_age=1800):
+#: 300 s for a ``Client/ClientWrite`` block: the server is writing to a socket the client is
+#: not reading from. A healthy query does not sit in that state for minutes, so 300 s is far
+#: above a legitimately slow scan and well below the 1,068 s orphan transaction that motivated
+#: this watcher. ``idle_in_transaction`` gets 1800 s because that state holds a snapshot open
+#: without doing any work -- it blocks vacuum rather than a query, so the harm is slower.
+CLIENT_WRITE_MAX_AGE_DEFAULT = 300
+IDLE_IN_TXN_MAX_AGE_DEFAULT = 1800
+
+
+def classify_backend(previous, current, *, client_write_max_age=CLIENT_WRITE_MAX_AGE_DEFAULT,
+                     idle_in_txn_max_age=IDLE_IN_TXN_MAX_AGE_DEFAULT):
     """Classify one backend from two samples. Pure, so the rules are testable.
 
     ``previous`` may be None (first sighting), which can never be enough to condemn a
@@ -248,9 +257,11 @@ def main(argv=None):
                         default=_env_int('DB_WEDGE_WATCH_INTERVAL_SECONDS', 15),
                         help='Seconds between samples (default: 15).')
     parser.add_argument('--client-write-max-age', type=int,
-                        default=_env_int('DB_WEDGE_CLIENT_WRITE_MAX_AGE_SECONDS', 300))
+                        default=_env_int('DB_WEDGE_CLIENT_WRITE_MAX_AGE_SECONDS',
+                                         CLIENT_WRITE_MAX_AGE_DEFAULT))
     parser.add_argument('--idle-in-txn-max-age', type=int,
-                        default=_env_int('DB_WEDGE_IDLE_IN_TXN_MAX_AGE_SECONDS', 1800))
+                        default=_env_int('DB_WEDGE_IDLE_IN_TXN_MAX_AGE_SECONDS',
+                                         IDLE_IN_TXN_MAX_AGE_DEFAULT))
     options = parser.parse_args(argv)
 
     do_terminate = (options.terminate if options.terminate is not None

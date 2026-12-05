@@ -6,7 +6,7 @@
 
 # Model Registry and Artifacts
 
-_Generated: 2026-11-20T04:29:31Z_
+_Generated: 2026-12-05T13:47:32Z_
 
 Read this sheet before trusting any accuracy or feature count quoted in prose. `LightGBMModelArtifact` is the authority for per-horizon LightGBM deployment; `ModelVersion` is a higher-level registry that does **not** keep one simultaneously active row per horizon. The rationale for that split, and the version-tag naming convention, are explained in `TECHNICAL_GUIDE.md`; the promote/rollback procedure is in `docs/how-to/retrain.md`.
 
@@ -18,7 +18,10 @@ Read this sheet before trusting any accuracy or feature count quoted in prose. `
 | 7 | `lgb-7d-2026-11-09` | READY | 2026-11-10 16:42:24 | 2016-06-01 → 2026-11-09 | 1,117,898 | 0.405512 | purged_holdout | 0.023425 | 1.967951 | 0.124464 | 2025-10-21 | 36 | none | native_nan | yes |
 | 30 | `lgb-30d-2026-11-09` | READY | 2026-11-10 16:43:04 | 2016-06-01 → 2026-11-09 | 1,097,810 | 0.388973 | purged_holdout | 0.055947 | 3.960024 | 0.250454 | 2025-09-18 | 36 | none | native_nan | yes |
 
-Registry totals: **44** `LightGBMModelArtifact` rows, **3** active.
+**Reading the IC t-stat.** A |t| below 2 is not distinguishable from zero at that threshold; it is **not** evidence of an inverted signal. Active fleet: 3d t=0.364 (not distinguishable from zero); 7d t=1.968 (borderline, not distinguishable from zero); 30d t=3.960 (clears).
+
+
+Registry totals: **254** `LightGBMModelArtifact` rows, **3** active.
 
 
 ## ModelVersion registry
@@ -172,6 +175,76 @@ Registry totals: **44** `LightGBMModelArtifact` rows, **3** active.
 | `30d_lgb-30d-2026-11-08-post-p49-holdout` | lgb-30d-2026-11-08-post-p49-holdout | 30 | 2026-11-09 14:43:42 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `30d_lgb-30d-2026-11-08-post-sentiment-holdout` | lgb-30d-2026-11-08-post-sentiment-holdout | 30 | 2026-11-09 11:36:12 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `30d_lgb-30d-2026-11-09` | lgb-30d-2026-11-09 | 30 | 2026-11-10 16:43:03 | 2016-06-01 → 2026-11-09 | 36 | none | native_nan |
+| `30d_wf-board_only-2018-01-02-f0-h30` | wf-board_only-2018-01-02-f0-h30 | 30 | 2026-11-21 19:27:46 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2018-01-02-f1-h30` | wf-board_only-2018-01-02-f1-h30 | 30 | 2026-11-21 19:28:12 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2018-01-02-f2-h30` | wf-board_only-2018-01-02-f2-h30 | 30 | 2026-11-21 19:28:40 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2018-01-02-f3-h30` | wf-board_only-2018-01-02-f3-h30 | 30 | 2026-11-21 19:29:13 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2018-01-02-f4-h30` | wf-board_only-2018-01-02-f4-h30 | 30 | 2026-11-21 19:29:51 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2018-01-02-f5-h30` | wf-board_only-2018-01-02-f5-h30 | 30 | 2026-11-21 19:30:34 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2018-01-02-f6-h30` | wf-board_only-2018-01-02-f6-h30 | 30 | 2026-11-21 19:31:22 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2019-01-02-f0-h30` | wf-board_only-2019-01-02-f0-h30 | 30 | 2026-11-21 19:45:32 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2019-01-02-f1-h30` | wf-board_only-2019-01-02-f1-h30 | 30 | 2026-11-21 19:46:00 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2019-01-02-f2-h30` | wf-board_only-2019-01-02-f2-h30 | 30 | 2026-11-21 19:46:31 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2019-01-02-f3-h30` | wf-board_only-2019-01-02-f3-h30 | 30 | 2026-11-21 19:47:06 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2019-01-02-f4-h30` | wf-board_only-2019-01-02-f4-h30 | 30 | 2026-11-21 19:47:46 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2019-01-02-f5-h30` | wf-board_only-2019-01-02-f5-h30 | 30 | 2026-11-21 19:48:28 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2019-01-02-f6-h30` | wf-board_only-2019-01-02-f6-h30 | 30 | 2026-11-21 19:49:16 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2020-01-02-f0-h30` | wf-board_only-2020-01-02-f0-h30 | 30 | 2026-11-21 20:03:43 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2020-01-02-f1-h30` | wf-board_only-2020-01-02-f1-h30 | 30 | 2026-11-21 20:04:14 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2020-01-02-f2-h30` | wf-board_only-2020-01-02-f2-h30 | 30 | 2026-11-21 20:04:46 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2020-01-02-f3-h30` | wf-board_only-2020-01-02-f3-h30 | 30 | 2026-11-21 20:05:21 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2020-01-02-f4-h30` | wf-board_only-2020-01-02-f4-h30 | 30 | 2026-11-21 20:06:00 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2020-01-02-f5-h30` | wf-board_only-2020-01-02-f5-h30 | 30 | 2026-11-21 20:06:42 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2020-01-02-f6-h30` | wf-board_only-2020-01-02-f6-h30 | 30 | 2026-11-21 20:07:28 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2021-01-04-f0-h30` | wf-board_only-2021-01-04-f0-h30 | 30 | 2026-11-21 20:22:14 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2021-01-04-f1-h30` | wf-board_only-2021-01-04-f1-h30 | 30 | 2026-11-21 20:22:45 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2021-01-04-f2-h30` | wf-board_only-2021-01-04-f2-h30 | 30 | 2026-11-21 20:23:19 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2021-01-04-f3-h30` | wf-board_only-2021-01-04-f3-h30 | 30 | 2026-11-21 20:23:56 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2021-01-04-f4-h30` | wf-board_only-2021-01-04-f4-h30 | 30 | 2026-11-21 20:24:37 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2021-01-04-f5-h30` | wf-board_only-2021-01-04-f5-h30 | 30 | 2026-11-21 20:25:20 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2021-01-04-f6-h30` | wf-board_only-2021-01-04-f6-h30 | 30 | 2026-11-21 20:26:07 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2022-01-04-f0-h30` | wf-board_only-2022-01-04-f0-h30 | 30 | 2026-11-21 20:41:15 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2022-01-04-f1-h30` | wf-board_only-2022-01-04-f1-h30 | 30 | 2026-11-21 20:41:49 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2022-01-04-f2-h30` | wf-board_only-2022-01-04-f2-h30 | 30 | 2026-11-21 20:42:25 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2022-01-04-f3-h30` | wf-board_only-2022-01-04-f3-h30 | 30 | 2026-11-21 20:43:05 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2022-01-04-f4-h30` | wf-board_only-2022-01-04-f4-h30 | 30 | 2026-11-21 20:43:46 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2022-01-04-f5-h30` | wf-board_only-2022-01-04-f5-h30 | 30 | 2026-11-21 20:44:30 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_only-2022-01-04-f6-h30` | wf-board_only-2022-01-04-f6-h30 | 30 | 2026-11-21 20:45:17 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2018-01-02-f0-h30` | wf-board_st-2018-01-02-f0-h30 | 30 | 2026-11-21 20:58:49 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2018-01-02-f1-h30` | wf-board_st-2018-01-02-f1-h30 | 30 | 2026-11-21 20:59:13 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2018-01-02-f2-h30` | wf-board_st-2018-01-02-f2-h30 | 30 | 2026-11-21 20:59:42 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2018-01-02-f3-h30` | wf-board_st-2018-01-02-f3-h30 | 30 | 2026-11-21 21:00:16 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2018-01-02-f4-h30` | wf-board_st-2018-01-02-f4-h30 | 30 | 2026-11-21 21:00:53 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2018-01-02-f5-h30` | wf-board_st-2018-01-02-f5-h30 | 30 | 2026-11-21 21:01:35 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2018-01-02-f6-h30` | wf-board_st-2018-01-02-f6-h30 | 30 | 2026-11-21 21:02:22 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2019-01-02-f0-h30` | wf-board_st-2019-01-02-f0-h30 | 30 | 2026-11-21 21:16:12 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2019-01-02-f1-h30` | wf-board_st-2019-01-02-f1-h30 | 30 | 2026-11-21 21:16:40 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2019-01-02-f2-h30` | wf-board_st-2019-01-02-f2-h30 | 30 | 2026-11-21 21:17:10 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2019-01-02-f3-h30` | wf-board_st-2019-01-02-f3-h30 | 30 | 2026-11-21 21:17:43 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2019-01-02-f4-h30` | wf-board_st-2019-01-02-f4-h30 | 30 | 2026-11-21 21:18:20 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2019-01-02-f5-h30` | wf-board_st-2019-01-02-f5-h30 | 30 | 2026-11-21 21:19:02 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2019-01-02-f6-h30` | wf-board_st-2019-01-02-f6-h30 | 30 | 2026-11-21 21:19:49 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2020-01-02-f0-h30` | wf-board_st-2020-01-02-f0-h30 | 30 | 2026-11-21 21:34:08 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2020-01-02-f1-h30` | wf-board_st-2020-01-02-f1-h30 | 30 | 2026-11-21 21:34:37 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2020-01-02-f2-h30` | wf-board_st-2020-01-02-f2-h30 | 30 | 2026-11-21 21:35:09 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2020-01-02-f3-h30` | wf-board_st-2020-01-02-f3-h30 | 30 | 2026-11-21 21:35:44 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2020-01-02-f4-h30` | wf-board_st-2020-01-02-f4-h30 | 30 | 2026-11-21 21:36:25 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2020-01-02-f5-h30` | wf-board_st-2020-01-02-f5-h30 | 30 | 2026-11-21 21:37:08 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2020-01-02-f6-h30` | wf-board_st-2020-01-02-f6-h30 | 30 | 2026-11-21 21:37:56 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2021-01-04-f0-h30` | wf-board_st-2021-01-04-f0-h30 | 30 | 2026-11-21 21:52:33 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2021-01-04-f1-h30` | wf-board_st-2021-01-04-f1-h30 | 30 | 2026-11-21 21:53:06 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2021-01-04-f2-h30` | wf-board_st-2021-01-04-f2-h30 | 30 | 2026-11-21 21:53:40 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2021-01-04-f3-h30` | wf-board_st-2021-01-04-f3-h30 | 30 | 2026-11-21 21:54:18 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2021-01-04-f4-h30` | wf-board_st-2021-01-04-f4-h30 | 30 | 2026-11-21 21:54:59 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2021-01-04-f5-h30` | wf-board_st-2021-01-04-f5-h30 | 30 | 2026-11-21 21:55:44 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2021-01-04-f6-h30` | wf-board_st-2021-01-04-f6-h30 | 30 | 2026-11-21 21:56:33 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2022-01-04-f0-h30` | wf-board_st-2022-01-04-f0-h30 | 30 | 2026-11-21 22:11:30 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2022-01-04-f1-h30` | wf-board_st-2022-01-04-f1-h30 | 30 | 2026-11-21 22:12:05 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2022-01-04-f2-h30` | wf-board_st-2022-01-04-f2-h30 | 30 | 2026-11-21 22:12:39 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2022-01-04-f3-h30` | wf-board_st-2022-01-04-f3-h30 | 30 | 2026-11-21 22:13:17 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2022-01-04-f4-h30` | wf-board_st-2022-01-04-f4-h30 | 30 | 2026-11-21 22:13:59 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2022-01-04-f5-h30` | wf-board_st-2022-01-04-f5-h30 | 30 | 2026-11-21 22:14:44 |  →  | 33 | &mdash; | ABSENT |
+| `30d_wf-board_st-2022-01-04-f6-h30` | wf-board_st-2022-01-04-f6-h30 | 30 | 2026-11-21 22:15:31 |  →  | 33 | &mdash; | ABSENT |
 | `3d_lgb-3d-2020-01-01` | lgb-3d-2020-01-01 | 3 | 2026-09-25 12:15:18 | 2010-01-01 → 2020-01-01 | 39 | none | native_nan |
 | `3d_lgb-3d-2024-12-31` | lgb-3d-2024-12-31 | 3 | 2026-05-02 00:58:45 | 2016-06-01 → 2024-12-31 | 39 | none | ABSENT |
 | `3d_lgb-3d-2024-12-31-core80-v1` | lgb-3d-2024-12-31-core80-v1 | 3 | 2026-04-26 09:43:27 | 2016-06-01 → 2024-12-31 | 20 | latest_snapshot_cumulative_80_core20_25 | ABSENT |
@@ -188,6 +261,76 @@ Registry totals: **44** `LightGBMModelArtifact` rows, **3** active.
 | `3d_lgb-3d-2026-11-08-post-p49-holdout` | lgb-3d-2026-11-08-post-p49-holdout | 3 | 2026-11-09 14:42:16 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `3d_lgb-3d-2026-11-08-post-sentiment-holdout` | lgb-3d-2026-11-08-post-sentiment-holdout | 3 | 2026-11-09 11:34:58 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `3d_lgb-3d-2026-11-09` | lgb-3d-2026-11-09 | 3 | 2026-11-10 16:41:38 | 2016-06-01 → 2026-11-09 | 36 | none | native_nan |
+| `3d_wf-board_only-2018-01-02-f0-h3` | wf-board_only-2018-01-02-f0-h3 | 3 | 2026-11-21 19:19:26 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2018-01-02-f1-h3` | wf-board_only-2018-01-02-f1-h3 | 3 | 2026-11-21 19:19:52 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2018-01-02-f2-h3` | wf-board_only-2018-01-02-f2-h3 | 3 | 2026-11-21 19:20:22 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2018-01-02-f3-h3` | wf-board_only-2018-01-02-f3-h3 | 3 | 2026-11-21 19:20:57 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2018-01-02-f4-h3` | wf-board_only-2018-01-02-f4-h3 | 3 | 2026-11-21 19:21:36 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2018-01-02-f5-h3` | wf-board_only-2018-01-02-f5-h3 | 3 | 2026-11-21 19:22:19 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2018-01-02-f6-h3` | wf-board_only-2018-01-02-f6-h3 | 3 | 2026-11-21 19:23:07 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2019-01-02-f0-h3` | wf-board_only-2019-01-02-f0-h3 | 3 | 2026-11-21 19:36:56 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2019-01-02-f1-h3` | wf-board_only-2019-01-02-f1-h3 | 3 | 2026-11-21 19:37:24 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2019-01-02-f2-h3` | wf-board_only-2019-01-02-f2-h3 | 3 | 2026-11-21 19:37:56 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2019-01-02-f3-h3` | wf-board_only-2019-01-02-f3-h3 | 3 | 2026-11-21 19:38:32 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2019-01-02-f4-h3` | wf-board_only-2019-01-02-f4-h3 | 3 | 2026-11-21 19:39:12 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2019-01-02-f5-h3` | wf-board_only-2019-01-02-f5-h3 | 3 | 2026-11-21 19:39:57 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2019-01-02-f6-h3` | wf-board_only-2019-01-02-f6-h3 | 3 | 2026-11-21 19:40:45 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2020-01-02-f0-h3` | wf-board_only-2020-01-02-f0-h3 | 3 | 2026-11-21 19:54:50 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2020-01-02-f1-h3` | wf-board_only-2020-01-02-f1-h3 | 3 | 2026-11-21 19:55:20 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2020-01-02-f2-h3` | wf-board_only-2020-01-02-f2-h3 | 3 | 2026-11-21 19:55:54 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2020-01-02-f3-h3` | wf-board_only-2020-01-02-f3-h3 | 3 | 2026-11-21 19:56:32 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2020-01-02-f4-h3` | wf-board_only-2020-01-02-f4-h3 | 3 | 2026-11-21 19:57:12 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2020-01-02-f5-h3` | wf-board_only-2020-01-02-f5-h3 | 3 | 2026-11-21 19:57:56 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2020-01-02-f6-h3` | wf-board_only-2020-01-02-f6-h3 | 3 | 2026-11-21 19:58:44 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2021-01-04-f0-h3` | wf-board_only-2021-01-04-f0-h3 | 3 | 2026-11-21 20:12:59 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2021-01-04-f1-h3` | wf-board_only-2021-01-04-f1-h3 | 3 | 2026-11-21 20:13:30 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2021-01-04-f2-h3` | wf-board_only-2021-01-04-f2-h3 | 3 | 2026-11-21 20:14:06 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2021-01-04-f3-h3` | wf-board_only-2021-01-04-f3-h3 | 3 | 2026-11-21 20:14:43 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2021-01-04-f4-h3` | wf-board_only-2021-01-04-f4-h3 | 3 | 2026-11-21 20:15:24 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2021-01-04-f5-h3` | wf-board_only-2021-01-04-f5-h3 | 3 | 2026-11-21 20:16:09 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2021-01-04-f6-h3` | wf-board_only-2021-01-04-f6-h3 | 3 | 2026-11-21 20:16:58 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2022-01-04-f0-h3` | wf-board_only-2022-01-04-f0-h3 | 3 | 2026-11-21 20:31:42 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2022-01-04-f1-h3` | wf-board_only-2022-01-04-f1-h3 | 3 | 2026-11-21 20:32:16 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2022-01-04-f2-h3` | wf-board_only-2022-01-04-f2-h3 | 3 | 2026-11-21 20:32:53 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2022-01-04-f3-h3` | wf-board_only-2022-01-04-f3-h3 | 3 | 2026-11-21 20:33:34 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2022-01-04-f4-h3` | wf-board_only-2022-01-04-f4-h3 | 3 | 2026-11-21 20:34:16 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2022-01-04-f5-h3` | wf-board_only-2022-01-04-f5-h3 | 3 | 2026-11-21 20:35:01 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_only-2022-01-04-f6-h3` | wf-board_only-2022-01-04-f6-h3 | 3 | 2026-11-21 20:35:48 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2018-01-02-f0-h3` | wf-board_st-2018-01-02-f0-h3 | 3 | 2026-11-21 20:50:40 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2018-01-02-f1-h3` | wf-board_st-2018-01-02-f1-h3 | 3 | 2026-11-21 20:51:05 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2018-01-02-f2-h3` | wf-board_st-2018-01-02-f2-h3 | 3 | 2026-11-21 20:51:33 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2018-01-02-f3-h3` | wf-board_st-2018-01-02-f3-h3 | 3 | 2026-11-21 20:52:08 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2018-01-02-f4-h3` | wf-board_st-2018-01-02-f4-h3 | 3 | 2026-11-21 20:52:45 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2018-01-02-f5-h3` | wf-board_st-2018-01-02-f5-h3 | 3 | 2026-11-21 20:53:27 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2018-01-02-f6-h3` | wf-board_st-2018-01-02-f6-h3 | 3 | 2026-11-21 20:54:16 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2019-01-02-f0-h3` | wf-board_st-2019-01-02-f0-h3 | 3 | 2026-11-21 21:07:49 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2019-01-02-f1-h3` | wf-board_st-2019-01-02-f1-h3 | 3 | 2026-11-21 21:08:16 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2019-01-02-f2-h3` | wf-board_st-2019-01-02-f2-h3 | 3 | 2026-11-21 21:08:47 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2019-01-02-f3-h3` | wf-board_st-2019-01-02-f3-h3 | 3 | 2026-11-21 21:09:21 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2019-01-02-f4-h3` | wf-board_st-2019-01-02-f4-h3 | 3 | 2026-11-21 21:10:00 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2019-01-02-f5-h3` | wf-board_st-2019-01-02-f5-h3 | 3 | 2026-11-21 21:10:44 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2019-01-02-f6-h3` | wf-board_st-2019-01-02-f6-h3 | 3 | 2026-11-21 21:11:31 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2020-01-02-f0-h3` | wf-board_st-2020-01-02-f0-h3 | 3 | 2026-11-21 21:25:22 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2020-01-02-f1-h3` | wf-board_st-2020-01-02-f1-h3 | 3 | 2026-11-21 21:25:50 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2020-01-02-f2-h3` | wf-board_st-2020-01-02-f2-h3 | 3 | 2026-11-21 21:26:23 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2020-01-02-f3-h3` | wf-board_st-2020-01-02-f3-h3 | 3 | 2026-11-21 21:26:59 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2020-01-02-f4-h3` | wf-board_st-2020-01-02-f4-h3 | 3 | 2026-11-21 21:27:39 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2020-01-02-f5-h3` | wf-board_st-2020-01-02-f5-h3 | 3 | 2026-11-21 21:28:24 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2020-01-02-f6-h3` | wf-board_st-2020-01-02-f6-h3 | 3 | 2026-11-21 21:29:10 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2021-01-04-f0-h3` | wf-board_st-2021-01-04-f0-h3 | 3 | 2026-11-21 21:43:25 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2021-01-04-f1-h3` | wf-board_st-2021-01-04-f1-h3 | 3 | 2026-11-21 21:43:56 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2021-01-04-f2-h3` | wf-board_st-2021-01-04-f2-h3 | 3 | 2026-11-21 21:44:30 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2021-01-04-f3-h3` | wf-board_st-2021-01-04-f3-h3 | 3 | 2026-11-21 21:45:09 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2021-01-04-f4-h3` | wf-board_st-2021-01-04-f4-h3 | 3 | 2026-11-21 21:45:50 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2021-01-04-f5-h3` | wf-board_st-2021-01-04-f5-h3 | 3 | 2026-11-21 21:46:35 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2021-01-04-f6-h3` | wf-board_st-2021-01-04-f6-h3 | 3 | 2026-11-21 21:47:23 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2022-01-04-f0-h3` | wf-board_st-2022-01-04-f0-h3 | 3 | 2026-11-21 22:02:06 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2022-01-04-f1-h3` | wf-board_st-2022-01-04-f1-h3 | 3 | 2026-11-21 22:02:41 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2022-01-04-f2-h3` | wf-board_st-2022-01-04-f2-h3 | 3 | 2026-11-21 22:03:17 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2022-01-04-f3-h3` | wf-board_st-2022-01-04-f3-h3 | 3 | 2026-11-21 22:03:57 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2022-01-04-f4-h3` | wf-board_st-2022-01-04-f4-h3 | 3 | 2026-11-21 22:04:38 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2022-01-04-f5-h3` | wf-board_st-2022-01-04-f5-h3 | 3 | 2026-11-21 22:05:24 |  →  | 33 | &mdash; | ABSENT |
+| `3d_wf-board_st-2022-01-04-f6-h3` | wf-board_st-2022-01-04-f6-h3 | 3 | 2026-11-21 22:06:10 |  →  | 33 | &mdash; | ABSENT |
 | `7d_lgb-7d-2020-01-01` | lgb-7d-2020-01-01 | 7 | 2026-09-25 12:15:43 | 2010-01-01 → 2020-01-01 | 39 | none | native_nan |
 | `7d_lgb-7d-2024-12-31` | lgb-7d-2024-12-31 | 7 | 2026-05-02 00:59:11 | 2016-06-01 → 2024-12-31 | 39 | none | ABSENT |
 | `7d_lgb-7d-2024-12-31-core80-v1` | lgb-7d-2024-12-31-core80-v1 | 7 | 2026-04-26 09:43:40 | 2016-06-01 → 2024-12-31 | 20 | latest_snapshot_cumulative_80_core20_25 | ABSENT |
@@ -204,6 +347,76 @@ Registry totals: **44** `LightGBMModelArtifact` rows, **3** active.
 | `7d_lgb-7d-2026-11-08-post-p49-holdout` | lgb-7d-2026-11-08-post-p49-holdout | 7 | 2026-11-09 14:42:57 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `7d_lgb-7d-2026-11-08-post-sentiment-holdout` | lgb-7d-2026-11-08-post-sentiment-holdout | 7 | 2026-11-09 11:35:36 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `7d_lgb-7d-2026-11-09` | lgb-7d-2026-11-09 | 7 | 2026-11-10 16:42:22 | 2016-06-01 → 2026-11-09 | 36 | none | native_nan |
+| `7d_wf-board_only-2018-01-02-f0-h7` | wf-board_only-2018-01-02-f0-h7 | 7 | 2026-11-21 19:23:36 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2018-01-02-f1-h7` | wf-board_only-2018-01-02-f1-h7 | 7 | 2026-11-21 19:24:02 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2018-01-02-f2-h7` | wf-board_only-2018-01-02-f2-h7 | 7 | 2026-11-21 19:24:32 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2018-01-02-f3-h7` | wf-board_only-2018-01-02-f3-h7 | 7 | 2026-11-21 19:25:06 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2018-01-02-f4-h7` | wf-board_only-2018-01-02-f4-h7 | 7 | 2026-11-21 19:25:45 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2018-01-02-f5-h7` | wf-board_only-2018-01-02-f5-h7 | 7 | 2026-11-21 19:26:29 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2018-01-02-f6-h7` | wf-board_only-2018-01-02-f6-h7 | 7 | 2026-11-21 19:27:17 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2019-01-02-f0-h7` | wf-board_only-2019-01-02-f0-h7 | 7 | 2026-11-21 19:41:16 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2019-01-02-f1-h7` | wf-board_only-2019-01-02-f1-h7 | 7 | 2026-11-21 19:41:44 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2019-01-02-f2-h7` | wf-board_only-2019-01-02-f2-h7 | 7 | 2026-11-21 19:42:15 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2019-01-02-f3-h7` | wf-board_only-2019-01-02-f3-h7 | 7 | 2026-11-21 19:42:51 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2019-01-02-f4-h7` | wf-board_only-2019-01-02-f4-h7 | 7 | 2026-11-21 19:43:30 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2019-01-02-f5-h7` | wf-board_only-2019-01-02-f5-h7 | 7 | 2026-11-21 19:44:15 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2019-01-02-f6-h7` | wf-board_only-2019-01-02-f6-h7 | 7 | 2026-11-21 19:45:02 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2020-01-02-f0-h7` | wf-board_only-2020-01-02-f0-h7 | 7 | 2026-11-21 19:59:17 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2020-01-02-f1-h7` | wf-board_only-2020-01-02-f1-h7 | 7 | 2026-11-21 19:59:47 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2020-01-02-f2-h7` | wf-board_only-2020-01-02-f2-h7 | 7 | 2026-11-21 20:00:19 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2020-01-02-f3-h7` | wf-board_only-2020-01-02-f3-h7 | 7 | 2026-11-21 20:00:57 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2020-01-02-f4-h7` | wf-board_only-2020-01-02-f4-h7 | 7 | 2026-11-21 20:01:38 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2020-01-02-f5-h7` | wf-board_only-2020-01-02-f5-h7 | 7 | 2026-11-21 20:02:22 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2020-01-02-f6-h7` | wf-board_only-2020-01-02-f6-h7 | 7 | 2026-11-21 20:03:11 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2021-01-04-f0-h7` | wf-board_only-2021-01-04-f0-h7 | 7 | 2026-11-21 20:17:33 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2021-01-04-f1-h7` | wf-board_only-2021-01-04-f1-h7 | 7 | 2026-11-21 20:18:05 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2021-01-04-f2-h7` | wf-board_only-2021-01-04-f2-h7 | 7 | 2026-11-21 20:18:42 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2021-01-04-f3-h7` | wf-board_only-2021-01-04-f3-h7 | 7 | 2026-11-21 20:19:20 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2021-01-04-f4-h7` | wf-board_only-2021-01-04-f4-h7 | 7 | 2026-11-21 20:20:03 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2021-01-04-f5-h7` | wf-board_only-2021-01-04-f5-h7 | 7 | 2026-11-21 20:20:54 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2021-01-04-f6-h7` | wf-board_only-2021-01-04-f6-h7 | 7 | 2026-11-21 20:21:41 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2022-01-04-f0-h7` | wf-board_only-2022-01-04-f0-h7 | 7 | 2026-11-21 20:36:25 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2022-01-04-f1-h7` | wf-board_only-2022-01-04-f1-h7 | 7 | 2026-11-21 20:37:02 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2022-01-04-f2-h7` | wf-board_only-2022-01-04-f2-h7 | 7 | 2026-11-21 20:37:40 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2022-01-04-f3-h7` | wf-board_only-2022-01-04-f3-h7 | 7 | 2026-11-21 20:38:20 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2022-01-04-f4-h7` | wf-board_only-2022-01-04-f4-h7 | 7 | 2026-11-21 20:39:03 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2022-01-04-f5-h7` | wf-board_only-2022-01-04-f5-h7 | 7 | 2026-11-21 20:39:48 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_only-2022-01-04-f6-h7` | wf-board_only-2022-01-04-f6-h7 | 7 | 2026-11-21 20:40:37 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2018-01-02-f0-h7` | wf-board_st-2018-01-02-f0-h7 | 7 | 2026-11-21 20:54:44 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2018-01-02-f1-h7` | wf-board_st-2018-01-02-f1-h7 | 7 | 2026-11-21 20:55:09 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2018-01-02-f2-h7` | wf-board_st-2018-01-02-f2-h7 | 7 | 2026-11-21 20:55:37 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2018-01-02-f3-h7` | wf-board_st-2018-01-02-f3-h7 | 7 | 2026-11-21 20:56:12 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2018-01-02-f4-h7` | wf-board_st-2018-01-02-f4-h7 | 7 | 2026-11-21 20:56:49 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2018-01-02-f5-h7` | wf-board_st-2018-01-02-f5-h7 | 7 | 2026-11-21 20:57:33 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2018-01-02-f6-h7` | wf-board_st-2018-01-02-f6-h7 | 7 | 2026-11-21 20:58:21 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2019-01-02-f0-h7` | wf-board_st-2019-01-02-f0-h7 | 7 | 2026-11-21 21:12:01 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2019-01-02-f1-h7` | wf-board_st-2019-01-02-f1-h7 | 7 | 2026-11-21 21:12:28 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2019-01-02-f2-h7` | wf-board_st-2019-01-02-f2-h7 | 7 | 2026-11-21 21:12:59 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2019-01-02-f3-h7` | wf-board_st-2019-01-02-f3-h7 | 7 | 2026-11-21 21:13:34 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2019-01-02-f4-h7` | wf-board_st-2019-01-02-f4-h7 | 7 | 2026-11-21 21:14:13 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2019-01-02-f5-h7` | wf-board_st-2019-01-02-f5-h7 | 7 | 2026-11-21 21:14:55 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2019-01-02-f6-h7` | wf-board_st-2019-01-02-f6-h7 | 7 | 2026-11-21 21:15:43 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2020-01-02-f0-h7` | wf-board_st-2020-01-02-f0-h7 | 7 | 2026-11-21 21:29:43 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2020-01-02-f1-h7` | wf-board_st-2020-01-02-f1-h7 | 7 | 2026-11-21 21:30:14 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2020-01-02-f2-h7` | wf-board_st-2020-01-02-f2-h7 | 7 | 2026-11-21 21:30:47 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2020-01-02-f3-h7` | wf-board_st-2020-01-02-f3-h7 | 7 | 2026-11-21 21:31:24 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2020-01-02-f4-h7` | wf-board_st-2020-01-02-f4-h7 | 7 | 2026-11-21 21:32:04 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2020-01-02-f5-h7` | wf-board_st-2020-01-02-f5-h7 | 7 | 2026-11-21 21:32:49 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2020-01-02-f6-h7` | wf-board_st-2020-01-02-f6-h7 | 7 | 2026-11-21 21:33:36 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2021-01-04-f0-h7` | wf-board_st-2021-01-04-f0-h7 | 7 | 2026-11-21 21:47:58 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2021-01-04-f1-h7` | wf-board_st-2021-01-04-f1-h7 | 7 | 2026-11-21 21:48:32 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2021-01-04-f2-h7` | wf-board_st-2021-01-04-f2-h7 | 7 | 2026-11-21 21:49:07 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2021-01-04-f3-h7` | wf-board_st-2021-01-04-f3-h7 | 7 | 2026-11-21 21:49:46 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2021-01-04-f4-h7` | wf-board_st-2021-01-04-f4-h7 | 7 | 2026-11-21 21:50:26 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2021-01-04-f5-h7` | wf-board_st-2021-01-04-f5-h7 | 7 | 2026-11-21 21:51:12 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2021-01-04-f6-h7` | wf-board_st-2021-01-04-f6-h7 | 7 | 2026-11-21 21:51:59 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2022-01-04-f0-h7` | wf-board_st-2022-01-04-f0-h7 | 7 | 2026-11-21 22:06:47 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2022-01-04-f1-h7` | wf-board_st-2022-01-04-f1-h7 | 7 | 2026-11-21 22:07:22 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2022-01-04-f2-h7` | wf-board_st-2022-01-04-f2-h7 | 7 | 2026-11-21 22:08:00 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2022-01-04-f3-h7` | wf-board_st-2022-01-04-f3-h7 | 7 | 2026-11-21 22:08:41 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2022-01-04-f4-h7` | wf-board_st-2022-01-04-f4-h7 | 7 | 2026-11-21 22:09:22 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2022-01-04-f5-h7` | wf-board_st-2022-01-04-f5-h7 | 7 | 2026-11-21 22:10:07 |  →  | 33 | &mdash; | ABSENT |
+| `7d_wf-board_st-2022-01-04-f6-h7` | wf-board_st-2022-01-04-f6-h7 | 7 | 2026-11-21 22:10:53 |  →  | 33 | &mdash; | ABSENT |
 
 ## On-disk LSTM artifacts
 
