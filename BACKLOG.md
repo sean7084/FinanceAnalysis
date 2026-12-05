@@ -93,7 +93,9 @@ The purged holdout (#144) exists, **has been run** (fleet `lgb-*-2026-11-09`: 30
 | [#185](https://github.com/sean7084/FinanceAnalysis/issues/185) | BACKLOG index contradicts GitHub issue state; the reference gate cannot catch it (this reconciliation) |
 | [#186](https://github.com/sean7084/FinanceAnalysis/issues/186) | `validate_data_quality.py` generator docstring still asserts the retracted two-year attribution |
 | [#187](https://github.com/sean7084/FinanceAnalysis/issues/187) | Sentiment decommission residue: a launcher that ImportErrors and docs for a deleted pipeline |
-| [#265](https://github.com/sean7084/FinanceAnalysis/issues/265) | STOCH/ADX `param_key` embeds computed outputs: ~1,000 aborted transactions per burst, 2,994 polluted rows; writers keyed on inputs in PR-1, bounded repair still owed |
+| [#265](https://github.com/sean7084/FinanceAnalysis/issues/265) | STOCH/ADX `param_key` embeds computed outputs: ~1,000 aborted transactions per burst, 2,994 polluted rows. Writers fixed in #267, bounded repair command in #268, gate replay key in #269; running the repair and restarting the worker/watcher are operator-gated |
+| [#270](https://github.com/sean7084/FinanceAnalysis/issues/270) | Three indicator endpoints sort all history with no date bound (`views.py:824`, `:1030`, `:1052`, `:1074`) |
+| [#271](https://github.com/sean7084/FinanceAnalysis/issues/271) | CONTRIBUTING.md states stale test floors and denies the ruff setup that CI enforces |
 
 ## Recorded by the backfill page (PR-4) — issues not yet filed
 
