@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-02T16:55:50Z_
+_Generated: 2026-12-05T06:45:08Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -14,7 +14,7 @@ Every command also accepts the standard Django options (`--version`, `-v/--verbo
 
 `<dynamic-date>` marks a default computed from the current day rather than a fixed constant. Every dynamic default derives from `timezone.localdate()` -- the Beijing calendar date, taken from Django's active timezone and never from the host clock -- so all commands share one reference today. The exact offset from that reference is not published, because it is a property of the command rather than of this sheet. Read the `Help` column for the intended semantics, or the command source for the precise expression.
 
-**67** project commands across **9** apps.
+**68** project commands across **9** apps.
 
 
 ## `apps.analytics`
@@ -93,6 +93,21 @@ Rewrite the channels of the seeded FEED_STALE / DATA_STALE rules from settings.
 | Option | Takes | Default | Required | Help |
 | --- | --- | --- | --- | --- |
 | `--dry-run` | flag | `False` |  | Print what would change without writing anything. |
+
+
+### `repair_technical_indicator_param_keys`
+
+Repair TechnicalIndicator.param_key drift for STOCH/ADX rows written before their computed outputs were stripped from the key (dry-run unless --execute).
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--execute` | flag | `False` |  | Actually rewrite. Without this the command only reports. |
+| `--start-date` | value | `<dynamic-date>` |  | First day (inclusive) to scan, ISO format. Default 2026-12-01, the first day the pre-fix writers ran. |
+| `--end-date` | value | &mdash; |  | Last day (inclusive) to scan, ISO format. Default: today (UTC). |
+| `--max-assets` | value | &mdash; |  | Restrict to the N lowest asset ids present in the window, for a single-asset smoke test before a full run. |
+| `--verify-sample` | value | `2000` |  | Candidates to cross-check between SQL and Python before any write; a mismatch aborts the run. 0 disables the check. |
+| `--statement-timeout` | value | `300` |  | Per-statement timeout in seconds. Bounds the command so it cannot leave an orphan backend behind. |
+| `--collision-limit` | value | `20` |  | How many colliding candidate rows to print before aborting. |
 
 
 ## `apps.backtest`
