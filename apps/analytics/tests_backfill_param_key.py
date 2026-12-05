@@ -35,7 +35,12 @@ class BackfillIndicatorParamKeyTests(TestCase):
             ('OBV', {}),
             ('RS_SCORE', {}),
             ('MACD', {'fastperiod': 12, 'slowperiod': 26, 'signalperiod': 9}),
-            ('STOCH', {'fastk_period': 14, 'slowk_period': 3, 'slowd_period': 3}),
+            # Stored payloads as the celery writers leave them: inputs plus the
+            # computed outputs sharing the same dict.
+            ('STOCH', {'fastk_period': 14, 'slowk_period': 3, 'slowd_period': 3,
+                       'slowk': 60.62212796041016, 'slowd': 65.69136452487474}),
+            ('ADX', {'timeperiod': 14, 'adx': 15.342694062668945,
+                     'plus_di': 24.000348495729174, 'minus_di': 17.239283296712856}),
             ('BBANDS', {'timeperiod': 20, 'nbdevup': 2, 'nbdevdn': 2,
                         'upper': 5.06461702, 'middle': 4.743085, 'lower': 4.42155298}),
             ('REALIZED_VOLATILITY_5D', {'window': 5}),
@@ -91,6 +96,16 @@ class BackfillIndicatorParamKeyTests(TestCase):
         # The payload itself is untouched -- consumers read the bands from it.
         self.assertIn('upper', bbands.parameters)
         self.assertIn('lower', bbands.parameters)
+
+    def test_stoch_and_adx_keys_exclude_computed_outputs(self):
+        self._run('--execute')
+        stoch = TechnicalIndicator.objects.get(indicator_type='STOCH')
+        self.assertEqual(stoch.param_key, 'fastk_period=14,slowd_period=3,slowk_period=3')
+        self.assertIn('slowk', stoch.parameters)
+        self.assertIn('slowd', stoch.parameters)
+        adx = TechnicalIndicator.objects.get(indicator_type='ADX')
+        self.assertEqual(adx.param_key, 'timeperiod=14')
+        self.assertIn('plus_di', adx.parameters)
 
     def test_empty_parameter_sets_become_empty_string_not_null(self):
         self._run('--execute')

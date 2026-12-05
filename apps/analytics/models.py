@@ -36,7 +36,7 @@ class TechnicalIndicator(models.Model):
         default=dict,
         blank=True
     )
-    # Uniqueness moves here from ``parameters``: a jsonb key that contains BBANDS' own
+    # Uniqueness moves here from ``parameters``: a jsonb key that contains a type's own
     # computed outputs is unique per row, so it cannot enforce idempotency. Nullable with
     # no default on purpose -- NULL marks "not yet backfilled", which a constant default
     # would erase (PG11+ serves it from attmissingval for pre-existing rows).
@@ -51,7 +51,8 @@ class TechnicalIndicator(models.Model):
         max_length=120,
         null=True,
         blank=True,
-        help_text=_('Canonical input-parameter key; excludes computed outputs (BBANDS, FIB_RET).'),
+        help_text=_('Canonical input-parameter key; excludes computed outputs '
+                    '(BBANDS, FIB_RET, STOCH, ADX).'),
     )
 
     class Meta:
@@ -64,9 +65,9 @@ class TechnicalIndicator(models.Model):
         ordering = []
         indexes = []
         # Uniqueness lives on the canonical input key, not on the jsonb payload: a payload
-        # that contains its own computed outputs (BBANDS, FIB_RET) is unique per row and
-        # cannot enforce idempotency. The database object is a covering index with
-        # INCLUDE (value) -- see migration 0015 for why the column order is what it is.
+        # that contains its own computed outputs (BBANDS, FIB_RET, STOCH, ADX) is unique
+        # per row and cannot enforce idempotency. The database object is a covering index
+        # with INCLUDE (value) -- see migration 0015 for why the column order is what it is.
         constraints = [
             models.UniqueConstraint(
                 fields=('asset', 'indicator_type', 'timestamp', 'param_key'),
