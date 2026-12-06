@@ -233,7 +233,10 @@ def repair_macro_yields(ctx, gap, budget):
         summary = _run('backfill_macro_snapshots',
                        start_date=gap.missing_dates[0].isoformat(),
                        end_date=gap.missing_dates[-1].isoformat(),
-                       resume_yields=True)
+                       resume_yields=True,
+                       # Normalised runs never consult the AkShare fallback: it answers with
+                       # the newest published value and cannot be addressed to a month.
+                       disable_fallback=True)
     except Exception as exc:
         if _is_permission_error(exc):
             cache.set(MACRO_YIELDS_DENIED_KEY, True, timeout=None)
