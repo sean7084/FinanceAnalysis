@@ -5,7 +5,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from .models import MacroSnapshot, MarketContext
-from .providers import YIELD_TENOR_SPECS, fetch_macro_snapshot_with_fallback
+from .providers import YIELD_TENOR_SPECS, _month_start_from_any, fetch_macro_snapshot_with_fallback
 
 
 def _infer_phase(snapshot):
@@ -101,14 +101,26 @@ def sync_macro_data_monthly(payload=None):
     else:
         requested_date = timezone.now().date()
 
-    snapshot_month = requested_date.replace(day=1)
-
     if not payload:
         payload = fetch_macro_snapshot_with_fallback(
             snapshot_date=requested_date,
             primary=getattr(settings, 'MACRO_SYNC_PRIMARY_PROVIDER', 'tushare'),
             fallback=getattr(settings, 'MACRO_SYNC_FALLBACK_PROVIDER', 'akshare'),
         )
+
+    # The row key is the month the data belongs to, which the payload states itself.
+    # Only a payload that carries no date falls back to the requested month.
+    snapshot_month = _month_start_from_any(payload.get('date')) or requested_date.replace(day=1)
+    row_month = snapshot_month.strftime('%Y%m')
+
+    metadata = dict(payload.get('metadata') or {})
+    declared_month = metadata.get('month')
+    if declared_month is not None and str(declared_month) != row_month:
+        raise ValueError(
+            f'Macro payload declares month {declared_month!r} but its date {payload.get("date")!r} '
+            f'means row month {row_month!r}; refusing to write a row whose month disagrees with its data.'
+        )
+    metadata['month'] = row_month
 
     defaults = {
         'fxcm_usdollar': payload.get('fxcm_usdollar'),
@@ -117,7 +129,7 @@ def sync_macro_data_monthly(payload=None):
         'pmi_non_manufacturing': payload.get('pmi_non_manufacturing'),
         'cpi_yoy': payload.get('cpi_yoy'),
         'ppi_yoy': payload.get('ppi_yoy'),
-        'metadata': payload.get('metadata', {}),
+        'metadata': metadata,
     }
     for _curve_term, field_name, _retry_key in YIELD_TENOR_SPECS:
         defaults[field_name] = payload.get(field_name)
@@ -126,6 +138,12 @@ def sync_macro_data_monthly(payload=None):
         date=snapshot_month,
         defaults=defaults,
     )
+    written_month = (snapshot.metadata or {}).get('month')
+    if written_month != row_month:
+        raise ValueError(
+            f'MacroSnapshot {snapshot.date} was stored with metadata month {written_month!r}, '
+            f'expected {row_month!r}.'
+        )
 
     refresh_current_market_context.delay(snapshot.id)
     return f'Macro snapshot synced for {snapshot_month}'
