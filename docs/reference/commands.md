@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-06T12:04:14Z_
+_Generated: 2026-12-06T12:39:20Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -695,8 +695,10 @@ Backfill MacroSnapshot monthly data from TuShare plus historical ChinaBond yield
 | --- | --- | --- | --- | --- |
 | `--start-date` | value | `2010-01-01` |  |  |
 | `--end-date` | value | `<dynamic-date>` |  |  |
-| `--disable-fallback` | flag | `False` |  |  |
+| `--disable-fallback` | flag | `False` |  | Never consult the AkShare fallback. Normalised runs must pass this: the fallback answers with the newest published value and cannot be addressed to a month, so anything it returns is rejectable. |
 | `--resume-yields` | flag | `False` |  |  |
+| `--dry-run` | flag | `False` |  | Print the planned per-row, per-column before -> after diff and write nothing. No row is created, and no yield point is persisted. |
+| `--only-fields` | value | &mdash; |  | Comma separated column whitelist. Columns outside it are neither fetched, nor computed, nor written. Default: every column. |
 
 
 ### `backfill_market_context`

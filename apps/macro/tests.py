@@ -722,13 +722,14 @@ class MacroProviderAndBackfillTests(TestCase):
         self.assertEqual(snapshot.cn10y_yield, Decimal('2.5'))
         self.assertEqual(snapshot.cn3y_yield, Decimal('2.1'))
         # fxcm_usdollar is filled by the second TuShare code while the empty USDCNH.FXCM
-        # answer for cny_usd must not leak into it -- and cny_usd comes from the fallback.
+        # answer for cny_usd must not leak into it. The AkShare fallback cannot prove a
+        # month for its cny_usd, so the column stays NULL -- refusing that shape is the
+        # point of #276, and accepting it here would re-create the 2026-05 incident.
         self.assertEqual(snapshot.fxcm_usdollar, Decimal('104.2400'))
-        self.assertEqual(snapshot.cny_usd, Decimal('0.1389'))
+        self.assertIsNone(snapshot.cny_usd)
         self.assertEqual(snapshot.metadata['yield_sources']['cn10y_yield']['source'], 'chinabond_akshare')
         self.assertEqual(snapshot.metadata['yield_sources']['cn10y_yield']['trade_date'], '20240131')
-        self.assertEqual(snapshot.metadata['fallback_fields'], ['cny_usd'])
-        self.assertIn('fallback_used=1', output.getvalue())
+        self.assertNotIn('fallback_fields', snapshot.metadata)
         mock_refresh.assert_called_once()
 
     @patch('apps.macro.management.commands.backfill_macro_snapshots.refresh_current_market_context')

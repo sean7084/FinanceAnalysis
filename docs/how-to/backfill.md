@@ -122,13 +122,17 @@ python manage.py backfill_capital_flow_snapshots \
   --start-date 2010-01-04 --end-date <today>
 
 python manage.py backfill_macro_snapshots \
-  --start-date 2010-01-04 --end-date <today>
+  --start-date 2010-01-04 --end-date <today> --disable-fallback
 ```
 
 Notes:
 
 - `--repair-same-announcement-roe` corrects ROE rows that were written against
   the wrong announcement date. Safe to re-run.
+- `--disable-fallback` is not optional in a normalised run. The AkShare fallback answers
+  with the newest published value and cannot be addressed to a month, so on a historical
+  window it is rejected column by column (`fallback_rejected=` in the summary). Use
+  `--dry-run` to preview the per-row, per-column diff without writing anything.
 - Capital-flow coverage has structural gaps from upstream moneyflow and
   margin-detail blackouts. That is expected, not a failure — see
   [`runbook-provider-blackout.md`](runbook-provider-blackout.md).
