@@ -679,13 +679,14 @@ def _get_pruned_feature_names(horizon_days, feature_names):
     return _get_feature_pruning_plan(horizon_days, feature_names, use_snapshot_pruning=True)['pruned_features']
 
 
-def _register_lightgbm_model_version(horizon_days, model_version, training_start, training_end, metrics, feature_names, metadata):
+def _register_lightgbm_model_version(horizon_days, model_version, training_start, training_end, metrics, feature_names, metadata, activate=True):
     horizon_prefix = f'lgb-{int(horizon_days)}d-'
-    ModelVersion.objects.filter(
-        model_type=ModelVersion.ModelType.LIGHTGBM,
-        is_active=True,
-        version__startswith=horizon_prefix,
-    ).exclude(version=model_version).update(is_active=False)
+    if activate:
+        ModelVersion.objects.filter(
+            model_type=ModelVersion.ModelType.LIGHTGBM,
+            is_active=True,
+            version__startswith=horizon_prefix,
+        ).exclude(version=model_version).update(is_active=False)
 
     version_row, _ = ModelVersion.objects.update_or_create(
         model_type=ModelVersion.ModelType.LIGHTGBM,
@@ -698,7 +699,7 @@ def _register_lightgbm_model_version(horizon_days, model_version, training_start
             'training_window_start': training_start,
             'training_window_end': training_end,
             'trained_at': timezone.now(),
-            'is_active': True,
+            'is_active': activate,
             'metadata': metadata,
         },
     )
@@ -2276,10 +2277,26 @@ def _fit_lightgbm_horizon(X_train_aligned, horizon, selected_feature_names):
 
 
 @shared_task
-def train_lightgbm_models(training_start_date=None, training_end_date=None, horizons=None, version_tag='', use_snapshot_pruning=False, universe_policy=None, pit_index_codes=None):
+def train_lightgbm_models(training_start_date=None, training_end_date=None, horizons=None, version_tag='', use_snapshot_pruning=False, universe_policy=None, pit_index_codes=None, activate=True):
     """
     Train LightGBM models for 3, 7, 30-day horizons.
     Invoke manually or from an explicit operational workflow.
+
+    ``activate=False`` trains and registers without switching the serving fleet:
+    previously active artifacts and ModelVersions keep ``is_active=True``, the
+    newly trained rows are written with ``is_active=False``, and
+    ``_refresh_ensemble_weights`` is skipped — weights computed while a wrong
+    artifact is still serving would encode that artifact's inflated accuracy
+    (docs/how-to/retrain.md, "Ensemble weights").
+
+    Two known traps, deliberately not handled here:
+    - ``artifact_path`` records the absolute path on the training host; an
+      artifact trained elsewhere does not resolve locally, and with the s3
+      store backend a cold load pulls the files from MinIO
+      (docs/how-to/retrain.md, "Artifact path portability").
+    - ``(horizon_days, version)`` is unique, so retraining against the same
+      cutoff date without a new ``version_tag`` overwrites the previous
+      family instead of adding to it (docs/how-to/retrain.md, "Version tags").
     """
     default_horizons = [3, 7, 30]
     if horizons is None:
@@ -2478,10 +2495,11 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
                 },
             )
 
-            LightGBMModelArtifact.objects.filter(
-                horizon_days=horizon,
-                is_active=True,
-            ).exclude(version=model_version).update(is_active=False)
+            if activate:
+                LightGBMModelArtifact.objects.filter(
+                    horizon_days=horizon,
+                    is_active=True,
+                ).exclude(version=model_version).update(is_active=False)
 
             artifact_defaults = {
                 'status': LightGBMModelArtifact.Status.READY,
@@ -2501,7 +2519,7 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
                 'training_window_start': training_start,
                 'training_window_end': training_end,
                 'trained_at': timezone.now(),
-                'is_active': True,
+                'is_active': activate,
                 'feature_importance': dict(top_features),
                 'metadata': artifact_metadata,
             }
@@ -2540,6 +2558,7 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
                     **artifact_metadata,
                     'top_features': dict(top_features),
                 },
+                activate=activate,
             )
 
             results[horizon].update({
@@ -2556,7 +2575,8 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
             })
             print(f'Failed to train {horizon}-day model: {exc}')
 
-    _refresh_ensemble_weights(training_end, results)
+    if activate:
+        _refresh_ensemble_weights(training_end, results)
 
     return results
 
