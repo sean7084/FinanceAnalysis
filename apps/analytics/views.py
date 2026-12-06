@@ -827,7 +827,21 @@ class TechnicalIndicatorViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = ['asset', 'indicator_type']
     ordering_fields = ['timestamp']
     ordering = ['-timestamp']
-    
+
+    def _latest_indicator_timestamp(self, indicator_type):
+        """The newest stored timestamp for one indicator type, or None.
+
+        The three ranking actions below used to order the whole table (~179M rows) by
+        value: an ADX of 60 from 2019 outranked today's 26. They rank only the newest
+        session, which is what their names and the dashboards mean by "trending" and
+        "overbought" (#270).
+        """
+        return (
+            self.get_queryset()
+            .filter(indicator_type=indicator_type)
+            .aggregate(latest=Max('timestamp'))['latest']
+        )
+
     def get_serializer_class(self):
         if self.action == 'list':
             return TechnicalIndicatorListSerializer
@@ -1027,9 +1041,13 @@ class TechnicalIndicatorViewSet(viewsets.ReadOnlyModelViewSet):
         if cached_data:
             return Response(cached_data)
         
+        latest = self._latest_indicator_timestamp('ADX')
+        if latest is None:
+            return Response([])
         strong_trends = self.queryset.filter(
             indicator_type='ADX',
-            value__gte=25
+            value__gte=25,
+            timestamp=latest,
         ).order_by('-value')[:20]
         
         serializer = self.get_serializer(strong_trends, many=True)
@@ -1049,9 +1067,13 @@ class TechnicalIndicatorViewSet(viewsets.ReadOnlyModelViewSet):
         if cached_data:
             return Response(cached_data)
         
+        latest = self._latest_indicator_timestamp('STOCH')
+        if latest is None:
+            return Response([])
         overbought = self.queryset.filter(
             indicator_type='STOCH',
-            value__gte=80
+            value__gte=80,
+            timestamp=latest,
         ).order_by('-value')[:20]
         
         serializer = self.get_serializer(overbought, many=True)
@@ -1071,9 +1093,13 @@ class TechnicalIndicatorViewSet(viewsets.ReadOnlyModelViewSet):
         if cached_data:
             return Response(cached_data)
         
+        latest = self._latest_indicator_timestamp('STOCH')
+        if latest is None:
+            return Response([])
         oversold = self.queryset.filter(
             indicator_type='STOCH',
-            value__lte=20
+            value__lte=20,
+            timestamp=latest,
         ).order_by('value')[:20]
         
         serializer = self.get_serializer(oversold, many=True)

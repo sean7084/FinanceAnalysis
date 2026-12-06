@@ -269,7 +269,7 @@ response schemas are in Swagger; this is the map.
 | Prefix | App | Contents |
 | --- | --- | --- |
 | `/markets/`, `/assets/`, `/ohlcv/` | markets | Exchanges, instruments, daily bars |
-| `/indicators/` | analytics | Stored indicators plus `compare`, `recalculate`, `fibonacci_levels`, and the `top_rsi` / `bottom_rsi` / `trending_strong` / `overbought_stoch` rankings |
+| `/indicators/` | analytics | Stored indicators plus `compare`, `recalculate`, `fibonacci_levels`, and the `top_rsi` / `bottom_rsi` / `trending_strong` / `overbought_stoch` rankings. The last three rank only the **newest stored session per indicator type**, not the full history (#270) |
 | `/dashboard/stocks/` | analytics | Composite board: factors, indicators, dual-model trade decisions |
 | `/screeners/`, `/screener-templates/` | analytics | 4 pre-built screeners (`overbought_oversold`, `breakout_candidates`, `high_volume`, `trend_reversal`) plus saved templates |
 | `/screener/bottom-candidates/` | factors | Bottom-fishing candidate screener |
