@@ -6,7 +6,7 @@
 
 # Model Registry and Artifacts
 
-_Generated: 2026-12-05T13:47:32Z_
+_Generated: 2026-12-06T13:34:13Z_
 
 Read this sheet before trusting any accuracy or feature count quoted in prose. `LightGBMModelArtifact` is the authority for per-horizon LightGBM deployment; `ModelVersion` is a higher-level registry that does **not** keep one simultaneously active row per horizon. The rationale for that split, and the version-tag naming convention, are explained in `TECHNICAL_GUIDE.md`; the promote/rollback procedure is in `docs/how-to/retrain.md`.
 
@@ -32,9 +32,9 @@ Registry totals: **254** `LightGBMModelArtifact` rows, **3** active.
 | 110 | ETF_ENSEMBLE | `etf-ensemble-2026-11-06-adj-fix` | ACTIVE | READY | 2026-11-06 03:54:37 | &mdash; | &mdash; |  |  | &mdash; | &mdash; |
 | 111 | ETF_LIGHTGBM | `etf-lgb-20d-lambdarank-2026-10-08` | ACTIVE | READY | 2026-11-06 09:43:09 | &mdash; | &mdash; | 0.048864 |  | &mdash; | models/etf_rotation/lightgbm/etf-lgb-20d-lambdarank-2026-10-08 |
 | 109 | ETF_LSTM | `etf-lstm-2026-09-29-adj-fix` | ACTIVE | READY | 2026-11-06 03:54:37 | &mdash; | &mdash; | 0.031768 |  | &mdash; | models/etf_rotation/lstm/etf-lstm-2026-09-29-adj-fix |
-| 125 | LIGHTGBM | `lgb-30d-2026-11-09` | ACTIVE | READY | 2026-11-10 16:43:04 | 0.388973 | purged_holdout | 0.055947 | 3.960024 | &mdash; | models/lightgbm/30d_lgb-30d-2026-11-09 |
-| 124 | LIGHTGBM | `lgb-7d-2026-11-09` | ACTIVE | READY | 2026-11-10 16:42:24 | 0.405512 | purged_holdout | 0.023425 | 1.967951 | &mdash; | models/lightgbm/7d_lgb-7d-2026-11-09 |
-| 123 | LIGHTGBM | `lgb-3d-2026-11-09` | ACTIVE | READY | 2026-11-10 16:41:41 | 0.476363 | purged_holdout | 0.004109 | 0.363843 | &mdash; | models/lightgbm/3d_lgb-3d-2026-11-09 |
+| 125 | LIGHTGBM | `lgb-30d-2026-11-09` | ACTIVE | READY | 2026-11-10 16:43:04 | 0.388973 | purged_holdout | 0.055947 | 3.960024 | 2025-09-18 | models/lightgbm/30d_lgb-30d-2026-11-09 |
+| 124 | LIGHTGBM | `lgb-7d-2026-11-09` | ACTIVE | READY | 2026-11-10 16:42:24 | 0.405512 | purged_holdout | 0.023425 | 1.967951 | 2025-10-21 | models/lightgbm/7d_lgb-7d-2026-11-09 |
+| 123 | LIGHTGBM | `lgb-3d-2026-11-09` | ACTIVE | READY | 2026-11-10 16:41:41 | 0.476363 | purged_holdout | 0.004109 | 0.363843 | 2025-10-23 | models/lightgbm/3d_lgb-3d-2026-11-09 |
 | 107 | LSTM | `lstm-2026-11-03-adj-fix` | ACTIVE | READY | 2026-11-05 17:50:18 | 0.452167 | &mdash; |  |  | &mdash; | models/lstm/lstm-2026-11-03-adj-fix |
 | 119 | ENSEMBLE | `ensemble-2026-11-08` |  | READY | 2026-11-09 14:43:43 | &mdash; | &mdash; |  |  | &mdash; | models/ensemble/latest.json |
 | 113 | ENSEMBLE | `ensemble-2026-11-05` |  | READY | 2026-11-06 11:14:06 | &mdash; | &mdash; |  |  | &mdash; | models/ensemble/latest.json |
