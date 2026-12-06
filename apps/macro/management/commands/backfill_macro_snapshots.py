@@ -730,6 +730,24 @@ class Command(BaseCommand):
         metadata.pop('fallback_payload', None)
         metadata['source'] = 'tushare'
         metadata['month'] = month
+        # Provenance for every whitelisted non-yield column this run could prove: the live
+        # sync records the same key, and ``macro_month_alignment`` treats it as the
+        # invariant's source of truth. A column whose source month is not this row's month
+        # is removed rather than carried over.
+        field_months = dict(metadata.get('field_months') or {})
+        for field in NON_YIELD_FIELDS:
+            if not self._field_allowed(field, allowed_fields):
+                continue
+            key, _sub_key = FIELD_SOURCE_GROUP[field]
+            source_month = ((maps.get('source_months') or {}).get(key) or {}).get(month)
+            if source_month == month:
+                field_months[field] = month
+            else:
+                field_months.pop(field, None)
+        if field_months:
+            metadata['field_months'] = field_months
+        else:
+            metadata.pop('field_months', None)
         metadata['errors'] = maps['errors']
         field_sources = dict(metadata.get('field_sources') or {})
         fx_sources = dict(metadata.get('fx_sources') or {})

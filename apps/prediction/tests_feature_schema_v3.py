@@ -3,7 +3,7 @@ import inspect
 from datetime import date
 
 import pandas as pd
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.macro.models import MacroSnapshot, MarketContext
 from apps.prediction import tasks_lightgbm as t
@@ -83,6 +83,12 @@ class FeatureSchemaV3Tests(TestCase):
 
 
 class MacroReleaseLagTests(TestCase):
+    # Pins the mechanism with the pre-lag-0 lags; the defaults are calibrated separately.
+    @override_settings(MACRO_RELEASE_LAG_DAYS={
+        'pmi_manufacturing': 1, 'pmi_non_manufacturing': 1,
+        'cpi_yoy': 9, 'ppi_yoy': 9, 'fxcm_usdollar': 1, 'cny_usd': 1,
+        'cn10y_yield': 2, 'cn3y_yield': 2,
+    })
     def test_prepare_shifts_frames_by_publication_lag(self):
         MacroSnapshot.objects.create(
             date=date(2020, 3, 1),

@@ -3,7 +3,7 @@ from decimal import Decimal
 from unittest.mock import patch, MagicMock
 
 import numpy as np
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -196,6 +196,12 @@ class LightGBMPredictionTests(TestCase):
         self.assertIn('pe_ttm_percentile_x_macro_phase', features)
         self.assertEqual(features['northbound_flow'], 0.5)
 
+    # Pins the mechanism with the pre-lag-0 lags; the defaults are calibrated separately.
+    @override_settings(MACRO_RELEASE_LAG_DAYS={
+        'pmi_manufacturing': 1, 'pmi_non_manufacturing': 1,
+        'cpi_yoy': 9, 'ppi_yoy': 9, 'fxcm_usdollar': 1, 'cny_usd': 1,
+        'cn10y_yield': 2, 'cn3y_yield': 2,
+    })
     def test_extract_features_for_asset_uses_10y_minus_3y_yield_curve(self):
         d = self._seed_features()
         # Published before as_of minus the PMI release lag (A5 / STK-08).
