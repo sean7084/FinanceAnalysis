@@ -375,8 +375,11 @@ def cross_check_yields_against_eastmoney(payload, *, start_date):
 
 
 def _empty_payload(snapshot_date, source):
+    # The row is one calendar month and ``date`` is that month's first day: it names the
+    # month the data belongs to (lag-0), not the month it was requested/published in.
+    # It is set exactly once, here; no provider may overwrite it with the month it answered.
     return {
-        'date': snapshot_date,
+        'date': snapshot_date.replace(day=1),
         'fxcm_usdollar': None,
         'cny_usd': None,
         'cn6m_yield': None,
@@ -524,60 +527,103 @@ def _merge_missing_fields(primary_payload, fallback_payload, fallback_key):
     return primary_payload
 
 
+def _month_matches_target(payload, error_key, month_dt, target_month):
+    """True when the provider row belongs to ``target_month``; otherwise record it.
+
+    A row for any other month is at least one release cycle away from the row it would
+    be written into. Storing it there silently re-creates the publication lag this row
+    key exists to remove, so the caller keeps the column NULL and this records why.
+    """
+    returned_month = _yyyymm(month_dt) if month_dt is not None else None
+    if returned_month == target_month:
+        return True
+    payload['metadata'][f'{error_key}_month_mismatch'] = {
+        'target': target_month,
+        'returned': returned_month,
+    }
+    return False
+
+
+def _mark_release_pending(payload, *fields):
+    """An empty answer is not an error: the target month is simply not published yet."""
+    pending = payload['metadata'].setdefault('release_pending', {})
+    today = timezone.localdate().isoformat()
+    for field in fields:
+        pending[field] = today
+
+
 def fetch_macro_snapshot_from_tushare(snapshot_date=None):
     client = _safe_tushare_client()
     if client is None:
         return None
 
-    as_of = snapshot_date or timezone.localdate().replace(day=1)
+    as_of = snapshot_date or timezone.localdate()
     payload = _empty_payload(as_of, 'tushare')
+    target_month = _yyyymm(as_of)
 
+    # Every series is requested for the target month explicitly. ``limit=1`` returned
+    # "the newest published month", which is a different month whenever the target one
+    # is not out yet. Comma-joined months are documented but return [] in practice, so
+    # this stays one call per month.
     try:
         cpi_df = call_tushare_with_retries(
-            lambda: client.cn_cpi(limit=1),
+            lambda: client.cn_cpi(m=target_month),
             metadata=payload['metadata'],
             error_key='cpi',
         )
         _sleep_if_needed()
-        if cpi_df is not None and not cpi_df.empty:
+        if cpi_df is None or cpi_df.empty:
+            _mark_release_pending(payload, 'cpi_yoy')
+        else:
             row = cpi_df.iloc[0].to_dict()
-            month_dt = _month_start_from_any(row.get('month'))
-            if month_dt:
-                payload['date'] = month_dt
-            payload['cpi_yoy'] = _parse_decimal(_pick_value(row, ['nt_yoy', 'town_yoy', 'cnt_yoy']))
+            if _month_matches_target(payload, 'cpi', _month_start_from_any(row.get('month')), target_month):
+                cpi_yoy = _parse_decimal(_pick_value(row, ['nt_yoy', 'town_yoy', 'cnt_yoy']))
+                if cpi_yoy is not None:
+                    payload['cpi_yoy'] = cpi_yoy
+                    payload['metadata'].setdefault('field_months', {})['cpi_yoy'] = target_month
     except Exception as exc:
         payload['metadata']['cpi_error'] = str(exc)
 
     try:
         ppi_df = call_tushare_with_retries(
-            lambda: client.cn_ppi(limit=1),
+            lambda: client.cn_ppi(m=target_month),
             metadata=payload['metadata'],
             error_key='ppi',
         )
         _sleep_if_needed()
-        if ppi_df is not None and not ppi_df.empty:
+        if ppi_df is None or ppi_df.empty:
+            _mark_release_pending(payload, 'ppi_yoy')
+        else:
             row = ppi_df.iloc[0].to_dict()
-            month_dt = _month_start_from_any(row.get('month'))
-            if month_dt:
-                payload['date'] = month_dt
-            payload['ppi_yoy'] = _parse_decimal(_pick_value(row, ['ppi_yoy']))
+            if _month_matches_target(payload, 'ppi', _month_start_from_any(row.get('month')), target_month):
+                ppi_yoy = _parse_decimal(_pick_value(row, ['ppi_yoy']))
+                if ppi_yoy is not None:
+                    payload['ppi_yoy'] = ppi_yoy
+                    payload['metadata'].setdefault('field_months', {})['ppi_yoy'] = target_month
     except Exception as exc:
         payload['metadata']['ppi_error'] = str(exc)
 
     try:
         pmi_df = call_tushare_with_retries(
-            lambda: client.cn_pmi(limit=1),
+            lambda: client.cn_pmi(m=target_month),
             metadata=payload['metadata'],
             error_key='pmi',
         )
         _sleep_if_needed()
-        if pmi_df is not None and not pmi_df.empty:
+        if pmi_df is None or pmi_df.empty:
+            _mark_release_pending(payload, 'pmi_manufacturing', 'pmi_non_manufacturing')
+        else:
             row = pmi_df.iloc[0].to_dict()
-            month_dt = extract_pmi_month(row)
-            if month_dt:
-                payload['date'] = month_dt
-            payload['pmi_manufacturing'] = _parse_decimal(_pick_value(row, ['PMI010000']))
-            payload['pmi_non_manufacturing'] = _parse_decimal(_pick_value(row, ['PMI020100']))
+            if _month_matches_target(payload, 'pmi', extract_pmi_month(row), target_month):
+                pmi_fields = (
+                    ('pmi_manufacturing', ['PMI010000']),
+                    ('pmi_non_manufacturing', ['PMI020100']),
+                )
+                for field, keys in pmi_fields:
+                    value = _parse_decimal(_pick_value(row, keys))
+                    if value is not None:
+                        payload[field] = value
+                        payload['metadata'].setdefault('field_months', {})[field] = target_month
     except Exception as exc:
         payload['metadata']['pmi_error'] = str(exc)
 
@@ -681,28 +727,48 @@ def fetch_macro_snapshot_from_akshare(snapshot_date=None):
     as_of = snapshot_date or timezone.localdate().replace(day=1)
     payload = _empty_payload(as_of, 'akshare')
 
-    cpi_df = _safe_call_akshare('macro_china_cpi_yearly')
-    if cpi_df is not None and not cpi_df.empty:
-        row = cpi_df.iloc[-1].to_dict()
-        payload['cpi_yoy'] = _parse_decimal(_pick_value(row, ['value', '今值', '同比增长']))
+    target_month = _yyyymm(as_of)
 
-    ppi_df = _safe_call_akshare('macro_china_ppi_yearly')
-    if ppi_df is not None and not ppi_df.empty:
-        row = ppi_df.iloc[-1].to_dict()
-        payload['ppi_yoy'] = _parse_decimal(_pick_value(row, ['value', '今值', '同比增长']))
+    def _frame_month(row):
+        for key in ('日期', '月份', '月度', 'date', 'month', '统计时间'):
+            value = row.get(key)
+            if value not in (None, ''):
+                return _month_start_from_any(value)
+        return None
 
-    pmi_df = _safe_call_akshare('macro_china_pmi_yearly')
-    if pmi_df is not None and not pmi_df.empty:
-        row = pmi_df.iloc[-1].to_dict()
-        payload['pmi_manufacturing'] = _parse_decimal(_pick_value(row, ['value', '今值', '制造业PMI']))
+    def _fill_from_latest(field, frame, value_keys):
+        """Fill one field only when the frame's newest row proves the target month.
 
+        The fallback reads ``iloc[-1]`` with no month parameter; writing that row into a
+        historical snapshot is how the May row received March's values (#281). A row whose
+        month cannot be read is refused, never guessed.
+        """
+        if frame is None or frame.empty:
+            return
+        row = frame.iloc[-1].to_dict()
+        month_dt = _frame_month(row)
+        if month_dt is None:
+            payload['metadata'].setdefault('fallback_month_unverifiable', {})[field] = True
+            return
+        if not _month_matches_target(payload, 'fallback', month_dt, target_month):
+            return
+        value = _parse_decimal(_pick_value(row, value_keys))
+        if value is not None:
+            payload[field] = value
+            payload['metadata'].setdefault('field_months', {})[field] = target_month
+
+    _fill_from_latest('cpi_yoy', _safe_call_akshare('macro_china_cpi_yearly'),
+                      ['value', '今值', '同比增长'])
+    _fill_from_latest('ppi_yoy', _safe_call_akshare('macro_china_ppi_yearly'),
+                      ['value', '今值', '同比增长'])
+    _fill_from_latest('pmi_manufacturing', _safe_call_akshare('macro_china_pmi_yearly'),
+                      ['value', '今值', '制造业PMI'])
+
+    # A spot quote has no month: it cannot honestly fill any month's row, and the row
+    # convention for this column is "the month's last quote". Refuse and record it.
     fx_df = _safe_call_akshare('fx_spot_quote')
     if fx_df is not None and not fx_df.empty:
-        cny_candidates = fx_df[fx_df.astype(str).apply(lambda col: col.str.contains('USD/CNY|USDCNY', case=False, regex=True)).any(axis=1)]
-        if not cny_candidates.empty:
-            row = cny_candidates.iloc[0].to_dict()
-            payload['cny_usd'] = normalize_cny_usd_from_usd_quote(_pick_value(row, ['最新价', 'price', 'last']))
-            payload['metadata'].setdefault('fx_quote_sources', {})['cny_usd'] = 'fx_spot_quote:USD/CNY'
+        payload['metadata'].setdefault('fallback_month_unverifiable', {})['cny_usd'] = True
 
     payload['metadata']['fallback_note'] = 'AkShare coverage may be partial for some fields.'
     return _annotate_field_sources(payload, 'akshare')
