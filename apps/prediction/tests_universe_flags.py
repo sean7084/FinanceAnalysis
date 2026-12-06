@@ -26,6 +26,20 @@ class RebuildUniverseFlagsTests(TestCase):
         kwargs = train.call_args.kwargs
         self.assertEqual(kwargs['universe_policy'], 'research_full')
         self.assertEqual(kwargs['pit_index_codes'], ['000852.SH', '000905.SH'])
+        self.assertIs(kwargs['activate'], True)
+
+    def test_no_activate_flag_reaches_trainer(self):
+        with patch('apps.prediction.management.commands.rebuild_lightgbm_pipeline.train_lightgbm_models') as train, \
+             patch('apps.prediction.management.commands.rebuild_lightgbm_pipeline.enforce_date_contract', side_effect=_passthrough_contract):
+            train.return_value = {}
+            call_command(
+                'rebuild_lightgbm_pipeline',
+                '--start-date', '2016-06-01', '--end-date', '2026-11-01',
+                '--skip-backfill',
+                '--no-activate',
+            )
+        kwargs = train.call_args.kwargs
+        self.assertIs(kwargs['activate'], False)
 
     def test_defaults_are_none(self):
         with patch('apps.prediction.management.commands.rebuild_lightgbm_pipeline.train_lightgbm_models') as train, \
@@ -35,6 +49,7 @@ class RebuildUniverseFlagsTests(TestCase):
         kwargs = train.call_args.kwargs
         self.assertIsNone(kwargs['universe_policy'])
         self.assertIsNone(kwargs['pit_index_codes'])
+        self.assertIs(kwargs['activate'], True)
 
 
 class ProvenanceReaderTests(SimpleTestCase):

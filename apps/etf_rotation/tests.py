@@ -7974,6 +7974,50 @@ class FoldShapeAndRegimeTests(SimpleTestCase):
         self.assertFalse(forbidden & set(features.FEATURE_COLUMNS))
 
 
+class RegimePublishedSkipsUnpublishedRowsTests(SimpleTestCase):
+    """lag-0 keying makes the newest row's macro columns legitimately NULL until release.
+
+    With row date = data month, the current month's CPI/PPI/PMI are published later in
+    (or after) that month. ``_published`` must step over NULL rows the way ``_recent``
+    already does, or every session in that month labels ``unknown`` and the regime
+    attribution silently loses that month. These fixtures are the 2026-12 production
+    shape: November holds PMI but not CPI/PPI, December holds neither.
+    """
+
+    @staticmethod
+    def _rows():
+        return [
+            {'date': date(2026, 9, 1), 'pmi_manufacturing': 50.1, 'cpi_yoy': 0.9,
+             'ppi_yoy': 5.0, 'fxcm_usdollar': 126.0, 'cny_usd': 0.148,
+             'cn10y_yield': 1.8, 'cn3y_yield': 1.4},
+            {'date': date(2026, 10, 1), 'pmi_manufacturing': 49.3, 'cpi_yoy': 0.7,
+             'ppi_yoy': 5.7, 'fxcm_usdollar': 126.5, 'cny_usd': 0.149,
+             'cn10y_yield': 1.9, 'cn3y_yield': 1.5},
+            {'date': date(2026, 11, 1), 'pmi_manufacturing': 49.4, 'cpi_yoy': None,
+             'ppi_yoy': None, 'fxcm_usdollar': 126.6, 'cny_usd': 0.150,
+             'cn10y_yield': 2.0, 'cn3y_yield': 1.6},
+            {'date': date(2026, 12, 1), 'pmi_manufacturing': None, 'cpi_yoy': None,
+             'ppi_yoy': None, 'fxcm_usdollar': 126.7, 'cny_usd': 0.151,
+             'cn10y_yield': 2.1, 'cn3y_yield': 1.7},
+        ]
+
+    def test_a_null_newest_row_does_not_blank_the_label(self):
+        from apps.etf_rotation import regime
+
+        inputs = regime.macro_regime_inputs(date(2026, 12, 15), rows=self._rows())
+
+        self.assertEqual(inputs['pmi_level'], 49.4)
+        self.assertNotEqual(regime.regime_label(inputs), 'unknown')
+
+    def test_the_lag_is_a_floor_not_a_selector_for_cpi_and_ppi(self):
+        from apps.etf_rotation import regime
+
+        inputs = regime.macro_regime_inputs(date(2026, 12, 15), rows=self._rows())
+
+        # December and November CPI/PPI are unpublished, so the scissors comes from October.
+        self.assertAlmostEqual(inputs['cpi_ppi_scissors'], 0.7 - 5.7)
+
+
 class DownsideLabelTests(SimpleTestCase):
     """P24: risk labels, so a model can be trained to predict drawdown instead of return."""
 

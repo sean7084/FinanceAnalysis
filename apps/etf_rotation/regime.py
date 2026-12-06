@@ -31,9 +31,21 @@ def load_snapshots() -> list[dict]:
 
 
 def _published(rows, dates, field, session):
+    """The newest row at or before the release cutoff that actually carries ``field``.
+
+    Rows whose value is NULL are stepped over, not returned. With row date = data month,
+    the newest row is the current month, whose CPI/PPI/PMI are legitimately unpublished
+    until their release dates -- returning it would make every session in that month read
+    ``unknown``. The release lag is therefore a floor on how far back the search starts,
+    not a precise selector, which is the same role it plays in ``_recent``.
+    """
     cutoff = session - timedelta(days=release_lag_days(field))
     index = bisect_right(dates, cutoff) - 1
-    return rows[index] if index >= 0 else None
+    while index >= 0:
+        if rows[index].get(field) is not None:
+            return rows[index]
+        index -= 1
+    return None
 
 
 def _recent(rows, dates, field, session, count=4):

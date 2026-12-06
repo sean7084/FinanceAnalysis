@@ -70,6 +70,11 @@ class Command(BaseCommand):
             default=None,
             help='Comma-separated PIT index codes for training (e.g. 000852.SH). Default: serving default.',
         )
+        parser.add_argument(
+            '--no-activate',
+            action='store_true',
+            help='Train without touching the serving fleet: new artifacts and ModelVersions are registered inactive and ensemble weights are not refreshed.',
+        )
 
     def _parse_date(self, value, name):
         try:
@@ -136,8 +141,10 @@ class Command(BaseCommand):
         version_tag = str(options.get('version_tag') or '').strip()
         tag_suffix = f' version_tag={version_tag}' if version_tag else ''
         pruning_suffix = ' snapshot_pruning=on' if options['use_snapshot_pruning'] else ''
+        activate = not options['no_activate']
+        activation_suffix = '' if activate else ' activation=off'
         self.stdout.write(
-            f'Retraining LightGBM horizons={horizons} for window {start_date.isoformat()} -> {end_date.isoformat()}...{tag_suffix}{pruning_suffix}'
+            f'Retraining LightGBM horizons={horizons} for window {start_date.isoformat()} -> {end_date.isoformat()}...{tag_suffix}{pruning_suffix}{activation_suffix}'
         )
 
         results = train_lightgbm_models(
@@ -151,6 +158,7 @@ class Command(BaseCommand):
                 [code.strip() for code in options['pit_index_codes'].split(',') if code.strip()]
                 if options['pit_index_codes'] else None
             ),
+            activate=activate,
         )
 
         self.stdout.write(json.dumps(results, ensure_ascii=True, indent=2, sort_keys=True))

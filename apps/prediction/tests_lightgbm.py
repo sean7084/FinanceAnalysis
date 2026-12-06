@@ -134,6 +134,54 @@ class LightGBMPredictionTests(TestCase):
             )
         return d
 
+    def _seed_training_fleet(self, d, asset_count=120, session_count=35):
+        """Seed a training-sized asset fleet (default 120 assets x 35 sessions)."""
+        _seed_trading_calendar_dates('SSE', [d - timezone.timedelta(days=offset) for offset in range(session_count)])
+        for index in range(asset_count):
+            asset = Asset.objects.create(
+                market=self.market,
+                symbol=f'70{index:04d}',
+                ts_code=f'70{index:04d}.SH',
+                name=f'LightGBM Asset {index}',
+            )
+            self._seed_pit_membership(asset, [d - timezone.timedelta(days=offset) for offset in range(11)])
+            FactorScore.objects.create(
+                asset=asset,
+                date=d,
+                mode=FactorScore.FactorMode.COMPOSITE,
+                pe_ttm_percentile_score=Decimal('0.3'),
+                pb_percentile_score=Decimal('0.4'),
+                roe_trend_score=Decimal('0.6'),
+                main_force_flow_score=Decimal('0.55'),
+                margin_flow_score=Decimal('0.45'),
+                technical_reversal_score=Decimal('0.7'),
+                fundamental_score=Decimal('0.4'),
+                capital_flow_score=Decimal('0.5'),
+                technical_score=Decimal('0.65'),
+                composite_score=Decimal('0.52'),
+                bottom_probability_score=Decimal('0.52'),
+            )
+            for offset in range(session_count):
+                as_of = d - timezone.timedelta(days=offset)
+                OHLCV.objects.create(
+                    asset=asset,
+                    date=as_of,
+                    open=Decimal('10') + Decimal(offset) / Decimal('10'),
+                    high=Decimal('11') + Decimal(offset) / Decimal('10'),
+                    low=Decimal('9') + Decimal(offset) / Decimal('10'),
+                    close=Decimal('10.5') + Decimal(offset) / Decimal('10'),
+                    adj_close=Decimal('10.5') + Decimal(offset) / Decimal('10'),
+                    volume=Decimal('100000') + Decimal(offset * 5000),
+                    amount=Decimal('2500000') + Decimal(offset * 10000),
+                )
+            for indicator_type, base_value in [('RSI', Decimal('45')), ('MOM_5D', Decimal('0.02')), ('RS_SCORE', Decimal('0.50'))]:
+                TechnicalIndicator.objects.create(
+                    asset=asset,
+                    indicator_type=indicator_type,
+                    value=base_value,
+                    timestamp=timezone.make_aware(timezone.datetime.combine(d, timezone.datetime.min.time())),
+                )
+
     def test_extract_features_for_asset_includes_engineered_features(self):
         d = self._seed_features()
 
@@ -607,52 +655,7 @@ class LightGBMPredictionTests(TestCase):
     @patch('apps.prediction.tasks_lightgbm.lgb.train')
     def test_train_lightgbm_models_records_metadata_and_snapshots(self, mock_train, mock_calibrator_cls, mock_save_artifacts):
         d = self._seed_features()
-        _seed_trading_calendar_dates('SSE', [d - timezone.timedelta(days=offset) for offset in range(35)])
-
-        for index in range(120):
-            asset = Asset.objects.create(
-                market=self.market,
-                symbol=f'70{index:04d}',
-                ts_code=f'70{index:04d}.SH',
-                name=f'LightGBM Asset {index}',
-            )
-            self._seed_pit_membership(asset, [d - timezone.timedelta(days=offset) for offset in range(11)])
-            FactorScore.objects.create(
-                asset=asset,
-                date=d,
-                mode=FactorScore.FactorMode.COMPOSITE,
-                pe_ttm_percentile_score=Decimal('0.3'),
-                pb_percentile_score=Decimal('0.4'),
-                roe_trend_score=Decimal('0.6'),
-                main_force_flow_score=Decimal('0.55'),
-                margin_flow_score=Decimal('0.45'),
-                technical_reversal_score=Decimal('0.7'),
-                fundamental_score=Decimal('0.4'),
-                capital_flow_score=Decimal('0.5'),
-                technical_score=Decimal('0.65'),
-                composite_score=Decimal('0.52'),
-                bottom_probability_score=Decimal('0.52'),
-            )
-            for offset in range(35):
-                as_of = d - timezone.timedelta(days=offset)
-                OHLCV.objects.create(
-                    asset=asset,
-                    date=as_of,
-                    open=Decimal('10') + Decimal(offset) / Decimal('10'),
-                    high=Decimal('11') + Decimal(offset) / Decimal('10'),
-                    low=Decimal('9') + Decimal(offset) / Decimal('10'),
-                    close=Decimal('10.5') + Decimal(offset) / Decimal('10'),
-                    adj_close=Decimal('10.5') + Decimal(offset) / Decimal('10'),
-                    volume=Decimal('100000') + Decimal(offset * 5000),
-                    amount=Decimal('2500000') + Decimal(offset * 10000),
-                )
-            for indicator_type, base_value in [('RSI', Decimal('45')), ('MOM_5D', Decimal('0.02')), ('RS_SCORE', Decimal('0.50'))]:
-                TechnicalIndicator.objects.create(
-                    asset=asset,
-                    indicator_type=indicator_type,
-                    value=base_value,
-                    timestamp=timezone.make_aware(timezone.datetime.combine(d, timezone.datetime.min.time())),
-                )
+        self._seed_training_fleet(d)
 
         class StubModel:
             def feature_importance(self, importance_type):
@@ -726,6 +729,89 @@ class LightGBMPredictionTests(TestCase):
         self.assertEqual(first_save_kwargs['extra_metadata']['missing_value_strategy'], MISSING_VALUE_STRATEGY_NATIVE_NAN)
         self.assertEqual(first_save_kwargs['extra_metadata']['version_tag'], 'regstrong-v1')
         self.assertEqual(first_save_kwargs['extra_metadata']['lgb_params']['num_leaves'], 15)
+
+    @patch('apps.prediction.tasks_lightgbm._refresh_ensemble_weights')
+    @patch('apps.prediction.tasks_lightgbm._save_model_artifacts')
+    @patch('apps.prediction.tasks_lightgbm.CalibratedClassifierCV')
+    @patch('apps.prediction.tasks_lightgbm.lgb.train')
+    def test_no_activate_leaves_the_serving_fleet_untouched(
+            self, mock_train, mock_calibrator_cls, mock_save_artifacts, mock_refresh_ensemble):
+        d = self._seed_features()
+        self._seed_training_fleet(d)
+
+        serving_version_name = f'lgb-3d-{(d - timezone.timedelta(days=1)).isoformat()}-serving'
+        serving_artifact = LightGBMModelArtifact.objects.create(
+            horizon_days=3,
+            version=serving_version_name,
+            status=LightGBMModelArtifact.Status.READY,
+            artifact_path='/models/lightgbm/serving/',
+            metrics_json={'accuracy': 0.55, 'test_accuracy': 0.55},
+            feature_names=['rsi'],
+            training_window_start=d - timezone.timedelta(days=10),
+            training_window_end=d - timezone.timedelta(days=1),
+            trained_at=timezone.now(),
+            is_active=True,
+        )
+        serving_model_version = ModelVersion.objects.create(
+            model_type=ModelVersion.ModelType.LIGHTGBM,
+            version=serving_version_name,
+            status=ModelVersion.Status.READY,
+            artifact_path='/models/lightgbm/serving/',
+            metrics={'accuracy': 0.55, 'test_accuracy': 0.55},
+            training_window_start=d - timezone.timedelta(days=10),
+            training_window_end=d - timezone.timedelta(days=1),
+            trained_at=timezone.now(),
+            is_active=True,
+        )
+
+        class StubModel:
+            def feature_importance(self, importance_type):
+                self.importance_type = importance_type
+                return np.array([0.8, 0.4, 0.2, 0.1, 0.05] + [0.01] * 26)
+
+            def predict(self, matrix):
+                return np.tile(np.array([[0.2, 0.3, 0.5]]), (matrix.shape[0], 1))
+
+        class StubCalibrator:
+            def fit(self, matrix, labels):
+                self.matrix = matrix
+                self.labels = labels
+                return self
+
+            def predict_proba(self, matrix):
+                return np.tile(np.array([[0.2, 0.3, 0.5]]), (matrix.shape[0], 1))
+
+        mock_train.return_value = StubModel()
+        mock_calibrator_cls.return_value = StubCalibrator()
+
+        results = train_lightgbm_models(
+            training_start_date=str(d - timezone.timedelta(days=10)),
+            training_end_date=str(d),
+            version_tag='no-act-v1',
+            horizons=[3],
+            activate=False,
+        )
+
+        self.assertEqual(results[3]['status'], 'success')
+
+        trained_artifact = LightGBMModelArtifact.objects.get(
+            horizon_days=3,
+            version=f'lgb-3d-{d.isoformat()}-no-act-v1',
+        )
+        self.assertFalse(trained_artifact.is_active)
+
+        serving_artifact.refresh_from_db()
+        self.assertTrue(serving_artifact.is_active)
+
+        trained_version = ModelVersion.objects.get(
+            model_type=ModelVersion.ModelType.LIGHTGBM,
+            version=trained_artifact.version,
+        )
+        self.assertFalse(trained_version.is_active)
+        serving_model_version.refresh_from_db()
+        self.assertTrue(serving_model_version.is_active)
+
+        mock_refresh_ensemble.assert_not_called()
 
     def test_lightgbm_history_list_route_is_not_exposed(self):
         response = self.client.get('/api/v1/lightgbm-predictions/')
