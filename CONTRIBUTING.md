@@ -33,8 +33,8 @@ Because those names are branch-protection rules, **renaming a job requires re-ap
 branch protection** — deleting or adding steps inside a job does not.
 
 Both test jobs assert a **minimum discovered test count** as well as a green result
-(`MIN_TEST_COUNT`, currently 1316 backend and 100 frontend, live only in
-`.github/workflows/ci.yml`). That floor is the load-bearing part: a workflow checking
+(`MIN_TEST_COUNT`, live only in `.github/workflows/ci.yml` — read the current values there
+rather than from prose that has already drifted once). That floor is the load-bearing part: a workflow checking
 only the exit code reported success through the whole period when `manage.py test` was
 discovering **zero** tests, which is how 109 failures stayed hidden. Raise the floor when
 you add tests. Lowering one needs a stated reason, since the count can only fall if
@@ -222,9 +222,10 @@ in a GitHub issue or `BACKLOG_ARCHIVE.md` until they are conclusions.
 
 ## 3. Code conventions
 
-No formatter or linter is configured for Python — there is no `pyproject.toml`,
-`ruff`, `flake8`, `mypy`, or `setup.cfg`. Style is by consistency with surrounding
-code. The frontend does have ESLint (`npm run lint`).
+Python is checked by `ruff` (`ruff.toml`, line length 119, currently only the `DTZ` timezone
+rules) and CI runs `ruff check apps config scripts`; `pyproject.toml` exists for project
+metadata. No formatter and no `mypy` are configured. Style is by consistency with surrounding
+code. The frontend has ESLint (`npm run lint`).
 
 Observed Python conventions:
 
