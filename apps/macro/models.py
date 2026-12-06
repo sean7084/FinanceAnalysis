@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
@@ -100,20 +102,105 @@ def macro_freshness(as_of=None, *, max_age_days: int = 45) -> dict:
     }
 
 
-def macro_column_outage(fields, *, consecutive: int = 3) -> dict:
-    """Fields that are NULL on every one of the newest ``consecutive`` snapshots.
+def macro_month_alignment(rows, *, today):
+    """Rows whose recorded data month disagrees with the row, or whose values are overdue.
+
+    Owner ruling: ``MacroSnapshot.date`` is the month the data belongs to (lag-0); the
+    publication delay is expressed only by ``release_lag_days``. The live sync records
+    ``metadata['month']`` (``YYYYMM``) and ``metadata['field_months']``
+    (``{field: YYYYMM}`` for every populated series), and this check treats those two
+    keys as the source of truth:
+
+    * ``month_key_mismatch`` -- ``metadata['month']`` is missing or differs from the row's
+      ``YYYYMM``. A row that cannot name its own month cannot be trusted either way, so
+      its per-field months are not judged.
+    * ``field_month_mismatch`` -- on a row whose ``metadata['month']`` agrees, every
+      populated PMI/CPI/PPI column must be recorded in ``metadata['field_months']`` and
+      equal the row month. Yield (``cn*_yield``) and FX columns are intra-month series
+      outside that contract: they are checked only when they do appear in
+      ``field_months``, and their absence is not a violation.
+    * ``release_overdue`` -- a lagged value is still NULL after
+      ``date + release_lag_days(field)`` has passed. This is the critical class: it
+      separates "not published yet" from "the publication window closed and the value
+      never arrived".
+
+    Pure function: ``rows`` are dicts of ``date``, the macro value fields and
+    ``metadata``; the function sorts them itself. Returns ``{}`` when all three checks
+    are clean.
+    """
+    from apps.macro.providers import CRITICAL_MACRO_FIELDS, MACRO_FIELDS
+
+    # CRITICAL_MACRO_FIELDS carries five series and stops at cpi_yoy; ppi_yoy is the other
+    # lagged monthly release the sync writes, so it is judged on the same terms.
+    lagged_fields = [*CRITICAL_MACRO_FIELDS, 'ppi_yoy']
+    month_key_mismatch = {}
+    field_month_mismatch = {}
+    release_overdue = {}
+    for row in sorted(rows, key=lambda item: item['date']):
+        day = row['date']
+        metadata = row.get('metadata') or {}
+        expected_month = day.strftime('%Y%m')
+        recorded_month = metadata.get('month')
+        month_agrees = recorded_month == expected_month
+        if not month_agrees:
+            month_key_mismatch[day.isoformat()] = {
+                'expected': expected_month,
+                'recorded': recorded_month,
+            }
+        field_months = metadata.get('field_months') or {}
+        if month_agrees:
+            for field_name in MACRO_FIELDS:
+                if row.get(field_name) is None:
+                    continue
+                optional = field_name in {'fxcm_usdollar', 'cny_usd'} or (
+                    field_name.startswith('cn') and field_name.endswith('_yield')
+                )
+                if optional and field_name not in field_months:
+                    continue
+                if field_months.get(field_name) != expected_month:
+                    field_month_mismatch[f'{day.isoformat()}:{field_name}'] = {
+                        'expected': expected_month,
+                        'recorded': field_months.get(field_name),
+                    }
+        for field_name in lagged_fields:
+            if row.get(field_name) is not None:
+                continue
+            lag = release_lag_days(field_name)
+            if day + timedelta(days=lag) <= today:
+                release_overdue[f'{day.isoformat()}:{field_name}'] = {'lag_days': lag}
+    result = {}
+    if month_key_mismatch:
+        result['month_key_mismatch'] = month_key_mismatch
+    if field_month_mismatch:
+        result['field_month_mismatch'] = field_month_mismatch
+    if release_overdue:
+        result['release_overdue'] = release_overdue
+    return result
+
+
+def macro_column_outage(fields, *, consecutive: int = 3, as_of=None) -> dict:
+    """Fields that are NULL on every one of the newest ``consecutive`` *due* snapshots.
 
     ``macro_freshness`` answers "how old is the newest row"; a row can keep arriving every
     month while a column inside it has stopped. This is the column-level counterpart, and
     it returns ``{field: newest_metadata}`` so a caller can name the recorded cause.
+
+    Rows are lag-0: the newest row is legally NULL on a lagged series until
+    ``date + release_lag_days(field)`` has passed, so each field is judged only on rows
+    whose publication date has arrived. A field with fewer than ``consecutive`` due rows
+    is skipped -- it cannot establish a trend yet (conservative).
     """
+    today = as_of or timezone.localdate()
     rows = list(
-        MacroSnapshot.objects.order_by('-date').values('date', 'metadata', *fields)[:consecutive]
+        MacroSnapshot.objects.order_by('-date').values('date', 'metadata', *fields)
+        [:consecutive + 4]
     )
-    if len(rows) < consecutive:
-        return {}
-    return {
-        field: (rows[0]['metadata'] or {})
-        for field in fields
-        if all(row[field] is None for row in rows)
-    }
+    dark = {}
+    for field in fields:
+        lag = release_lag_days(field)
+        due_rows = [row for row in rows if row['date'] + timedelta(days=lag) <= today]
+        if len(due_rows) < consecutive:
+            continue
+        if all(row[field] is None for row in due_rows[:consecutive]):
+            dark[field] = (rows[0]['metadata'] or {})
+    return dark

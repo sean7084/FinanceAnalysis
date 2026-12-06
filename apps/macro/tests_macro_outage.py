@@ -19,7 +19,7 @@ class MacroColumnOutageTests(TestCase):
         _snapshot(date(2026, 10, 1), cn10y_yield=None)
         _snapshot(date(2026, 11, 1), cn10y_yield=None,
                   metadata={'error_classes': {'yield_10y': 'entitlement'}})
-        dark = macro_column_outage(['cn10y_yield'], consecutive=3)
+        dark = macro_column_outage(['cn10y_yield'], consecutive=3, as_of=date(2026, 12, 1))
         self.assertIn('cn10y_yield', dark)
         self.assertEqual(
             dark['cn10y_yield'].get('error_classes', {}).get('yield_10y'), 'entitlement'
@@ -29,18 +29,21 @@ class MacroColumnOutageTests(TestCase):
         for day, value in ((date(2026, 9, 1), None), (date(2026, 10, 1), None),
                            (date(2026, 11, 1), 2.31)):
             _snapshot(day, cn10y_yield=value)
-        self.assertNotIn('cn10y_yield', macro_column_outage(['cn10y_yield'], consecutive=3))
+        self.assertNotIn('cn10y_yield', macro_column_outage(
+            ['cn10y_yield'], consecutive=3, as_of=date(2026, 12, 1)))
 
     def test_too_few_rows_cannot_establish_an_outage(self):
         _snapshot(date(2026, 11, 1), cn10y_yield=None)
-        self.assertEqual(macro_column_outage(['cn10y_yield'], consecutive=3), {})
+        self.assertEqual(
+            macro_column_outage(['cn10y_yield'], consecutive=3, as_of=date(2026, 12, 1)), {})
 
     def test_the_window_looks_at_the_newest_rows_only(self):
         # An old hole must not be reported when the recent months are healthy.
         _snapshot(date(2026, 1, 1), cn10y_yield=None)
         for day in (date(2026, 9, 1), date(2026, 10, 1), date(2026, 11, 1)):
             _snapshot(day, cn10y_yield=2.0)
-        self.assertEqual(macro_column_outage(['cn10y_yield'], consecutive=3), {})
+        self.assertEqual(
+            macro_column_outage(['cn10y_yield'], consecutive=3, as_of=date(2026, 12, 1)), {})
 
 
 class ProviderErrorClassTests(TestCase):
