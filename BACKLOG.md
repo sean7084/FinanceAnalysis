@@ -32,9 +32,9 @@ What remains is organised as three milestones. The ordering is a principle, not 
 **fix the measuring instrument before adding signal.** Much of what reads as "no edge" in the ETF
 results is currently indistinguishable from "the instrument cannot resolve the edge".
 
-- **M1 — measurement power** (Phase D): #136, #138, #139, #171, #189
-- **M2 — model quality** (Phase E): #137, #144–#148
-- **M3 — hygiene and micro-tasks**: #154, #160 — #154 needs a semantic decision, not code; #160 remains open
+- **M1 — measurement power** (Phase D): #136, #138, #139, #171, #189, #281, #283
+- **M2 — model quality** (Phase E): #137, #144–#148, #198
+- **M3 — hygiene and micro-tasks**: #154, #160, #257 — #154 needs a semantic decision, not code; #160 remains open
 - **Owner decisions** — deployment hygiene, not diffs: #150
 - **Blocked on a data source** (not schedulable): #157–#159
 
@@ -51,6 +51,8 @@ Seven PRs came out of executing the milestones: [#163](https://github.com/sean70
 | [#139](https://github.com/sean7084/FinanceAnalysis/issues/139) | Backtest engine: candidate indicator IO — **fixed in [PR #170](https://github.com/sean7084/FinanceAnalysis/pull/170)** (stacked on #167). Run 1468 is **58 sessions** (not 28), 1,805.8 s = 31.1 s/day; a cold candidate day was 20.72 s / **5,490 queries** (2,994 of them `analytics_technicalindicator`). One `ArraySubquery` per read signature now replaces the per-asset reads: **5,490 → 3,001 queries/day**, adjacent cold pairs **-4.21 / -4.63 / -0.69 s**, projected 1,806 → ~1,626 s. Equivalence proven by payload hash (`067fd96138d90882` unchanged; `4ca3472d2df0f4ec` off-vs-on same day) plus **2,495 ordered-id comparisons, 0 mismatches** | the ~99 ms/query the plan inherited was DQ *server-side aggregate* cost, not link latency — these read at ~1.7 ms, which caps any query-count fix. The other ~3,000 queries/day (OHLCV recent-rows, factors, calendar staleness) are untouched and are now the majority; run 1468 also made **0 trades over 58 sessions**, which is #136's question, not an IO one |
 | [#171](https://github.com/sean7084/FinanceAnalysis/issues/171) | `MacroSnapshot` coverage holes found while costing #154: `fxcm_usdollar` NULL on **12 of 202 months (5.9%)**, every yield on 4–5, `cny_usd` on none. Two different shapes, so two attributions are needed — the yield set is the same size across tenors (calendar/fetch-window), `fxcm_usdollar` is 2.4× worse and is the only two-code fallback column | name the months and their cause; then either backfill or declare NULL expected in `help_text` with a DQ check that can fail. Blocks #154 item 2: "shift to the previous month" is undefined on a gapped series |
 | [#189](https://github.com/sean7084/FinanceAnalysis/issues/189) | #136 evidence run (PR-7): execute the pre-registered 9-cell grid and record the verdict | rev2 digest `7cb8179bc078`; REJECT-not-select primary criterion; no candidate arm measured yet |
+| [#281](https://github.com/sean7084/FinanceAnalysis/issues/281) | Macro lag-0 alignment: rows keyed to the data month — A1–A7 shipped (#282/#285/#286/#287/#289/#290), the 2026 normalisation executed (203 → 204 rows, 2026-07 added, gate `{}` from 2026-04-01), runbook and record in #291 | remaining: an owner ruling on `pmi020100` vs `pmi030000` — the non-manufacturing column currently reads a manufacturing sub-index, and history uses it, so switching is semantics, not a fix |
+| [#283](https://github.com/sean7084/FinanceAnalysis/issues/283) | Walk-forward ledger rows carry an empty `verdict` field — 60 rows under digest `cabcf49a3c67`, the verdict lives only in the comparison report | backfill from the pre-registered rule and make the runner write it; a test that an incomplete cell gets no verdict |
 
 #138 and #139 look like the same trap — per-asset fetches, one round trip at a time — but they
 are not the same size of problem, and the shared number that made them look alike turned out to
@@ -74,10 +76,11 @@ at every window, not a timing.
 | Issue | One line | Gate |
 |---|---|---|
 | [#137](https://github.com/sean7084/FinanceAnalysis/issues/137) | ETF ML rematch + RULE-default re-arbitration under the new instrument | `blocked`, by #136 |
-| [#144](https://github.com/sean7084/FinanceAnalysis/issues/144) | Stock 7d: measure the purged holdout t-stat, expose holdout provenance, audit the 36 features | the holdout t-stat is the verdict, not the 0.4874 |
+| [#144](https://github.com/sean7084/FinanceAnalysis/issues/144) | Stock 7d: purged-holdout t-stat and provenance — provenance shipped (#292: `holdout_start` / `purge_sessions` on the serving `ModelVersion` rows and `models.md`); the 36-feature audit remains | the read-only audit report (stored gain table + panel degeneracy/missingness), with the `yield_curve` gain-#1-vs-v3-removal conflict as a named owner ruling |
 | [#145](https://github.com/sean7084/FinanceAnalysis/issues/145) | Provenance fields on artifacts and backtest runs | two windows distinguishable from their rows alone |
 | [#147](https://github.com/sean7084/FinanceAnalysis/issues/147) | Per-date candidate snapshots across the full cross-section | closes the zero-trade reference blind spot |
 | [#148](https://github.com/sean7084/FinanceAnalysis/issues/148) | Prediction audit: predictions vs realised returns by horizon | stored predictions only, no re-training |
+| [#198](https://github.com/sean7084/FinanceAnalysis/issues/198) | As-of ST layer: built and enabled; three acceptance gaps remain (ST-enabled-but-empty fail-closed; a named "ST never a model feature" test; `reconcile_st_history --explain`) | the gaps are listed in the 2026-12-06 issue comment; the two-variant sensitivity was exempted under the issue's "all diffs explained" branch |
 
 The purged holdout (#144) exists, **has been run** (fleet `lgb-*-2026-11-09`: 30d rank_ic 0.0559 / t 3.96, 7d t 1.97, 3d t 0.36), and reaches the artifact metrics; what is missing is surfacing `holdout_start`/`purge_sessions` on `ModelVersion.metrics` and `models.md`, plus the 36-feature audit. #137 must not run before #136's grid run (#189) records its verdict — a rematch on the current layout re-measures the harness, not the strategy.
 
@@ -88,19 +91,18 @@ The purged holdout (#144) exists, **has been run** (fleet `lgb-*-2026-11-09`: 30
 | [#154](https://github.com/sean7084/FinanceAnalysis/issues/154) | Macro semantics: `fxcm_usdollar` name, publication-date alignment, where northbound flow belongs |
 | [#160](https://github.com/sean7084/FinanceAnalysis/issues/160) | Operator model-version selection — and which surface absorbs it |
 | [#265](https://github.com/sean7084/FinanceAnalysis/issues/265) | STOCH/ADX `param_key` embeds computed outputs: ~1,000 aborted transactions per burst, 2,994 polluted rows. Writers fixed in #267, bounded repair command in #268, gate replay key in #269; running the repair and restarting the worker/watcher are operator-gated |
-| [#270](https://github.com/sean7084/FinanceAnalysis/issues/270) | Three indicator endpoints sort all history with no date bound (`views.py:824`, `:1030`, `:1052`, `:1074`) |
-| [#271](https://github.com/sean7084/FinanceAnalysis/issues/271) | CONTRIBUTING.md states stale test floors and denies the ruff setup that CI enforces |
+| [#257](https://github.com/sean7084/FinanceAnalysis/issues/257) | catchup: register non-RS signal events as a repairable series — priority 82, detector class A, exclude `HIGH_RS_SCORE` so the two series cannot mask each other | spec, constraints and test impact are in the issue body |
 
-## Recorded by the backfill page (PR-4) — issues not yet filed
+## From the backfill page (PR-4) — filed 2026-12-06
 
 Two follow-ups from the `/backfill` work. Neither is a code-only change that can
-land without an issue of its own; they are recorded here so the reasoning that
-made them follow-ups is not lost.
+land without a decision or a measurement of its own; filed as issues now that the
+reasoning is stable.
 
 | Item | Why it matters | What it needs |
 |---|---|---|
-| `CREATE INDEX CONCURRENTLY` on `markets_ohlcv(date)` | `GET /catchup/runs/gaps/` (and the freshness report's OHLCV probe) aggregates a 60-session window by `date`, and the only index is the `(asset, date)` uniqueness pair — the `date`-leading scan is why the survey carries a 60 s cache and the freshness report a 900 s one | A measured `EXPLAIN (ANALYZE, BUFFERS)` before/after on the real table. That is the bar `apps/analytics/migrations/0017_remove_hot_index.py` set when it dropped the 13 GB hot index, and the 2026-11-19 storage campaign is the cautionary tale: its registered arms returned ~1.0x because they executed code the change never touched. `CONCURRENTLY` so the nightly write path is not blocked, and the index's insert cost is part of the measurement |
-| API authentication for the catch-up trigger | `POST /api/v1/catchup/runs/trigger/` is unauthenticated like the rest of the API. The server-side clamp (200 calls / 900 s), the 409 while a pass runs and the 6/hour throttle bound the damage, but an anonymous caller can still spend up to six runs × the per-run call budget of TuShare quota per hour | A project-wide authentication decision, not a one-route patch. Once one exists, the trigger is the first route that has to require it |
+| [#293](https://github.com/sean7084/FinanceAnalysis/issues/293) — `CREATE INDEX CONCURRENTLY` on `markets_ohlcv(date)` | `GET /catchup/runs/gaps/` (and the freshness report's OHLCV probe) aggregates a 60-session window by `date`, and the only index is the `(asset, date)` uniqueness pair — the `date`-leading scan is why the survey carries a 60 s cache and the freshness report a 900 s one | A measured `EXPLAIN (ANALYZE, BUFFERS)` before/after on the real table. That is the bar `apps/analytics/migrations/0017_remove_hot_index.py` set when it dropped the 13 GB hot index, and the 2026-11-19 storage campaign is the cautionary tale: its registered arms returned ~1.0x because they executed code the change never touched. `CONCURRENTLY` so the nightly write path is not blocked, and the index's insert cost is part of the measurement |
+| [#294](https://github.com/sean7084/FinanceAnalysis/issues/294) — API authentication for the catch-up trigger | `POST /api/v1/catchup/runs/trigger/` is unauthenticated like the rest of the API. The server-side clamp (200 calls / 900 s), the 409 while a pass runs and the 6/hour throttle bound the damage, but an anonymous caller can still spend up to six runs × the per-run call budget of TuShare quota per hour | A project-wide authentication decision, not a one-route patch. Once one exists, the trigger is the first route that has to require it |
 
 ## Owner decisions — deployment hygiene
 
@@ -111,6 +113,12 @@ made them follow-ups is not lost.
 | [#150](https://github.com/sean7084/FinanceAnalysis/issues/150) | `torch==2.12.0` resolves from the default index with **no** `--index-url` / `--extra-index-url` / `--find-links` anywhere, and the hashed closure proves that wheel is the CUDA flavour: `cuda-toolkit[…]`, fifteen `nvidia-*` packages, `triton==3.7.0` — while nothing documents which runtime has a driver, and the inference backend string is now `cuda` (hard rename from `windows_gpu`, no alias) | name the GPU-bearing runtimes (this host, the NAS, CI, any Windows worker), then either support GPU inference and pin the CUDA deps by intent, or drop the `cuda` backend and stop shipping ~GB of CUDA wheels that CI downloads to run GPU-less tests |
 
 #150 keeps the `blocked` label until the runtime question is answered.
+## Dated checkpoints
+
+| Issue | One line |
+|---|---|
+| [#200](https://github.com/sean7084/FinanceAnalysis/issues/200) | UNI-V2A checkpoint 2027-07-01: verify the STAR 500k threshold before board unlock — no work before the date |
+
 ## Blocked on a data source
 
 These are **not schedulable code work**. Each re-opens only on a purchasing decision or on a

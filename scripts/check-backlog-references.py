@@ -25,6 +25,7 @@ EXTERNAL_REPOS = ("HomeServer",)
 LINK_RE = re.compile(r"\[[^\]]*\]\((?!https?://|mailto:|#[^)])([^)#]+)")
 ISSUE_RE = re.compile(r"#(\d+)")
 CODE_REF_RE = re.compile(r"`(apps/[A-Za-z0-9_/.]+|docs/[A-Za-z0-9_/.]+|scripts/[A-Za-z0-9_/.]+)`")
+ROW_HEAD_RE = re.compile(r"^\|\s*\[#(\d+)\]")
 
 
 def markdown_link_failures(text, source):
@@ -88,6 +89,27 @@ def issue_state_failures(text, source, states):
     return failures
 
 
+def missing_open_row_failures(text, states):
+    """Every OPEN issue must head a table row.
+
+    The forward check (``--check-issue-state``) catches a closed issue still listed as
+    work; this is the other direction — an open issue with no row at all, which the
+    forward check cannot see because there is nothing to judge. Only a row whose first
+    cell links the issue counts: an incidental mention inside another row's prose (for
+    example "#136 blocks #137") must not satisfy it.
+    """
+    row_heads = set()
+    for line in text.splitlines():
+        match = ROW_HEAD_RE.match(line.lstrip())
+        if match:
+            row_heads.add(int(match.group(1)))
+    return [
+        f"open issue #{number} has no table row in the index"
+        for number, state in sorted(states.items())
+        if state == "OPEN" and number not in row_heads
+    ]
+
+
 def fetch_issue_states():
     """One call, not one per issue. Fails loudly: a networking check that skips itself is not a check."""
     proc = subprocess.run(
@@ -145,7 +167,25 @@ def self_test():
                             "fixture", {141: "CLOSED"}):
         print("  MISSED: prose history was treated as an open-work row")
         return False
-    return caught == len(fixtures) + 1 and not link_only_failures
+    # Reverse direction: an OPEN issue with no row must be caught.
+    if missing_open_row_failures("| [#2](https://example.invalid/2) | a | |",
+                                 {1: "OPEN", 2: "OPEN"}):
+        caught += 1
+        print("  caught: open issue with no row")
+    else:
+        print("  MISSED: open issue with no row")
+    # Controls that must NOT fail: a closed issue without a row, and a row head that
+    # carries the issue while its prose mentions another one.
+    if missing_open_row_failures("| [#2](https://example.invalid/2) | a | |",
+                                 {1: "CLOSED", 2: "OPEN"}):
+        print("  MISSED: a closed issue without a row was reported")
+        return False
+    if missing_open_row_failures(
+            "| [#1](https://example.invalid/1) | a | |\n| [#2](https://example.invalid/2) | see #1 | |",
+            {1: "OPEN", 2: "OPEN"}):
+        print("  MISSED: an issue with its own row was reported missing")
+        return False
+    return caught == len(fixtures) + 2 and not link_only_failures
 
 
 def main():
@@ -155,6 +195,11 @@ def main():
         "--check-issue-state", action="store_true",
         help="networked and opt-in: fail when a BACKLOG table row names a closed issue. "
              "Not run in CI, which has no network at this step.",
+    )
+    parser.add_argument(
+        "--check-missing-open", action="store_true",
+        help="networked and opt-in: fail when an OPEN issue heads no BACKLOG table row. "
+             "The reverse of --check-issue-state; also not run in CI.",
     )
     args = parser.parse_args()
 
@@ -169,10 +214,13 @@ def main():
         if path == INDEX:
             failures += index_pointer_failures(text, path.name)
     failures += referring_files_failure()
-    if args.check_issue_state:
-        failures += issue_state_failures(
-            INDEX.read_text(encoding="utf-8"), INDEX.name, fetch_issue_states()
-        )
+    if args.check_issue_state or args.check_missing_open:
+        states = fetch_issue_states()
+        index_text = INDEX.read_text(encoding="utf-8")
+        if args.check_issue_state:
+            failures += issue_state_failures(index_text, INDEX.name, states)
+        if args.check_missing_open:
+            failures += missing_open_row_failures(index_text, states)
 
     print(f"backlog reference gate: {len(failures)} failure(s)", flush=True)
     for failure in failures:
