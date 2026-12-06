@@ -106,9 +106,17 @@ def _month_start_from_any(value):
 
 
 def _pick_value(row, keys):
+    # The vendor re-cased ``cn_pmi``'s columns at some point (``PMI010000`` became
+    # ``pmi010000``); an exact match silently returns None for every PMI value, so a
+    # case-insensitive second pass keeps both spellings working.
     for key in keys:
         if key in row and row[key] not in (None, ''):
             return row[key]
+    lowered = {str(k).lower(): v for k, v in row.items()}
+    for key in keys:
+        value = lowered.get(str(key).lower())
+        if value not in (None, ''):
+            return value
     return None
 
 
