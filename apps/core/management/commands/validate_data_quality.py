@@ -2897,7 +2897,7 @@ class Command(BaseCommand):
         # looks at the snapshot DATE -- a row that arrives with NULL yields passes it.
         # MacroSnapshot is already a module-level import; re-importing it here would make
         # it local to this function and break the method's very first line.
-        from apps.macro.models import macro_column_outage
+        from apps.macro.models import macro_column_outage, macro_month_alignment
         from apps.macro.providers import (
             CRITICAL_MACRO_FIELDS,
             YIELD_TENOR_SPECS,
@@ -2949,6 +2949,69 @@ class Command(BaseCommand):
                 details=(
                     f'{field} is NULL on the {MACRO_OUTAGE_CONSECUTIVE_MONTHS} most recent '
                     f'MacroSnapshot rows (through {newest}){note}.'
+                ),
+            )
+
+        # Lag-0 alignment: the row date names the data month and metadata['month'] /
+        # metadata['field_months'] must say so (the live sync writes both). Before this,
+        # a row silently carried whatever month the provider returned -- 2026-05 shipped
+        # March CPI and nothing recorded it -- and a NULL past its publication lag looked
+        # identical to "not published yet".
+        alignment = macro_month_alignment(
+            queryset.values('date', 'metadata', *MACRO_FIELDS),
+            today=timezone.localdate(),
+        )
+        for day_key, mismatch in alignment.get('month_key_mismatch', {}).items():
+            self._record_date_issue(
+                writer,
+                counters,
+                table_counters,
+                field_counters,
+                issue_type='macro_month_misalignment',
+                severity='critical',
+                table='macro_snapshot',
+                field='metadata.month',
+                trading_date=date.fromisoformat(day_key),
+                details=(
+                    f'month_key_mismatch: MacroSnapshot {day_key} records '
+                    f'metadata.month={mismatch["recorded"]!r}; expected '
+                    f'{mismatch["expected"]} (the row date is the data month).'
+                ),
+            )
+        for row_field_key, mismatch in alignment.get('field_month_mismatch', {}).items():
+            day_key, field = row_field_key.split(':', 1)
+            self._record_date_issue(
+                writer,
+                counters,
+                table_counters,
+                field_counters,
+                issue_type='macro_month_misalignment',
+                severity='critical',
+                table='macro_snapshot',
+                field=field,
+                trading_date=date.fromisoformat(day_key),
+                details=(
+                    f'field_month_mismatch: {field} on MacroSnapshot {day_key} records '
+                    f'field_months={mismatch["recorded"]!r}; expected '
+                    f'{mismatch["expected"]} (the row date is the data month).'
+                ),
+            )
+        for row_field_key, overdue in alignment.get('release_overdue', {}).items():
+            day_key, field = row_field_key.split(':', 1)
+            self._record_date_issue(
+                writer,
+                counters,
+                table_counters,
+                field_counters,
+                issue_type='macro_month_misalignment',
+                severity='critical',
+                table='macro_snapshot',
+                field=field,
+                trading_date=date.fromisoformat(day_key),
+                details=(
+                    f'release_overdue: {field} is NULL on MacroSnapshot {day_key} although '
+                    f'the {overdue["lag_days"]}-day publication lag has passed; the value '
+                    f'is missing, not unpublished.'
                 ),
             )
 

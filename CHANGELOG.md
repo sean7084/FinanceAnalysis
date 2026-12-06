@@ -2,6 +2,10 @@
 
 ### Unreleased
 
+#### Added:
+
+- **A data-quality gate for macro month alignment (#281).** `MacroSnapshot.date` is the month its data belongs to (owner ruling, lag-0), but nothing checked that the row agreed with its values. `macro_month_alignment(rows, today)` is a pure function returning three violation classes: `month_key_mismatch` (no `metadata['month']`, or it disagrees with the row), `field_month_mismatch` (a populated PMI/CPI/PPI column whose `metadata['field_months']` entry is missing or points at another month), and `release_overdue` (a NULL whose publication lag — `date + release_lag_days(field)` — has already passed, which separates "not published yet" from "the value never arrived"). `validate_data_quality` records each as a **critical** `macro_month_misalignment` issue. `macro_column_outage` becomes lag-aware: it judges the newest `consecutive` rows **that are due**, so a current-month row inside its release window cannot establish an outage and a genuinely dark column still reports. Tests use the production shapes that exposed the drift (March values on the May row, September values with no month recorded, the October CPI hole against a December row still inside its lag) plus a fully aligned dataset that must return `{}`; flipping the month comparison makes them red.
+
 #### Fixed:
 
 - **The regime label no longer blanks a whole month when the newest snapshot's macro columns are unpublished (#281).** Once rows are keyed to their data month, the current month's CPI/PPI/PMI are legitimately NULL until their release dates. `regime._published` returned that row anyway, so `pmi_level` was None and `regime_label` answered `unknown` for every session in the month — the regime attribution would silently lose that month, and with it the `pmi_delta_3m` that separates `risk_on` from `risk_off`. It now steps over NULL rows exactly like `_recent` already did, so the release lag is a floor on where the search starts, not a precise row selector. Two tests use the 2026-12 production shape (November holds PMI but not CPI/PPI, December holds neither); removing the walk makes one fail and one error.
