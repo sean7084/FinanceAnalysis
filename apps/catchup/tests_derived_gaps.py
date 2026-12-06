@@ -27,7 +27,7 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
-from apps.analytics.models import TechnicalIndicator
+from apps.analytics.models import SignalEvent, TechnicalIndicator
 from apps.catchup import detectors, registry, repairs, service
 from apps.catchup.detectors import CatchUpContext, calendar_scan_start
 from apps.catchup.models import CatchUpRun
@@ -370,10 +370,43 @@ class StockDerivedSeedMixin:
     def seed_factor_score(self, day, mode=FactorScore.FactorMode.COMPOSITE):
         return FactorScore.objects.create(asset=self.asset, date=day, mode=mode)
 
+    def seed_signal_event(self, day, signal_type='GOLDEN_CROSS'):
+        return SignalEvent.objects.create(
+            asset=self.asset, timestamp=session_key_timestamp(day),
+            signal_type=signal_type,
+        )
+
     def ctx_ending_at(self, as_of):
         """The full window, but the session under test is not the newest open day."""
         return CatchUpContext(as_of=as_of, open_dates=tuple(OPEN_DAYS),
                               window_start=OPEN_DAYS[0])
+
+
+class SignalEventGapTests(StockDerivedSeedMixin, TestCase):
+    """The non-RS signal rows' own newest timestamp, not the dispatcher watermark."""
+
+    def test_a_watermark_level_with_the_calendar_is_empty(self):
+        self.seed_signal_event(AS_OF)
+        self.assertTrue(detectors.detect_signal_event_gap(self.ctx).is_empty)
+
+    def test_a_stale_non_rs_set_reports_exactly_those_dates(self):
+        self.seed_signal_event(OPEN_DAYS[1])
+        gap = detectors.detect_signal_event_gap(self.ctx)
+        self.assertEqual(gap.kind, detectors.KIND_REPLAY)
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[2:]))
+        self.assertEqual(gap.estimated_calls, 0)
+
+    def test_an_empty_table_is_an_empty_gap(self):
+        self.assertTrue(detectors.detect_signal_event_gap(self.ctx).is_empty)
+
+    def test_a_fresh_high_rs_row_does_not_mask_a_stale_non_rs_set(self):
+        # HIGH_RS_SCORE is written by backfill_model_data and belongs to
+        # model_data_rs_score. Without the exclusion this reads the fresh RS row and
+        # reports NO_GAP over a non-RS set that is several sessions stale.
+        self.seed_signal_event(OPEN_DAYS[0])
+        self.seed_signal_event(AS_OF, signal_type='HIGH_RS_SCORE')
+        gap = detectors.detect_signal_event_gap(self.ctx)
+        self.assertEqual(gap.missing_dates, tuple(OPEN_DAYS[1:]))
 
 
 class TechnicalIndicatorGapTests(StockDerivedSeedMixin, TestCase):
