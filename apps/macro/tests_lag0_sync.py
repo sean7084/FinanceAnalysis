@@ -248,3 +248,17 @@ class AkShareFallbackMonthTests(TestCase):
             payload["metadata"]["fallback_month_mismatch"],
             {"target": "202605", "returned": "202603"},
         )
+
+
+class PmiColumnCaseTests(TestCase):
+    @patch("apps.macro.providers._safe_tushare_client")
+    def test_lowercase_pmi_columns_reach_the_payload(self, client_stub):
+        client_stub.return_value = _StubClient(
+            pmi=pd.DataFrame([{"month": "202604", "pmi010000": 50.3, "pmi020100": 50.4}]),
+            expected_month="202604",
+        )
+
+        payload = providers.fetch_macro_snapshot_from_tushare(snapshot_date=date(2026, 4, 15))
+
+        self.assertEqual(payload["pmi_manufacturing"], Decimal("50.3"))
+        self.assertEqual(payload["pmi_non_manufacturing"], Decimal("50.4"))

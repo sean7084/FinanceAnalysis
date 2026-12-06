@@ -16,6 +16,7 @@ from apps.macro.providers import (
     FXCM_USDOLLAR_TUSHARE_CODES,
     MACRO_FIELDS,
     YIELD_TENOR_SPECS,
+    _pick_value,
     _sleep_if_needed,
     build_monthly_yield_points,
     call_tushare_with_retries,
@@ -645,8 +646,8 @@ class Command(BaseCommand):
                     month = _pmi_month(row)
                     if month and start_month <= month <= end_month:
                         maps['pmi'][month] = {
-                            'pmi_manufacturing': _to_decimal(row.get('PMI010000')),
-                            'pmi_non_manufacturing': _to_decimal(row.get('PMI020100')),
+                            'pmi_manufacturing': _to_decimal(_pick_value(row, ['PMI010000'])),
+                            'pmi_non_manufacturing': _to_decimal(_pick_value(row, ['PMI020100'])),
                         }
                         maps['source_months']['pmi'][month] = month
 

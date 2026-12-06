@@ -324,3 +324,22 @@ class OnlyFieldsTests(BackfillSafetyTestBase):
 
         self.assertIn('not_a_column', str(raised.exception))
         self.assertFalse(MacroSnapshot.objects.exists())
+
+
+@override_settings(TUSHARE_TOKEN="test-token")
+class PmiColumnCaseTests(BackfillSafetyTestBase):
+    def test_lowercase_pmi_columns_are_written(self):
+        """cn_pmi answers with pmi010000/pmi020100; an exact-uppercase lookup blanks them.
+
+        The vendor re-cased the columns, and the blanking is silent: the row is created,
+        the month is correct, and the value is NULL.
+        """
+        self.pro.pmi_rows = [
+            {"month": "202405", "pmi010000": 50.0, "pmi020100": 50.4},
+        ]
+
+        self.run_command()
+
+        row = MacroSnapshot.objects.get(date=date(2024, 5, 1))
+        self.assertEqual(row.pmi_manufacturing, Decimal("50.0"))
+        self.assertEqual(row.pmi_non_manufacturing, Decimal("50.4"))
