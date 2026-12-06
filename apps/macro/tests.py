@@ -128,7 +128,9 @@ class Phase12MacroTests(TestCase):
         self.assertEqual(response.data['macro_phase'], MarketContext.MacroPhase.RECOVERY)
 
     @patch('apps.macro.tasks.refresh_current_market_context.delay')
-    def test_sync_macro_data_monthly_writes_month_start_row_from_asof_payload(self, mock_refresh_delay):
+    def test_sync_macro_data_monthly_uses_payload_date_as_row_month(self, mock_refresh_delay):
+        # The payload date names the data month (lag-0); the row must land on that month,
+        # not on a month inferred from the wall clock, and metadata must state the same month.
         result = sync_macro_data_monthly(payload={
             'date': '2026-05-05',
             'fxcm_usdollar': Decimal('101.0'),
@@ -148,6 +150,7 @@ class Phase12MacroTests(TestCase):
         })
 
         snapshot = MacroSnapshot.objects.get(date=date(2026, 5, 1))
+        self.assertEqual(snapshot.metadata['month'], '202605')
         self.assertEqual(snapshot.cn6m_yield, Decimal('2.10'))
         self.assertEqual(snapshot.cn1y_yield, Decimal('2.20'))
         self.assertEqual(snapshot.cn3y_yield, Decimal('2.30'))
@@ -281,18 +284,24 @@ class MacroProviderAndBackfillTests(TestCase):
     def test_fetch_macro_snapshot_from_tushare_reads_uppercase_pmi_month(self, mock_client, _mock_sleep):
         class StubClient:
             def cn_cpi(self, **kwargs):
+                assert kwargs['m'] == '202604'
                 return pd.DataFrame([
                     {'month': '202604', 'nt_yoy': 0.8},
                 ])
 
             def cn_ppi(self, **kwargs):
+                assert kwargs['m'] == '202604'
                 return pd.DataFrame([
                     {'month': '202604', 'ppi_yoy': -1.1},
                 ])
 
             def cn_pmi(self, **kwargs):
+                assert kwargs['m'] == '202604'
                 return pd.DataFrame([
-                    {'MONTH': '202603', 'CREATE_TIME': '2026-04-15 13:31:13', 'PMI010000': 50.4, 'PMI020100': 50.1},
+                    # MONTH is the data month; CREATE_TIME is only the publication stamp.
+                    # Reading CREATE_TIME instead of MONTH would land on 202605 and the
+                    # value would then be dropped as a month mismatch.
+                    {'MONTH': '202604', 'CREATE_TIME': '2026-05-15 13:31:13', 'PMI010000': 50.4, 'PMI020100': 50.1},
                 ])
 
             def yc_cb(self, curve_term, **kwargs):
@@ -307,25 +316,37 @@ class MacroProviderAndBackfillTests(TestCase):
 
         payload = providers.fetch_macro_snapshot_from_tushare(snapshot_date=timezone.datetime(2026, 4, 1).date())
 
-        self.assertEqual(payload['date'], timezone.datetime(2026, 3, 1).date())
+        # The old expectation pinned date == 2026-03-01, i.e. the month TuShare last
+        # published, which was exactly the lag being fixed. The row month is now the
+        # requested month and the providers may not overwrite it.
+        self.assertEqual(payload['date'], timezone.datetime(2026, 4, 1).date())
         self.assertEqual(payload['pmi_manufacturing'], Decimal('50.4'))
         self.assertEqual(payload['pmi_non_manufacturing'], Decimal('50.1'))
+        self.assertEqual(payload['metadata']['field_months'], {
+            'cpi_yoy': '202604',
+            'ppi_yoy': '202604',
+            'pmi_manufacturing': '202604',
+            'pmi_non_manufacturing': '202604',
+        })
 
     @patch('apps.macro.providers._sleep_if_needed')
     @patch('apps.macro.providers._safe_tushare_client')
     def test_fetch_macro_snapshot_from_tushare_reads_bid_ask_fx_quotes(self, mock_client, _mock_sleep):
         class StubClient:
             def cn_cpi(self, **kwargs):
+                assert kwargs['m'] == '202604'
                 return pd.DataFrame([
                     {'month': '202604', 'nt_yoy': 0.8},
                 ])
 
             def cn_ppi(self, **kwargs):
+                assert kwargs['m'] == '202604'
                 return pd.DataFrame([
                     {'month': '202604', 'ppi_yoy': -1.1},
                 ])
 
             def cn_pmi(self, **kwargs):
+                assert kwargs['m'] == '202604'
                 return pd.DataFrame([
                     {'month': '202604', 'PMI010000': 50.2, 'PMI020100': 51.0},
                 ])
@@ -368,16 +389,19 @@ class MacroProviderAndBackfillTests(TestCase):
     ):
         class StubClient:
             def cn_cpi(self, **kwargs):
+                assert kwargs['m'] == '202604'
                 return pd.DataFrame([
                     {'month': '202604', 'nt_yoy': 0.8},
                 ])
 
             def cn_ppi(self, **kwargs):
+                assert kwargs['m'] == '202604'
                 return pd.DataFrame([
                     {'month': '202604', 'ppi_yoy': -1.1},
                 ])
 
             def cn_pmi(self, **kwargs):
+                assert kwargs['m'] == '202604'
                 return pd.DataFrame([
                     {'month': '202604', 'PMI010000': 50.2, 'PMI020100': 51.0},
                 ])
@@ -469,16 +493,19 @@ class MacroProviderAndBackfillTests(TestCase):
     def test_fetch_macro_snapshot_from_tushare_uses_legacy_fxcm_usdollar_code_for_older_history(self, mock_client, _mock_sleep):
         class StubClient:
             def cn_cpi(self, **kwargs):
+                assert kwargs['m'] == '201101'
                 return pd.DataFrame([
                     {'month': '201101', 'nt_yoy': 5.1},
                 ])
 
             def cn_ppi(self, **kwargs):
+                assert kwargs['m'] == '201101'
                 return pd.DataFrame([
                     {'month': '201101', 'ppi_yoy': 6.8},
                 ])
 
             def cn_pmi(self, **kwargs):
+                assert kwargs['m'] == '201101'
                 return pd.DataFrame([
                     {'month': '201101', 'PMI010000': 52.1, 'PMI020100': None},
                 ])
@@ -554,13 +581,18 @@ class MacroProviderAndBackfillTests(TestCase):
         # The yield band now reaches a real provider; without this the test would need network.
         mock_chinabond.return_value = pd.DataFrame([])
         class StubPro:
+            # The backfill command stays range-based (limit=5000, months filtered by the
+            # command); it must not be switched to the live sync's m=<target month> call.
             def cn_cpi(self, **kwargs):
+                assert kwargs.get('m') is None and kwargs['limit'] == 5000
                 return pd.DataFrame([])
 
             def cn_ppi(self, **kwargs):
+                assert kwargs.get('m') is None and kwargs['limit'] == 5000
                 return pd.DataFrame([])
 
             def cn_pmi(self, **kwargs):
+                assert kwargs.get('m') is None and kwargs['limit'] == 5000
                 return pd.DataFrame([
                     {'MONTH': '202603', 'CREATE_TIME': '2026-04-15 13:31:13', 'PMI010000': 50.4, 'PMI020100': 50.1},
                     {'MONTH': '202602', 'CREATE_TIME': '2026-04-15 13:31:13', 'PMI010000': 49.0, 'PMI020100': 49.5},
@@ -618,17 +650,21 @@ class MacroProviderAndBackfillTests(TestCase):
         mock_refresh,
     ):
         class StubPro:
+            # Same contract as above: the backfill path uses limit=5000, never m=.
             def cn_cpi(self, **kwargs):
+                assert kwargs.get('m') is None and kwargs['limit'] == 5000
                 return pd.DataFrame([
                     {'month': '202401', 'nt_yoy': 0.8},
                 ])
 
             def cn_ppi(self, **kwargs):
+                assert kwargs.get('m') is None and kwargs['limit'] == 5000
                 return pd.DataFrame([
                     {'month': '202401', 'ppi_yoy': -1.1},
                 ])
 
             def cn_pmi(self, **kwargs):
+                assert kwargs.get('m') is None and kwargs['limit'] == 5000
                 return pd.DataFrame([
                     {'month': '202401', 'PMI010000': 50.2, 'PMI020100': 50.7},
                 ])
