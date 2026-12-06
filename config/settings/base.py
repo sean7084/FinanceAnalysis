@@ -394,16 +394,29 @@ MACRO_SYNC_PROVIDER_SLEEP_SECONDS = env.float('MACRO_SYNC_PROVIDER_SLEEP_SECONDS
 #: daily; ChinaBond yield curves are readable the next business day. The gate lags each
 #: series by its own value; a field missing here falls back to the old 35-day constant.
 MACRO_PUBLICATION_LAG_DAYS_FALLBACK = env.int('MACRO_PUBLICATION_LAG_DAYS_FALLBACK', default=35)
+#: Days after a row's own month start before a missing value counts as overdue. Since rows
+#: were re-keyed to their **data month** (issue #281), these must be counted from that month's
+#: first day, not from the publication month's: CPI/PPI for month M publish around the 9th of
+#: M+1 (~39 days), and PMI for month M publishes on M's last day or M+1's first (~31). The
+#: bounds are observation-anchored, not invented: on 2026-12-06 the 202610 CPI was published
+#: (so L <= 39) while 202611 was not yet (so L > 35), and 202611 PMI was published while 202612
+#: was not. cn_pmi no longer returns CREATE_TIME, so the publication calendar is the available
+#: measurement; the release_overdue gate is what will catch a drift in it.
 MACRO_RELEASE_LAG_DAYS = env.json('MACRO_RELEASE_LAG_DAYS', default={
-    'pmi_manufacturing': 1,
-    'pmi_non_manufacturing': 1,
-    'cpi_yoy': 9,
-    'ppi_yoy': 9,
+    'pmi_manufacturing': 31,
+    'pmi_non_manufacturing': 31,
+    'cpi_yoy': 39,
+    'ppi_yoy': 39,
     'fxcm_usdollar': 1,
     'cny_usd': 1,
     'cn10y_yield': 2,
     'cn3y_yield': 2,
 })
+#: The first row written under the lag-0 convention. ``macro_month_alignment`` judges only
+#: rows from this date: everything earlier was written under the old wall-clock convention
+#: (and back to 2010 by other paths), so applying the invariant there reports history, not
+#: drift. Normalisation started with 2026-04, which is what this date names.
+MACRO_ALIGNMENT_START = env('MACRO_ALIGNMENT_START', default='2026-04-01')
 MACRO_YIELD_BACKFILL_WINDOW_MONTHS = env.int('MACRO_YIELD_BACKFILL_WINDOW_MONTHS', default=36)
 MACRO_YIELD_BACKFILL_MAX_RETRIES = env.int('MACRO_YIELD_BACKFILL_MAX_RETRIES', default=3)
 MACRO_YIELD_BACKFILL_RETRY_SLEEP_SECONDS = env.float('MACRO_YIELD_BACKFILL_RETRY_SLEEP_SECONDS', default=65.0)

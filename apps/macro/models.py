@@ -102,7 +102,7 @@ def macro_freshness(as_of=None, *, max_age_days: int = 45) -> dict:
     }
 
 
-def macro_month_alignment(rows, *, today):
+def macro_month_alignment(rows, *, today, start=None):
     """Rows whose recorded data month disagrees with the row, or whose values are overdue.
 
     Owner ruling: ``MacroSnapshot.date`` is the month the data belongs to (lag-0); the
@@ -127,6 +127,10 @@ def macro_month_alignment(rows, *, today):
     Pure function: ``rows`` are dicts of ``date``, the macro value fields and
     ``metadata``; the function sorts them itself. Returns ``{}`` when all three checks
     are clean.
+
+    ``start`` scopes the check to the lag-0 era: rows before it were written under the
+    old convention (and back to 2010 by other paths), so judging them by this invariant
+    would report hundreds of historical rows instead of the drift that matters.
     """
     from apps.macro.providers import CRITICAL_MACRO_FIELDS, MACRO_FIELDS
 
@@ -138,6 +142,8 @@ def macro_month_alignment(rows, *, today):
     release_overdue = {}
     for row in sorted(rows, key=lambda item: item['date']):
         day = row['date']
+        if start is not None and day < start:
+            continue
         metadata = row.get('metadata') or {}
         expected_month = day.strftime('%Y%m')
         recorded_month = metadata.get('month')

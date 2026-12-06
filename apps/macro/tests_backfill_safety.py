@@ -326,6 +326,40 @@ class OnlyFieldsTests(BackfillSafetyTestBase):
         self.assertFalse(MacroSnapshot.objects.exists())
 
 
+@override_settings(TUSHARE_TOKEN='test-token')
+class MetadataProvenanceTests(BackfillSafetyTestBase):
+    def test_the_write_stamps_field_months_for_proven_columns(self):
+        """The row records which month each value came from, not only its own month."""
+        self.pro.cpi_rows = [{'month': '202405', 'nt_yoy': 0.8}]
+        self.pro.ppi_rows = [{'month': '202405', 'ppi_yoy': -1.1}]
+        self.pro.pmi_rows = [{'month': '202405', 'pmi010000': 50.2, 'pmi020100': 50.7}]
+
+        self.run_command()
+
+        row = MacroSnapshot.objects.get(date=date(2024, 5, 1))
+        self.assertEqual(row.metadata['month'], '202405')
+        self.assertEqual(row.metadata['field_months'], {
+            'cpi_yoy': '202405',
+            'ppi_yoy': '202405',
+            'pmi_manufacturing': '202405',
+            'pmi_non_manufacturing': '202405',
+        })
+
+    def test_a_column_the_run_cannot_prove_loses_its_field_month_entry(self):
+        self.pro.cpi_rows = [{'month': '202405', 'nt_yoy': 0.8}]
+        MacroSnapshot.objects.create(
+            date=date(2024, 5, 1),
+            cpi_yoy=Decimal('9.9'),
+            ppi_yoy=Decimal('2.2'),
+            metadata={'field_months': {'cpi_yoy': '202405', 'ppi_yoy': '202404'}},
+        )
+
+        self.run_command()
+
+        row = MacroSnapshot.objects.get(date=date(2024, 5, 1))
+        self.assertEqual(row.metadata['field_months'], {'cpi_yoy': '202405'})
+
+
 @override_settings(TUSHARE_TOKEN="test-token")
 class PmiColumnCaseTests(BackfillSafetyTestBase):
     def test_lowercase_pmi_columns_are_written(self):

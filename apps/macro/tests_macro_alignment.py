@@ -167,3 +167,34 @@ class MacroColumnOutageDueWindowTests(TestCase):
             MacroSnapshot.objects.create(date=day, cpi_yoy=None)
         self.assertEqual(
             macro_column_outage(['cpi_yoy'], consecutive=3, as_of=date(2026, 12, 8)), {})
+
+
+class ReleaseLagDefaultsTests(SimpleTestCase):
+    """The default lags are counted from the data month's start (issue #281)."""
+
+    def test_defaults_match_the_publication_calendar(self):
+        from apps.macro.models import release_lag_days
+
+        self.assertEqual(release_lag_days('cpi_yoy'), 39)
+        self.assertEqual(release_lag_days('ppi_yoy'), 39)
+        self.assertEqual(release_lag_days('pmi_manufacturing'), 31)
+        self.assertEqual(release_lag_days('pmi_non_manufacturing'), 31)
+        # Yields and FX are intra-month series and keep their own short lags.
+        self.assertEqual(release_lag_days('cn10y_yield'), 2)
+        self.assertEqual(release_lag_days('fxcm_usdollar'), 1)
+
+
+class AlignmentScopeTests(SimpleTestCase):
+    """Rows before ``start`` predate the convention and are not judged by it."""
+
+    def test_rows_before_start_are_skipped(self):
+        rows = [_row(date(2026, 3, 1), pmi_manufacturing=50.0)]
+        self.assertEqual(
+            macro_month_alignment(rows, today=date(2026, 6, 1), start=date(2026, 4, 1)), {})
+
+    def test_the_same_row_without_start_is_reported(self):
+        # Positive control: the row is genuinely misaligned, so the scope is what hides it.
+        rows = [_row(date(2026, 3, 1), pmi_manufacturing=50.0)]
+        self.assertIn(
+            'month_key_mismatch',
+            macro_month_alignment(rows, today=date(2026, 6, 1)))

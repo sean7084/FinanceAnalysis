@@ -8493,6 +8493,12 @@ class MacroRegimeGateTests(TestCase):
         self.assertAlmostEqual(gate['scale'], 1.0, places=6)
         self.assertEqual(gate['as_of'], '2020-08-01')
 
+    # Pins the mechanism with the pre-lag-0 lags; the defaults are calibrated separately.
+    @override_settings(MACRO_RELEASE_LAG_DAYS={
+        'pmi_manufacturing': 1, 'pmi_non_manufacturing': 1,
+        'cpi_yoy': 9, 'ppi_yoy': 9, 'fxcm_usdollar': 1, 'cny_usd': 1,
+        'cn10y_yield': 2, 'cn3y_yield': 2,
+    })
     def test_the_publication_lag_is_respected(self):
         # PMI is published with a one-day lag, so the 2020-08-01 reading is usable on 08-03.
         early = backtest_engine.macro_risk_gate(

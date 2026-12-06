@@ -2957,9 +2957,15 @@ class Command(BaseCommand):
         # a row silently carried whatever month the provider returned -- 2026-05 shipped
         # March CPI and nothing recorded it -- and a NULL past its publication lag looked
         # identical to "not published yet".
+        alignment_start_raw = getattr(settings, 'MACRO_ALIGNMENT_START', None)
+        alignment_start = (
+            date.fromisoformat(alignment_start_raw)
+            if isinstance(alignment_start_raw, str) and alignment_start_raw else None
+        )
         alignment = macro_month_alignment(
             queryset.values('date', 'metadata', *MACRO_FIELDS),
             today=timezone.localdate(),
+            start=alignment_start,
         )
         for day_key, mismatch in alignment.get('month_key_mismatch', {}).items():
             self._record_date_issue(
