@@ -280,6 +280,20 @@ def replay_model_data(ctx, gap, budget):
     return _ok(summary or 'model data rebuilt', dates=gap.missing_dates)
 
 
+def replay_signal_events(ctx, gap, budget):
+    """Non-RS ``SignalEvent`` rows are owned by ``backfill_signal_events``.
+
+    ``backfill_model_data`` writes only ``HIGH_RS_SCORE``; routing these dates through it
+    would leave every other signal type untouched.
+    """
+    summary = _run('backfill_signal_events',
+                   start_date=gap.missing_dates[0].isoformat(),
+                   end_date=gap.missing_dates[-1].isoformat(),
+                   checkpoint_file=_checkpoint_path(ctx, 'se'),
+                   resume_from_checkpoint=True)
+    return _ok(summary or 'signal events rebuilt', dates=gap.missing_dates)
+
+
 def replay_factor_scores(ctx, gap, budget):
     """Oldest dates first, bounded by wall clock rather than by quota.
 

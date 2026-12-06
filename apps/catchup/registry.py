@@ -159,6 +159,17 @@ SERIES = (
         beat_task_name=DAILY_DISPATCHER_ENTRY, detector_class='A',
     ),
     SeriesDescriptor(
+        name='signal_events', priority=82, layer=LAYER_DERIVED,
+        depends_on=('ohlcv',),
+        # Data-level like its neighbours: the post-sync chain's dispatcher stays fresh
+        # even when a step never runs. HIGH_RS_SCORE is excluded in the detector; the
+        # repair delegates to the command that owns the other signal types.
+        detector=detectors.detect_signal_event_gap,
+        repair=repairs.replay_signal_events,
+        cost_shape=COST_LOCAL, calls_per_unit=0,
+        beat_task_name=DAILY_DISPATCHER_ENTRY, detector_class='A',
+    ),
+    SeriesDescriptor(
         name='model_data_rs_score', priority=85, layer=LAYER_DERIVED,
         depends_on=('technical_indicators', 'benchmark_index'),
         detector=detectors.detect_rs_score_gap,

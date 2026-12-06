@@ -38,7 +38,7 @@ from django.conf import settings
 from django.db.models import Count, Max
 from django.utils import timezone
 
-from apps.analytics.models import TechnicalIndicator
+from apps.analytics.models import SignalEvent, TechnicalIndicator
 from apps.core.timez import SESSION_TZ
 from apps.etf_rotation.models import ETFDaily, ETFFeatureSnapshot, ETFRotationSignal
 from apps.factors.models import CapitalFlowSnapshot, FactorScore, FundamentalFactorSnapshot
@@ -416,6 +416,27 @@ def detect_rs_score_gap(ctx):
     )
     return _session_watermark_gap('model_data_rs_score', watermark, ctx,
                                   detail=f'RS_SCORE ends {watermark}')
+
+
+def detect_signal_event_gap(ctx):
+    """The newest **non-RS** ``SignalEvent`` row, not the dispatcher watermark.
+
+    ``backfill_model_data`` writes ``HIGH_RS_SCORE`` as a side effect, so the domain's
+    freshness card looked healthy while every other signal type froze. Excluding it is
+    mandatory for the same reason ``technical_indicators`` excludes ``RS_SCORE``: RS
+    rows belong to ``model_data_rs_score``, and a fresh RS row on a stale non-RS set
+    would reproduce the blind spot this series exists to close. The reverse scan uses
+    the ``(signal_type, timestamp)`` index.
+    """
+    watermark = _local_date(
+        SignalEvent.objects
+        .exclude(signal_type='HIGH_RS_SCORE')
+        .order_by('-timestamp')
+        .values_list('timestamp', flat=True)
+        .first()
+    )
+    return _session_watermark_gap('signal_events', watermark, ctx,
+                                  detail=f'non-RS signal events end {watermark}')
 
 
 def detect_factor_score_gap(ctx):
