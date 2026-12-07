@@ -32,7 +32,7 @@ from apps.prediction.tasks_lightgbm import IdentityCalibrator, _create_feature_m
 from . import tasks as backtest_tasks
 from .comparison import _run_trading_dates
 from .serializers import BacktestRunSerializer
-from .models import BacktestRun, BacktestTrade
+from .models import BacktestRun, BacktestTrade, StockCandidateCrossSection
 from apps.core.task_health import get_backtest_run_task_owner_state
 from .tasks import _pick_candidates, _resolve_macro_context_for_date, run_backtest
 
@@ -862,6 +862,13 @@ class Phase15BacktestTests(TestCase):
         self.assertEqual(run.report['model_references'][0]['reference_type'], 'LightGBMModelArtifact')
         self.assertEqual(run.report['model_references'][0]['reference_id'], artifact.id)
         self.assertEqual(run.report['model_references'][0]['horizon_days'], 7)
+        cross_section = StockCandidateCrossSection.objects.filter(run=run).order_by('date').first()
+        self.assertIsNotNone(cross_section)
+        self.assertEqual(cross_section.candidate_count, len(cross_section.rankings))
+        self.assertLessEqual(
+            sum(1 for row in cross_section.rankings if row['candidate_selected']),
+            int(run.parameters.get('top_n', 5)),
+        )
         self.assertEqual(run.report['lightgbm_runtime']['inference_backend'], 'cpu_batched')
         self.assertGreater(run.report['lightgbm_runtime']['prediction_map_calls'], 0)
         self.assertGreater(run.report['lightgbm_runtime']['predicted_asset_count'], 0)
