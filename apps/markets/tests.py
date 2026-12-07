@@ -25,6 +25,7 @@ from apps.analytics.tasks import calculate_indicators_step, calculate_signals_st
 from apps.factors.tasks import calculate_factor_scores_step, sync_capital_flow_step
 from config.celery import app as project_app
 from .tasks import TRADING_CALENDAR_SYNC_LOOKBACK_DAYS, _build_asset_history_signatures, _post_sync_chain, refresh_pit_benchmarks_step, sync_asset_suspensions, sync_benchmark_index_history, sync_daily_a_shares, sync_exchange_trading_calendar, sync_monthly_index_memberships
+from .test_sentinels import remove_st_sentinel
 
 
 class MarketApiPaginationTests(TestCase):
@@ -89,6 +90,9 @@ class MarketAdminAndBackfillTests(TestCase):
             name='Delisted Asset',
             listing_status=Asset.ListingStatus.ACTIVE,
         )
+        # The backfill command enumerates every asset; drop the suite sentinel so
+        # the counts below reflect only this fixture (rehomed to keep ST coverage).
+        remove_st_sentinel(rehome_asset=self.active_asset)
 
     def test_asset_admin_exposes_lifecycle_dates(self):
         self.assertIn('list_date', AssetAdmin.list_display)
