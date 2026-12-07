@@ -297,6 +297,11 @@ MACRO_FIELDS = (
     'cpi_yoy',
     'ppi_yoy',
 )
+#: Fields whose documented history starts later than the snapshot table. ``fxcm_usdollar``
+#: has no integrated source before 2011 — probed 2026-12-08, TuShare and the AkShare
+#: fallback both return nothing for 2010 — so its NULLs there are expected, not gaps.
+#: The per-date warning scan starts at this floor; nothing after it is excused.
+MACRO_FIELD_HISTORY_STARTS = {'fxcm_usdollar': date(2011, 1, 1)}
 EXPECTED_FIELD_NULL_ISSUE_TYPE = 'expected_field_null'
 #: How many of the newest snapshots a column must be NULL on before it is an outage
 #: rather than a per-date gap. Two would trip on one skipped fetch; three is a trend.
@@ -2874,7 +2879,11 @@ class Command(BaseCommand):
             date__lte=end_date,
         ).order_by('date')
         for field in MACRO_FIELDS:
-            missing_dates = list(queryset.filter(**{f'{field}__isnull': True}).values_list('date', flat=True))
+            field_rows = queryset
+            history_start = MACRO_FIELD_HISTORY_STARTS.get(field)
+            if history_start is not None:
+                field_rows = field_rows.filter(date__gte=history_start)
+            missing_dates = list(field_rows.filter(**{f'{field}__isnull': True}).values_list('date', flat=True))
             if not missing_dates:
                 continue
             reason_counters[('macro_snapshot', field, 'field_null', 'warning')] += len(missing_dates)
