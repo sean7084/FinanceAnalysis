@@ -424,11 +424,15 @@ def _exact_window_valid_mask(trade_positions, periods):
     )
 
 
-#: v3 training schema (2026-11-20, campaign A5 / #195). northbound_flow (constant
-#: 0.5 by construction) and yield_curve (yc_cb entitlement lost since 2026-09,
-#: #183) are removed; macro_phase stays — measured non-constant on the training
-#: panel (124 post-2016 rows, 4 phases). The single-asset extractor still produces
-#: the legacy keys so v2 artifacts keep serving until the Wave-5 retrain.
+#: v4 training schema (2026-12-07). A5 (2026-11-20) removed northbound_flow and
+#: yield_curve; northbound_flow stays removed — it is the constant 0.5 by construction,
+#: and its gain was zero because it carries no information. yield_curve is **reinstated**:
+#: A5 removed it because ``yc_cb`` was denied, but #273 restored the curve from its
+#: publisher and the serving fleet's own gain table ranks it #1 on all three horizons
+#: (docs/reports/preregistration/feature-schema-v4-yield-curve-2026-12-07.md). macro_phase
+#: stays — measured non-constant on the training panel (124 post-2016 rows, 4 phases).
+#: The single-asset extractor still produces the legacy keys so pre-A5 artifacts keep
+#: serving until a comparison retrain.
 TRAINING_BASE_FEATURES_V3 = (
     'rsi', 'mom_5d', 'rs_score',
     'rsi_lag_3d', 'rsi_delta_3d', 'mom_5d_delta_3d', 'rs_score_delta_3d',
@@ -438,7 +442,7 @@ TRAINING_BASE_FEATURES_V3 = (
     'relative_volume_5d', 'relative_volume_20d', 'realized_volatility_5d',
     'pe_ttm_percentile', 'pb_percentile', 'roe_trend',
     'main_force_flow', 'margin_flow', 'factor_composite',
-    'macro_phase', 'pmi_manufacturing', 'pmi_non_manufacturing',
+    'macro_phase', 'pmi_manufacturing', 'pmi_non_manufacturing', 'yield_curve',
 )
 INTERACTION_FEATURE_SPECS = (
     ('rsi_x_relative_volume_5d', 'rsi', 'relative_volume_5d'),

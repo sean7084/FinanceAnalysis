@@ -21,6 +21,7 @@ import datetime
 from pathlib import Path
 from apps.markets.benchmarking import PITMembershipCoverageError
 from apps.markets.models import ExchangeTradingCalendar, Market, Asset, IndexMembership, OHLCV
+from apps.markets.test_sentinels import remove_st_sentinel
 from .consumers import ALERTS_GROUP
 from .models import AlertRule, AlertEvent, TechnicalIndicator, SignalEvent
 from .tasks import prewarm_dashboard_stocks_cache
@@ -1273,6 +1274,9 @@ class FanOutNarrowingTests(TestCase):
         cls.dropped = Asset.objects.create(
             market=cls.market, symbol='600002', ts_code='600002.SH', name='Dropped Asset',
         )
+        # The fan-out with no ts_codes enumerates every asset; drop the suite sentinel
+        # so the expected set is exactly this fixture (rolled back with the class).
+        remove_st_sentinel()
 
     def _capture_delays(self, names):
         mocks = {}

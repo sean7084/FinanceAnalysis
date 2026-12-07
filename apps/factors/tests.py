@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 from apps.analytics.models import SignalEvent, TechnicalIndicator
 from apps.markets.benchmarking import PITMembershipCoverageError
 from apps.markets.models import ExchangeTradingCalendar, Market, Asset, IndexMembership, OHLCV
+from apps.markets.test_sentinels import remove_st_sentinel
 from apps.macro.services import apply_macro_context_to_weights
 from apps.prediction.models import ModelVersion, PredictionResult
 from .fundamental_materialization import materialize_fundamental_snapshot_rows
@@ -357,6 +358,9 @@ class FundamentalSnapshotBackfillCommandTests(TestCase):
                 volume=1000000,
                 amount=Decimal('10500000'),
             )
+        # The backfill enumerates every asset; drop the suite sentinel so the
+        # incomplete/complete ordering below sees exactly this fixture.
+        remove_st_sentinel()
 
     @patch('apps.factors.management.commands.backfill_fundamental_snapshots.ts.pro_api')
     def test_backfill_fundamental_snapshots_materializes_daily_pe_pb_and_latest_disclosed_roe(self, mock_pro_api):
