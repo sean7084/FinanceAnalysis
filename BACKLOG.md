@@ -32,7 +32,7 @@ What remains is organised as three milestones. The ordering is a principle, not 
 **fix the measuring instrument before adding signal.** Much of what reads as "no edge" in the ETF
 results is currently indistinguishable from "the instrument cannot resolve the edge".
 
-- **M1 — measurement power** (Phase D): #136, #138, #139, #171, #189, #281
+- **M1 — measurement power** (Phase D): #138, #139
 - **M2 — model quality** (Phase E): #137
 - **M3 — hygiene and micro-tasks**: #160
 - **Owner decisions** — deployment hygiene, not diffs: #150
@@ -46,12 +46,8 @@ Seven PRs came out of executing the milestones: [#163](https://github.com/sean70
 
 | Issue | One line | Gate |
 |---|---|---|
-| [#136](https://github.com/sean7084/FinanceAnalysis/issues/136) | ETF instrument. Computed from the recorded `blocks[]` (36 rows, every reading k=6): median within-start **sd(block Sharpe) = 1.006 → SE = 0.411**, and that is a **lower bound** because the verdict statistic is a median of 6, not a mean. Resolving 0.3 needs 11 blocks, 0.2 needs 25, 0.1 needs 101 — while the panel holds only ~210 rebalance events, so 25 blocks means ~8 rebalances each. The plan's "coarser blocks with 60+ rebalances" moves SE the wrong way | choose (a) accept ~0.8-Sharpe resolution and keep P38 closed by design, (b) **change the statistic** to a panel aggregate with a real standard error — the only option the arithmetic supports, or (c) enlarge the data. Between-start spread (LIGHTGBM 0.465, LSTM 0.632) is a different population, not block noise, so no layout touches it. **blocks #137** |
 | [#138](https://github.com/sean7084/FinanceAnalysis/issues/138) | DQ gate: bulk-read the per-asset phase — [PR #165](https://github.com/sean7084/FinanceAnalysis/pull/165), [PR #169](https://github.com/sean7084/FinanceAnalysis/pull/169) (sizing), the timestamp-column removal, and in-process sub-timers. **4.4× win at 6 months** (149.0 → 34.1 s). Two-year penalty **+10.6 s** (105.05 → 115.67 s), ~12 s of which was one prefetched column no consumer read. Byte-identical everywhere. **The residual IS in the reads** — `per_asset_prefetch` 77.2 / 86.6 s against `per_asset_loop_body` 39.1 / 40.7 s on two adjacent cold passes; the replay that showed bulk reads 6.85 s *cheaper* measured SELECT shapes with no loop, no writer and no link contention around them | gating prefetch off above a session count is what the numbers support, but #165 deleted the per-asset path, so that needs restoring and re-proving, not a flag. Caveat for anyone re-measuring: unchanged phases swing up to 10× between sessions — `universe_and_audit_writes` was 7.4 s in the A/B pair and 77.8–83.5 s here |
-| [#139](https://github.com/sean7084/FinanceAnalysis/issues/139) | Backtest engine: candidate indicator IO — **fixed in [PR #170](https://github.com/sean7084/FinanceAnalysis/pull/170)** (stacked on #167). Run 1468 is **58 sessions** (not 28), 1,805.8 s = 31.1 s/day; a cold candidate day was 20.72 s / **5,490 queries** (2,994 of them `analytics_technicalindicator`). One `ArraySubquery` per read signature now replaces the per-asset reads: **5,490 → 3,001 queries/day**, adjacent cold pairs **-4.21 / -4.63 / -0.69 s**, projected 1,806 → ~1,626 s. Equivalence proven by payload hash (`067fd96138d90882` unchanged; `4ca3472d2df0f4ec` off-vs-on same day) plus **2,495 ordered-id comparisons, 0 mismatches** | the ~99 ms/query the plan inherited was DQ *server-side aggregate* cost, not link latency — these read at ~1.7 ms, which caps any query-count fix. The other ~3,000 queries/day (OHLCV recent-rows, factors, calendar staleness) are untouched and are now the majority; run 1468 also made **0 trades over 58 sessions**, which is #136's question, not an IO one |
-| [#171](https://github.com/sean7084/FinanceAnalysis/issues/171) | `MacroSnapshot` coverage, re-checked 2026-12-07: the 2026-07 row is in (A5 normalisation), yields are continuous from 2010-01 (203 of 204 rows carry `cn10y`; the one NULL is the current month, expected under lag-0) | the only remaining hole is **`fxcm_usdollar` NULL for all 12 months of 2010** — an external-source gap, not a load bug; backfill only from a verifiable source, or record it as unavailable and close |
-| [#189](https://github.com/sean7084/FinanceAnalysis/issues/189) | #136 evidence run (PR-7): the pre-registered 9-cell grid **is not executable as declared** — the LSTM arm's training panel is floored at `ETF_TRAINING_START = 2020-01-02`, so the folds validating in 2016–2019 have empty date ranges and the engine refuses. The first two cells (rule, lgb-veto @2016-01-29) ran and wrote ledger rows | owner decision: declare the LSTM arm unmeasurable under rev2 (6-cell grid), or open a new pre-registration with 2020+ panels for the LSTM arm (not comparable to the 2016-start cells) |
-| [#281](https://github.com/sean7084/FinanceAnalysis/issues/281) | Macro lag-0 alignment: rows keyed to the data month — A1–A7 shipped (#282/#285/#286/#287/#289/#290), the 2026 normalisation executed (203 → 204 rows, 2026-07 added, gate `{}` from 2026-04-01), runbook and record in #291; the `pmi020100` naming is now precise (`Business Activity`, PR #302) after the doc_id=325 correction (PR #299) | close once the owner accepts the correction record; no open work remains |
+| [#139](https://github.com/sean7084/FinanceAnalysis/issues/139) | Backtest engine: candidate indicator IO — **fixed in [PR #170](https://github.com/sean7084/FinanceAnalysis/pull/170)** (stacked on #167). Run 1468 is **58 sessions** (not 28), 1,805.8 s = 31.1 s/day; a cold candidate day was 20.72 s / **5,490 queries** (2,994 of them `analytics_technicalindicator`). One `ArraySubquery` per read signature now replaces the per-asset reads: **5,490 → 3,001 queries/day**, adjacent cold pairs **-4.21 / -4.63 / -0.69 s**, projected 1,806 → ~1,626 s. Equivalence proven by payload hash (`067fd96138d90882` unchanged; `4ca3472d2df0f4ec` off-vs-on same day) plus **2,495 ordered-id comparisons, 0 mismatches** | the ~99 ms/query the plan inherited was DQ *server-side aggregate* cost, not link latency — these read at ~1.7 ms, which caps any query-count fix. The other ~3,000 queries/day (OHLCV recent-rows, factors, calendar staleness) are untouched and are now the majority; run 1468 also made **0 trades over 58 sessions**, which was the instrument's question (adjudicated in the rev3 grid), not an IO one |
 
 #138 and #139 look like the same trap — per-asset fetches, one round trip at a time — but they
 are not the same size of problem, and the shared number that made them look alike turned out to
@@ -74,9 +70,11 @@ at every window, not a timing.
 
 | Issue | One line | Gate |
 |---|---|---|
-| [#137](https://github.com/sean7084/FinanceAnalysis/issues/137) | ETF ML rematch + RULE-default re-arbitration under the new instrument | `blocked`, by #136 |
+| [#137](https://github.com/sean7084/FinanceAnalysis/issues/137) | ETF ML rematch + RULE-default re-arbitration under the new instrument | unblocked: the rev3 grid adjudicated **REJECT** (no arm clears; `docs/reports/sensitivity/etf-grid-rev3-verdict-2026-12-08.md`), so a plain re-run buys nothing — a new arm design or independent signal evidence plus a new pre-registration is needed first |
+| — (owner decision) | **Stock v4 retrain activation**: the same-window v4 run improves every horizon on its own holdout but is **not comparable** to the serving fleet (holdout shifted by ~one horizon; ST-era universe changes samples −12%); the three next designs are in `docs/reports/stock/retrain-v4-adjudication-2026-12-08.md` | choose a same-day registered A/B, a forward experiment with rollback, or no switch |
+| — (known gap) | **Candidate cross-section coverage**: the two remaining candidate paths (LSTM inline, BOTTOM_CANDIDATE) do not write the per-day cross-section yet, so their rejected candidates stay untraceable | extend the writer when a run actually uses those paths |
 
-The purged holdout exists and **has been run** (fleet `lgb-*-2026-11-09`: 30d rank_ic 0.0559 / t 3.96, 7d t 1.97, 3d t 0.36), and reaches the artifact metrics; `holdout_start`/`purge_sessions` now surface on `ModelVersion.metrics` and the audit is published (`docs/reports/stock/feature-audit-2026-12.md`). #137 must not run before #136's evidence run (#189) resolves the grid blocker — a rematch on the current layout re-measures the harness, not the strategy.
+The purged holdout exists and **has been run** (fleet `lgb-*-2026-11-09`: 30d rank_ic 0.0559 / t 3.96, 7d t 1.97, 3d t 0.36), and reaches the artifact metrics; `holdout_start`/`purge_sessions` now surface on `ModelVersion.metrics` and the audit is published (`docs/reports/stock/feature-audit-2026-12.md`). The ETF instrument question is adjudicated and closed; the stock model comparison question is now the live one (see the two follow-up rows above).
 
 ## M3 — hygiene and micro-tasks
 
@@ -86,13 +84,12 @@ The purged holdout exists and **has been run** (fleet `lgb-*-2026-11-09`: 30d ra
 
 ## From the backfill page (PR-4) — filed 2026-12-06
 
-Two follow-ups from the `/backfill` work. Neither is a code-only change that can
-land without a decision or a measurement of its own; filed as issues now that the
-reasoning is stable.
+One follow-up remains from the `/backfill` work (the date-leading OHLCV index was
+measured and applied on 2026-12-08). It is not a code-only change that can land
+without a decision of its own.
 
 | Item | Why it matters | What it needs |
 |---|---|---|
-| [#293](https://github.com/sean7084/FinanceAnalysis/issues/293) — `CREATE INDEX CONCURRENTLY` on `markets_ohlcv(date)` | `GET /catchup/runs/gaps/` (and the freshness report's OHLCV probe) aggregates a 60-session window by `date`, and the only index is the `(asset, date)` uniqueness pair — the `date`-leading scan is why the survey carries a 60 s cache and the freshness report a 900 s one | **Measured** (`docs/reports/ohlcv-date-index-measurement-2026-12-07.md`, PR #307): production 382.9 / 500.7 ms; full-table replica with the index builds in 4.66 s / 75 MB and cuts the two queries to 105.7 ms / 0.032 ms, at +19.7% on a 200k-row insert (~+7 ms/day). The index meets the bar; the production `CONCURRENTLY` DDL awaits owner approval, shape recorded in the report |
 | [#294](https://github.com/sean7084/FinanceAnalysis/issues/294) — API authentication for the catch-up trigger | `POST /api/v1/catchup/runs/trigger/` is unauthenticated like the rest of the API. The server-side clamp (200 calls / 900 s), the 409 while a pass runs and the 6/hour throttle bound the damage, but an anonymous caller can still spend up to six runs × the per-run call budget of TuShare quota per hour | A project-wide authentication decision, not a one-route patch. Once one exists, the trigger is the first route that has to require it |
 
 ## Owner decisions — deployment hygiene
@@ -144,7 +141,7 @@ because none is actionable as written; the reasoning that made it a deferral is 
   | Out-of-sample win rate | 50.56% | > 55% |
   | In/out-of-sample alpha gap | ~44% | < 20% |
 
-- **Re-runs awaiting an instrument**: the `no_flow` feature-set panel batch, the dedup-off rerun of rows 354 and 356–361, and the Kelly floor sweep — all three gated on #136, with their evidence in §C and §D of the archive.
+- **Re-runs awaiting a signal**: the `no_flow` feature-set panel batch, the dedup-off rerun of rows 354 and 356–361, and the Kelly floor sweep — all three gated on an arm clearing the pre-registered criteria first (the rev3 grid adjudicated REJECT; see `docs/reports/sensitivity/etf-grid-rev3-verdict-2026-12-08.md`), with their evidence in §C and §D of the archive.
 
 ---
 
