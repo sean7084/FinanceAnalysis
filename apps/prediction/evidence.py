@@ -26,12 +26,15 @@ def stock_evidence_path() -> str:
 
 
 def record_stock_measurement(*, context: dict, results: dict, verdict: str = '',
-                             preregistration: str = '') -> dict:
+                             preregistration: str = '', supersedes: str = '') -> dict:
     """Append one stock measurement and return the record (including its id).
 
     ``preregistration`` is the prereg file digest when the run had one; an
     unregistered run is still recorded with an empty value, because hiding it
-    would defeat the ledger's purpose.
+    would defeat the ledger's purpose. ``supersedes`` names the id of an earlier
+    row this one corrects (for example a row whose verdict was not computed at
+    write time) — the ledger is append-only, so a correction is a new row, never
+    an edit.
     """
     created_at = datetime.now(timezone.utc).isoformat()
     record = {
@@ -42,6 +45,8 @@ def record_stock_measurement(*, context: dict, results: dict, verdict: str = '',
         'verdict': str(verdict or ''),
         'preregistration': str(preregistration or ''),
     }
+    if supersedes:
+        record['supersedes'] = str(supersedes)
     path = stock_evidence_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'a', encoding='utf-8') as handle:
