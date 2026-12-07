@@ -1,8 +1,10 @@
+import hashlib
 import json
 import os
 import pickle
 import re
 import resource
+import subprocess
 import time
 from bisect import bisect_left
 from collections import OrderedDict
@@ -135,6 +137,51 @@ def _build_lightgbm_model_version(horizon_days, training_end, version_tag=''):
     if not normalized_tag:
         return base_version
     return f'{base_version}-{normalized_tag}'
+
+
+#: Identity of the stock direction label (UP >= +2%, DOWN <= -2%, else FLAT) defined in
+#: ``_label_records_for_training``. Travels in artifact metadata so a metric can be
+#: attributed to the label set that produced it; bump when the thresholds change.
+LABEL_DEFINITION_VERSION = 'stock-direction-up2-down2-v1'
+
+
+def _code_version_info():
+    """Resolved git HEAD of the running checkout; nulls when it cannot be read.
+
+    Never invented — a deployment without ``.git`` (a container) must record nulls so a
+    reader can tell "built from an unknown commit" apart from a real hash.
+    """
+    commit = ''
+    try:
+        result = subprocess.run(
+            ['git', 'rev-parse', 'HEAD'],
+            cwd=str(settings.BASE_DIR), capture_output=True, text=True, timeout=5,
+        )
+        if result.returncode == 0:
+            commit = result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        commit = ''
+    return {'code_version': commit[:12] or None, 'git_commit': commit or None}
+
+
+def _feature_schema_version(feature_names):
+    """Short stable hash of the ordered feature list, so schema drift is visible."""
+    return hashlib.sha1('|'.join(feature_names).encode('utf-8')).hexdigest()[:12]
+
+
+def _model_provenance(training_start, training_end, feature_names):
+    """The #145 provenance block recorded on artifacts, ModelVersions and backtest runs.
+
+    ``data_snapshot_version`` names the training window (the as-of of the panel);
+    ``schema_version`` hashes the exact ordered feature list, so two artifacts trained on
+    different windows or feature sets are distinguishable from their rows alone.
+    """
+    return {
+        'label_definition': LABEL_DEFINITION_VERSION,
+        'data_snapshot_version': f'{training_start.isoformat()}..{training_end.isoformat()}',
+        **_code_version_info(),
+        'schema_version': _feature_schema_version(list(feature_names)),
+    }
 
 
 def _save_model_artifacts(model_dict, horizon_days, version, extra_metadata=None):
@@ -2455,6 +2502,7 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
             )[:10]
 
             model_version = _build_lightgbm_model_version(horizon, training_end, normalized_version_tag)
+            provenance = _model_provenance(training_start, training_end, selected_feature_names)
             artifact_metadata = {
                 'engineered_feature_version': 'v3',
                 'calibration_method': calibration_method,
@@ -2474,6 +2522,7 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
                 'pit_benchmark_code': pit_benchmark_code_for(pit_index_codes, policy=universe_policy),
                 'version_tag': normalized_version_tag,
                 'lgb_params': dict(lgb_params),
+                **provenance,
             }
             artifacts = {
                 'model': model,
@@ -2496,6 +2545,7 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
                     'holdout_start': (holdout_start.isoformat()
                                       if holdout_start is not None else None),
                     'purge_sessions': horizon,
+                    **provenance,
                 },
             )
 
