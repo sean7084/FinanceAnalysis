@@ -71,10 +71,11 @@ There is no flip whose inputs differ in a field that the normalisation did not t
 
 ## Observations for the owner
 
-- **`pmi_non_manufacturing` is read from `pmi020100`**, which is a manufacturing sub-index; the
-  series the vendor labels non-manufacturing is `pmi030000` (202609–202611: 49.5 / 49.7 / 50.0).
-  The database has used `pmi020100` historically (202603 stores 50.1 = `pmi020100`), so the
-  normalisation preserved continuity rather than silently changing the series' meaning. Whether to
-  switch is a semantic decision, not a bug fix.
+- **`pmi_non_manufacturing` is read from `pmi020100`**, which the vendor's field list
+  (TuShare `cn_pmi`, doc_id=325) defines as **非制造业PMI:商务活动**. The mapping is correct; the
+  column's name is what is imprecise. `pmi030000` is the composite output index (中国综合PMI:
+  产出指数), not the non-manufacturing series. The database has used `pmi020100` historically
+  (202603 stores 50.1 = `pmi020100`), so the normalisation preserved continuity. See the correction
+  record in `docs/reports/stock/feature-audit-2026-12.md`.
 - The `release_overdue` gate is now clean on the live table: genuinely unpublished months (2026-11
   CPI/PPI, 2026-12 GDP-side series) are inside the newly calibrated 39/31-day windows.

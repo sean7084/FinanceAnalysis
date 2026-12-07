@@ -54,12 +54,30 @@ training and serving around them.
 - `yield_curve` is the **most important feature on every horizon** and v3 removes it. The removal
   rationale — "cannot be computed live" — was falsified by #273 (the ChinaBond source was restored).
   Nothing found here argues for removing it; whether to keep it is the owner's ruling.
-- `pmi_non_manufacturing` is the **#2 feature on every horizon**, and it is read from `pmi020100`,
-  a manufacturing sub-index; the vendor's non-manufacturing PMI is `pmi030000`. Before a retrain,
-  this should be ruled on, because it is not a peripheral column.
+- `pmi_non_manufacturing` is the **#2 feature on every horizon**. Its values come from `pmi020100`,
+  which the vendor's own field list defines as **非制造业PMI:商务活动** ("non-manufacturing PMI:
+  business activity"). The mapping is therefore **correct**; what is imprecise is the column's name.
 - The seven dead columns should be **fixed or dropped before** any comparison retrain, and either
   way the schema change needs the pre-registration that the campaign already requires. Dropping
   them is not the same as the A5 removals: those had reasons; these have a bug nobody has diagnosed.
+
+## Correction record (2026-12-07)
+
+An earlier revision of this report claimed that `pmi020100` was "a manufacturing sub-index" and
+that the vendor's non-manufacturing PMI was `pmi030000`. That is wrong. The official field list
+(TuShare `cn_pmi`, doc_id=325, read 2026-12-07) defines:
+
+| Field | Meaning |
+| :--- | :--- |
+| `pmi010000` | 制造业PMI |
+| `pmi020100` | **非制造业PMI:商务活动** |
+| `pmi020200` | 非制造业PMI:新订单指数 |
+| `pmi030000` | **中国综合PMI:产出指数** |
+
+So `pmi020100` is the non-manufacturing business-activity index — the series the column has always
+held — and `pmi030000` is the composite output index, not the non-manufacturing one. The mapping is
+correct; only the name should be made precise. The erroneous claim is quoted here rather than
+silently removed so that any conclusion built on it can be re-checked.
 
 ## Reproduction
 
