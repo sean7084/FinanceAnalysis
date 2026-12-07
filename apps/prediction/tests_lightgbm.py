@@ -15,6 +15,7 @@ from apps.markets.models import Asset, ExchangeTradingCalendar, IndexMembership,
 from .models_lightgbm import LightGBMModelArtifact, LightGBMPrediction, EnsembleWeightSnapshot, FeatureImportanceSnapshot
 from .models import ModelVersion
 from .tasks_lightgbm import (
+    LABEL_DEFINITION_VERSION,
     MISSING_VALUE_STRATEGY_LEGACY,
     MISSING_VALUE_STRATEGY_NATIVE_NAN,
     _build_lightgbm_model_version,
@@ -769,6 +770,14 @@ class LightGBMPredictionTests(TestCase):
         self.assertEqual(artifact.metadata['lgb_params']['lambda_l1'], 1.0)
         self.assertEqual(artifact.metadata['lgb_params']['lambda_l2'], 1.0)
         self.assertEqual(artifact.metadata['lgb_params']['feature_fraction'], 0.6)
+        self.assertEqual(artifact.metadata['label_definition'], LABEL_DEFINITION_VERSION)
+        self.assertEqual(
+            artifact.metadata['data_snapshot_version'],
+            f'{(d - timezone.timedelta(days=10)).isoformat()}..{d.isoformat()}',
+        )
+        self.assertRegex(artifact.metadata['schema_version'], r'^[0-9a-f]{12}$')
+        self.assertIn('git_commit', artifact.metadata)
+        self.assertIn('code_version', artifact.metadata)
         self.assertTrue(any(name.endswith('_x_macro_phase') for name in artifact.feature_names))
         self.assertTrue(FeatureImportanceSnapshot.objects.filter(model_artifact=artifact).exists())
         self.assertTrue(ModelVersion.objects.filter(model_type=ModelVersion.ModelType.LIGHTGBM, version=artifact.version).exists())

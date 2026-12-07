@@ -28,6 +28,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.backtest.models import BacktestRun
+from apps.backtest.tasks import _reference_metadata_subset
 from apps.prediction.models import ModelVersion
 from apps.prediction.models_lightgbm import LightGBMModelArtifact
 
@@ -61,6 +62,21 @@ PARAMETER_KEYS = [
     'lightgbm_model_artifact_id',
     'lightgbm_model_artifact_version',
 ]
+
+#: The provenance keys ``_reference_metadata_subset`` surfaces, shown as columns on the
+#: reference sheet so a row's model is attributable without opening the database (#145).
+PROVENANCE_FIELDS = (
+    'schema_version',
+    'effective_universe_policy',
+    'universe_version',
+    'pit_index_codes',
+    'pit_benchmark_code',
+    'label_definition',
+    'data_snapshot_version',
+    'code_version',
+    'git_commit',
+    'missing_value_strategy',
+)
 
 METRIC_KEYS = [
     'total_return',
@@ -342,7 +358,7 @@ class Command(BaseCommand):
         fields = [
             'source', 'prediction_source', 'reference_type', 'reference_id', 'version', 'horizon_days',
             'status', 'is_active', 'training_window_start', 'training_window_end', 'trained_at',
-            'metrics_json', 'feature_count', 'run_ids',
+            'metrics_json', 'feature_count', 'run_ids', *PROVENANCE_FIELDS,
         ]
         rows = []
         version_refs = {}
@@ -370,6 +386,7 @@ class Command(BaseCommand):
                 'metrics_json': _json_cell(model_version.metrics),
                 'feature_count': len(model_version.feature_schema or []),
                 'run_ids': sorted(version_refs.get(model_version.id, [])),
+                **_reference_metadata_subset(model_version.metadata),
             })
 
         for artifact in LightGBMModelArtifact.objects.filter(id__in=artifact_refs.keys()).order_by('horizon_days', 'version'):
@@ -388,6 +405,7 @@ class Command(BaseCommand):
                 'metrics_json': _json_cell(artifact.metrics_json),
                 'feature_count': len(artifact.feature_names or []),
                 'run_ids': sorted(artifact_refs.get(artifact.id, [])),
+                **_reference_metadata_subset(artifact.metadata),
             })
 
         active_versions = ModelVersion.objects.filter(is_active=True).order_by('model_type', 'version')
@@ -405,6 +423,7 @@ class Command(BaseCommand):
                 'trained_at': model_version.trained_at,
                 'metrics_json': _json_cell(model_version.metrics),
                 'feature_count': len(model_version.feature_schema or []),
+                **_reference_metadata_subset(model_version.metadata),
             })
 
         active_artifacts = LightGBMModelArtifact.objects.filter(is_active=True).order_by('horizon_days', 'version')
@@ -423,6 +442,7 @@ class Command(BaseCommand):
                 'trained_at': artifact.trained_at,
                 'metrics_json': _json_cell(artifact.metrics_json),
                 'feature_count': len(artifact.feature_names or []),
+                **_reference_metadata_subset(artifact.metadata),
             })
         _write_csv(output_dir / 'model_references.csv', fields, rows)
 

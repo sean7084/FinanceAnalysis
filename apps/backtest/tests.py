@@ -862,6 +862,8 @@ class Phase15BacktestTests(TestCase):
         self.assertEqual(run.report['model_references'][0]['reference_type'], 'LightGBMModelArtifact')
         self.assertEqual(run.report['model_references'][0]['reference_id'], artifact.id)
         self.assertEqual(run.report['model_references'][0]['horizon_days'], 7)
+        # #145: the run's own row carries the provenance its trades' models declared.
+        self.assertEqual(run.parameters['model_provenance'], run.report['model_references'])
         self.assertEqual(run.report['lightgbm_runtime']['inference_backend'], 'cpu_batched')
         self.assertGreater(run.report['lightgbm_runtime']['prediction_map_calls'], 0)
         self.assertGreater(run.report['lightgbm_runtime']['predicted_asset_count'], 0)
