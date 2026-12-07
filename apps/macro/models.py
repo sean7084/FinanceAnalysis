@@ -27,7 +27,7 @@ class MacroSnapshot(models.Model):
     cn10y_yield = models.DecimalField(_('China 10Y Yield'), max_digits=8, decimal_places=4, null=True, blank=True)
     cn30y_yield = models.DecimalField(_('China 30Y Yield'), max_digits=8, decimal_places=4, null=True, blank=True)
     pmi_manufacturing = models.DecimalField(_('PMI Manufacturing'), max_digits=7, decimal_places=3, null=True, blank=True)
-    pmi_non_manufacturing = models.DecimalField(_('PMI Non-Manufacturing'), max_digits=7, decimal_places=3, null=True, blank=True)
+    pmi_non_manufacturing = models.DecimalField(_('PMI Non-Manufacturing: Business Activity (pmi020100)'), max_digits=7, decimal_places=3, null=True, blank=True)
     cpi_yoy = models.DecimalField(_('CPI YoY'), max_digits=7, decimal_places=3, null=True, blank=True)
     ppi_yoy = models.DecimalField(_('PPI YoY'), max_digits=7, decimal_places=3, null=True, blank=True)
     metadata = models.JSONField(_('Metadata'), default=dict, blank=True)

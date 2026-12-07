@@ -23,6 +23,7 @@ from apps.factors.models import AssetMarginDetailSnapshot, AssetMoneyFlowSnapsho
 from apps.macro.models import MacroSnapshot, MarketContext
 from apps.markets.benchmarking import PIT_BENCHMARK_CODE
 from apps.markets.models import Asset, AssetSuspension, BenchmarkIndexDaily, ExchangeTradingCalendar, IndexMembership, Market, OHLCV
+from apps.markets.test_sentinels import remove_st_sentinel
 from apps.prediction.models import PredictionResult
 from apps.prediction.models_lightgbm import EnsembleWeightSnapshot, LightGBMPrediction
 
@@ -94,6 +95,9 @@ class DataQualityValidationCommandTests(TestCase):
             ts_code='300001.SZ',
             name='Missing List Date Asset',
         )
+        # The report enumerates every asset; drop the suite sentinel so the counts
+        # reflect only this fixture (rehomed to keep ST coverage for the policy call).
+        remove_st_sentinel(rehome_asset=self.asset_old)
 
         for exchange_code in ('SSE', 'SZSE'):
             ExchangeTradingCalendar.objects.bulk_create([

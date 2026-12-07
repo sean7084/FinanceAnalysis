@@ -30,3 +30,8 @@ CHANNEL_LAYERS = {
         "BACKEND": "channels.layers.InMemoryChannelLayer",
     }
 }
+
+# Seeds the ST coverage sentinel once per test database (apps/markets/test_sentinels.py):
+# the universe policy fails closed on a globally empty AssetSTInterval table, which every
+# fresh test database would otherwise be.
+TEST_RUNNER = 'apps.core.test_runner.SentinelDiscoverRunner'
