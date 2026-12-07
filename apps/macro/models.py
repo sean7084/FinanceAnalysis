@@ -15,7 +15,8 @@ class MacroSnapshot(models.Model):
             "TuShare USDOLLAR.FXCM (legacy code USDOLLAR): the Dow Jones FXCM Dollar Index "
             "Basket, NOT the ICE DXY. Renamed from dxy in #154 because the old name claimed an "
             "instrument this column never held. Per-row provenance is recorded in "
-            "metadata.fx_quote_sources['fxcm_usdollar']."
+            "metadata.fx_quote_sources['fxcm_usdollar']. NULL for all 12 months of 2010 is "
+            "expected: no integrated source covers that year (probed 2026-12-08)."
         ),
     )
     cny_usd = models.DecimalField(_('CNY/USD'), max_digits=10, decimal_places=4, null=True, blank=True)
