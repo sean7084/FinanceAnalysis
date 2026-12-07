@@ -25,6 +25,20 @@ class FeatureSchemaV3Tests(TestCase):
         self.assertEqual(t.TRAINING_BASE_FEATURES_V3, expected)
         self.assertEqual(len(set(expected)), 31)
 
+    def test_st_source_fields_never_become_model_features(self):
+        # ST is a filter/gate input, never a ranking feature: a date-level state cannot
+        # separate two assets on its own, and leaking it would let the model learn the
+        # exclusion rule instead of the signal.
+        from apps.markets.models import AssetSTInterval
+
+        st_fields = {field.name for field in AssetSTInterval._meta.get_fields()} | {
+            'is_st', 'st_flag', 'st_layer',
+        }
+        schema = set(t.TRAINING_BASE_FEATURES_V3) | {
+            name for name, _, _ in t.INTERACTION_FEATURE_SPECS
+        }
+        self.assertEqual(st_fields & schema, set())
+
     def test_removed_features_absent(self):
         outputs = [name for name, _, _ in t.INTERACTION_FEATURE_SPECS]
         schema = set(t.TRAINING_BASE_FEATURES_V3) | set(outputs)
