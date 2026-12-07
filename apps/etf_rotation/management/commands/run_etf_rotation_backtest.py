@@ -2220,7 +2220,22 @@ class Command(BaseCommand):
             )
         predictor = (result.get('fold_predictors') or {}).get(fold.fold_index)
         if predictor is None:
-            detail = result.get('reason') or result.get('status') or 'no predictor returned'
+            # The trainer's own per-fold report carries the real reason; the top-level
+            # status alone used to surface as a bare "(ok)" and hid it.
+            fold_report = next(
+                (item for item in (result.get('folds') or [])
+                 if item.get('fold_index') == fold.fold_index),
+                {},
+            )
+            detail = (
+                result.get('reason')
+                or fold_report.get('reason')
+                or fold_report.get('status')
+                or result.get('status')
+                or 'no predictor returned'
+            )
+            if detail == 'ok':
+                detail = 'the trainer reported ok but returned no predictor for this fold'
             raise CommandError(
                 f'fold {fold.fold_index}: could not train a {model_type} model on its training '
                 f'dates ({detail}).'

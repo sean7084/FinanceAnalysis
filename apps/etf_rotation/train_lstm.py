@@ -1346,6 +1346,49 @@ def resolve_lstm_hyperparameters(**overrides) -> dict:
     return resolved
 
 
+def _capture_fold_result(*, folds, reports, predictors, base):
+    """Result dict for ``capture_fold_predictors`` runs.
+
+    The capture mode returns fold models instead of a trained registry entry, but a
+    fold that produced no predictor (``_train_fold`` returns payload ``None``) must
+    not be reported as ``status='ok'``: the caller then raises with the status as the
+    only detail, and ``ok`` hides the actual reason. A run with missing folds is
+    ``incomplete_folds`` and names them, their reasons, and — when the reason is an
+    empty date range — the panel floor that cut the fold off.
+    """
+    missing = [report for report in reports if report.get('fold_index') not in predictors]
+    fold_reports = [_registry_fold_report(report) for report in reports]
+    if missing:
+        details = '; '.join(
+            f"fold {report.get('fold_index')}: "
+            f"{report.get('reason') or report.get('status') or 'no reason recorded'}"
+            for report in missing
+        )
+        floor_note = ''
+        if any(report.get('reason') == 'empty fold date range after purge' for report in missing):
+            floor_note = (
+                f' The training panel is floored at ETF_TRAINING_START={ETF_TRAINING_START}, '
+                'so validation dates entirely before that floor cannot be scored; declare panel '
+                'starts at or after the floor.'
+            )
+        return {
+            'status': 'incomplete_folds',
+            'reason': (
+                f"{len(missing)} of {len(folds)} fold(s) produced no predictor: {details}."
+                f'{floor_note}'
+            ),
+            'panel_start': base['panel_start'], 'panel_end': base['panel_end'],
+            'folds': fold_reports,
+            'fold_predictors': predictors,
+        }
+    return {
+        'status': 'ok',
+        'panel_start': base['panel_start'], 'panel_end': base['panel_end'],
+        'folds': fold_reports,
+        'fold_predictors': predictors,
+    }
+
+
 def train_walk_forward(*, model_type_label=MODEL_TYPE_LABEL, start_date=None, end_date=None,
                        n_folds=6, horizon_days=20, sequence_length=None, hidden_size=None,
                        num_layers=None, dropout=None, epochs=None, batch_size=None,
@@ -1546,12 +1589,10 @@ def train_walk_forward(*, model_type_label=MODEL_TYPE_LABEL, start_date=None, en
                 )
     if capture_fold_predictors:
         # Return the fold models and stop: no pooled metrics, no refit, no registry row.
-        return {
-            'status': 'ok',
-            'panel_start': base['panel_start'], 'panel_end': base['panel_end'],
-            'folds': [_registry_fold_report(report) for report in reports],
-            'fold_predictors': predictors,
-        }
+        # A fold without a predictor makes the run incomplete, never a silent 'ok'.
+        return _capture_fold_result(
+            folds=folds, reports=reports, predictors=predictors, base=base,
+        )
 
     fold_reports = [_registry_fold_report(report) for report in reports]
     trained = [report for report in reports if report.get('status') == 'trained']
