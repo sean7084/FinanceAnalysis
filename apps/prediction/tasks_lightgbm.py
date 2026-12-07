@@ -1262,12 +1262,15 @@ def _merge_same_day_indicator_frame(
     feature_name,
     source_prefix,
     position_map,
-    valid_mask,
+    valid_mask_column,
     default_value,
     missing_value_strategy,
     preserve_true_missing,
 ):
-    resolved_valid_mask = pd.Series(valid_mask, index=asset_df.index)
+    # ``valid_mask_column`` names a boolean column computed **before** the merges below.
+    # It must not arrive as a Series: those masks carry the groupby's original index labels,
+    # while ``merge_asof`` resets the frame index to 0..n-1 -- reindexing by label there
+    # blanked six engineered features for every asset except the first (2026-12-07 diagnosis).
     if indicator_df.empty:
         asset_df[feature_name] = _default_numeric(
             default_value,
@@ -1287,6 +1290,7 @@ def _merge_same_day_indicator_frame(
         direction='backward',
     )
     asset_df[source_position_column] = asset_df[source_date_column].dt.date.map(position_map).astype('float64')
+    resolved_valid_mask = asset_df[valid_mask_column]
     age_valid = (asset_df['trade_position'] - asset_df[source_position_column]).eq(0.0)
     if preserve_true_missing:
         asset_df[feature_name] = asset_df[feature_name].where(resolved_valid_mask & age_valid)
@@ -1690,6 +1694,14 @@ def _create_feature_matrix(
         volatility_5d_valid = _exact_window_valid_mask(asset_df['trade_position'], 5)
         asset_df['_rsi_window_valid'] = rsi_valid
         asset_df['_mom_5d_window_valid'] = mom_5d_valid
+        # Same pattern for the six engineered features: their masks must ride through the
+        # merges as columns, not be reindexed afterwards (see the merge helper's comment).
+        asset_df['_return_3d_window_valid'] = return_3d_valid
+        asset_df['_return_5d_window_valid'] = return_5d_valid
+        asset_df['_return_10d_window_valid'] = return_10d_valid
+        asset_df['_relative_volume_5d_window_valid'] = relative_volume_5d_valid
+        asset_df['_relative_volume_20d_window_valid'] = relative_volume_20d_valid
+        asset_df['_volatility_5d_window_valid'] = volatility_5d_valid
 
         asset_rsi_df = rsi_df[rsi_df['asset_id'] == asset_id][['date', 'rsi']].sort_values('date')
         if asset_rsi_df.empty:
@@ -1738,7 +1750,7 @@ def _create_feature_matrix(
             'return_3d',
             'return_3d',
             position_map,
-            return_3d_valid,
+            '_return_3d_window_valid',
             0.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1751,7 +1763,7 @@ def _create_feature_matrix(
             'return_5d',
             'return_5d',
             position_map,
-            return_5d_valid,
+            '_return_5d_window_valid',
             0.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1764,7 +1776,7 @@ def _create_feature_matrix(
             'return_10d',
             'return_10d',
             position_map,
-            return_10d_valid,
+            '_return_10d_window_valid',
             0.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1779,7 +1791,7 @@ def _create_feature_matrix(
             'relative_volume_5d',
             'relative_volume_5d',
             position_map,
-            relative_volume_5d_valid,
+            '_relative_volume_5d_window_valid',
             1.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1794,7 +1806,7 @@ def _create_feature_matrix(
             'relative_volume_20d',
             'relative_volume_20d',
             position_map,
-            relative_volume_20d_valid,
+            '_relative_volume_20d_window_valid',
             1.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1809,7 +1821,7 @@ def _create_feature_matrix(
             'realized_volatility_5d',
             'realized_volatility_5d',
             position_map,
-            volatility_5d_valid,
+            '_volatility_5d_window_valid',
             0.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1939,6 +1951,12 @@ def _create_feature_matrix(
             columns=[
                 '_rsi_window_valid',
                 '_mom_5d_window_valid',
+                '_return_3d_window_valid',
+                '_return_5d_window_valid',
+                '_return_10d_window_valid',
+                '_relative_volume_5d_window_valid',
+                '_relative_volume_20d_window_valid',
+                '_volatility_5d_window_valid',
                 'rsi_source_date',
                 'rsi_source_position',
                 'mom_5d_source_date',

@@ -234,6 +234,49 @@ class LightGBMPredictionTests(TestCase):
         self.assertIn('rsi_x_macro_phase', feature_df.columns)
         self.assertNotIn('factor_composite_x_sentiment', feature_df.columns)
 
+    def test_engineered_features_survive_for_every_asset_not_only_the_first(self):
+        # The 2026-12-07 bug: masks were reindexed by label after merge_asof reset the
+        # index, so only the first asset in the concat kept its six engineered features.
+        d = self._seed_features()
+        self._seed_training_fleet(d, asset_count=2, session_count=35)
+        fleet_assets = list(Asset.objects.filter(symbol__startswith='70'))
+        fleet_ids = [asset.id for asset in fleet_assets]
+        # The six engineered columns read TechnicalIndicator rows of these types; the fleet
+        # helper seeds only RSI/MOM_5D/RS_SCORE, so seed the sources across the window.
+        engineered_sources = {
+            'RETURN_3D': Decimal('0.01000000'),
+            'RETURN_5D': Decimal('0.02000000'),
+            'RETURN_10D': Decimal('0.03000000'),
+            'RELATIVE_VOLUME_5D': Decimal('1.10000000'),
+            'RELATIVE_VOLUME_20D': Decimal('1.20000000'),
+            'REALIZED_VOLATILITY_5D': Decimal('0.03000000'),
+        }
+        for asset in fleet_assets:
+            for offset in range(35):
+                as_of = d - timezone.timedelta(days=offset)
+                for indicator_type, value in engineered_sources.items():
+                    TechnicalIndicator.objects.create(
+                        asset=asset, indicator_type=indicator_type, value=value,
+                        timestamp=timezone.make_aware(
+                            timezone.datetime.combine(as_of, timezone.datetime.min.time())),
+                    )
+        matrix = _create_feature_matrix(
+            d - timezone.timedelta(days=10), d,
+            asset_ids=fleet_ids,
+            missing_value_strategy=MISSING_VALUE_STRATEGY_NATIVE_NAN,
+        ).reset_index()
+        # Only features whose window fits the 11-session fixture: a 20d window cannot
+        # produce a value there, and that absence is legitimate, not the bug.
+        engineered = (
+            'return_3d', 'return_5d', 'return_10d',
+            'relative_volume_5d', 'realized_volatility_5d',
+        )
+        counts = matrix.groupby('asset_id')[list(engineered)].apply(
+            lambda frame: frame.notna().sum()
+        )
+        self.assertGreaterEqual(len(counts), 2)
+        self.assertTrue((counts > 0).all().all(), f'per-asset non-null counts: {counts.to_dict()}')
+
     def test_create_feature_matrix_uses_stored_technical_indicator_values(self):
         d = timezone.datetime(2024, 2, 2).date()
         trade_dates = []
