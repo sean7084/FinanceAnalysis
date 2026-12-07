@@ -156,3 +156,39 @@ class BacktestTrade(models.Model):
             models.Index(fields=['backtest_run', 'trade_date']),
             models.Index(fields=['asset', 'trade_date']),
         ]
+
+
+class StockCandidateCrossSection(models.Model):
+    """Every candidate a run ranked on one signal date, selected or not (#147).
+
+    The engine truncates each day's ranked candidates to top_n before trading, so the
+    losers were previously unknowable — a "why was X not picked" question had no data
+    to answer it. One row per (run, date) stores the full ranked list as JSON (the same
+    one-row-per-day shape as ``ETFRotationSignal.rankings``); ``candidate_selected``
+    marks the prefix the engine actually consumed. An observation only: the trade
+    logic reads the same truncated list it always did.
+    """
+
+    run = models.ForeignKey(
+        BacktestRun,
+        on_delete=models.CASCADE,
+        related_name='candidate_cross_sections',
+        verbose_name=_('Backtest Run'),
+    )
+    date = models.DateField(_('Signal Date'), db_index=True)
+    rankings = models.JSONField(
+        _('Rankings'), default=list, blank=True,
+        help_text=_('[{asset_id, rank, rank_value, up_probability, trade_score, '
+                    'candidate_selected}, ...] in rank order'),
+    )
+    candidate_count = models.PositiveIntegerField(_('Candidate Count'), default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _('Stock Candidate Cross Section')
+        verbose_name_plural = _('Stock Candidate Cross Sections')
+        ordering = ['-date']
+        unique_together = ('run', 'date')
+
+    def __str__(self):
+        return f'run {self.run_id} {self.date}: {self.candidate_count} candidates'

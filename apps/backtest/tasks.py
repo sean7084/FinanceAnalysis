@@ -95,7 +95,7 @@ from .metrics import (
     TOP_N_METRIC_HORIZON_MAP,
     VALID_TOP_N_METRICS,
 )
-from .models import BacktestRun, BacktestTrade
+from .models import BacktestRun, BacktestTrade, StockCandidateCrossSection
 
 
 DECIMAL_0 = Decimal('0')
@@ -1226,6 +1226,36 @@ def _build_lstm_prediction_map(dt, horizon, cache, trade_decision_policy=None, r
     return mapping
 
 
+def _record_candidate_cross_section(run, dt, ranked_rows, selected_count):
+    """Persist one day's full ranked candidate list before it is truncated (#147).
+
+    Observation only: the caller keeps returning ``ranked_rows[:selected_count]`` to
+    the trade logic exactly as before. Losers are stored with
+    ``candidate_selected = False`` so a rejected candidate can be re-examined later,
+    which was impossible while the truncation was the only record of the ranking.
+    """
+    if run is None or getattr(run, 'pk', None) is None:
+        # No bound run (prediction previews) or an unsaved one (ranking unit tests):
+        # there is no run row to attach the observation to.
+        return
+    rankings = []
+    for position, row in enumerate(ranked_rows, start=1):
+        payload = row.get('signal_payload') or {}
+        rankings.append({
+            'asset_id': row.get('asset_id'),
+            'rank': position,
+            'rank_value': float(row['rank_value']) if row.get('rank_value') is not None else None,
+            'up_probability': payload.get('up_probability'),
+            'combined_up_probability': payload.get('combined_up_probability'),
+            'trade_score': payload.get('trade_score'),
+            'candidate_selected': position <= selected_count,
+        })
+    StockCandidateCrossSection.objects.update_or_create(
+        run=run, date=dt,
+        defaults={'rankings': rankings, 'candidate_count': len(rankings)},
+    )
+
+
 def _build_trade_score_candidates(run, dt, horizon, up_threshold, max_positions, cache):
     scope = _trade_score_scope(run)
     threshold = _trade_score_threshold(run)
@@ -1317,6 +1347,7 @@ def _build_trade_score_candidates(run, dt, horizon, up_threshold, max_positions,
             })
 
     selected_rows.sort(key=lambda row: row['rank_value'], reverse=True)
+    _record_candidate_cross_section(run, dt, selected_rows, max_positions)
     rows = selected_rows[:max_positions]
     cache[cache_key] = rows
     return rows
@@ -1372,6 +1403,7 @@ def _build_top_n_trade_score_candidates(run, dt, horizon, up_threshold, top_n, c
         })
 
     selected_rows.sort(key=lambda row: row['rank_value'], reverse=True)
+    _record_candidate_cross_section(run, dt, selected_rows, top_n)
     rows = selected_rows[:top_n]
     cache[cache_key] = rows
     return rows
@@ -1912,6 +1944,7 @@ def _build_heuristic_candidates(dt, horizon, up_threshold, top_n, cache, trade_d
         })
 
     rows.sort(key=lambda row: row['rank_value'], reverse=True)
+    _record_candidate_cross_section(run, dt, rows, top_n)
     return rows[:top_n]
 
 
@@ -1964,6 +1997,7 @@ def _build_lightgbm_candidates(dt, horizon, up_threshold, top_n, cache, trade_de
             rows[-1]['signal_payload']['passed_directional_threshold'] = True
 
     rows.sort(key=lambda row: row['rank_value'], reverse=True)
+    _record_candidate_cross_section(run, dt, rows, top_n)
     return rows[:top_n]
 
 
