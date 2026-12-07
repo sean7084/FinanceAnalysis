@@ -1,4 +1,4 @@
-"""A5 / #195: the v3 training schema (33 features) and the macro release-lag wiring."""
+"""The v4 training schema (34 features: yield_curve reinstated) and the macro release-lag wiring."""
 import inspect
 from datetime import date
 
@@ -20,25 +20,43 @@ class FeatureSchemaV3Tests(TestCase):
             'relative_volume_5d', 'relative_volume_20d', 'realized_volatility_5d',
             'pe_ttm_percentile', 'pb_percentile', 'roe_trend',
             'main_force_flow', 'margin_flow', 'factor_composite',
-            'macro_phase', 'pmi_manufacturing', 'pmi_non_manufacturing',
+            'macro_phase', 'pmi_manufacturing', 'pmi_non_manufacturing', 'yield_curve',
         )
         self.assertEqual(t.TRAINING_BASE_FEATURES_V3, expected)
-        self.assertEqual(len(set(expected)), 30)
+        self.assertEqual(len(set(expected)), 31)
 
     def test_removed_features_absent(self):
         outputs = [name for name, _, _ in t.INTERACTION_FEATURE_SPECS]
         schema = set(t.TRAINING_BASE_FEATURES_V3) | set(outputs)
-        self.assertEqual(len(schema), 33)
+        self.assertEqual(len(schema), 34)
+        # yield_curve was reinstated with a new pre-registration (its removal premise,
+        # the denied yc_cb feed, was falsified by #273); the rest stay removed.
         for removed in (
-            'northbound_flow', 'yield_curve', 'northbound_flow_x_mom_5d',
+            'northbound_flow', 'northbound_flow_x_mom_5d',
             'sentiment_7d', 'sentiment_7d_avg_20d', 'factor_composite_x_sentiment',
         ):
             self.assertNotIn(removed, schema)
+        self.assertIn('yield_curve', schema)
+
+    def test_yield_curve_is_back_and_computable_from_the_monthly_snapshot(self):
+        self.assertIn('yield_curve', t.TRAINING_BASE_FEATURES_V3)
+        outputs = [name for name, _, _ in t.INTERACTION_FEATURE_SPECS]
+        self.assertNotIn('yield_curve', outputs)
+
+        MacroSnapshot.objects.create(
+            date=date(2020, 3, 1), cn10y_yield=2.8, cn3y_yield=2.3,
+            pmi_manufacturing=50.0, pmi_non_manufacturing=51.0,
+        )
+        macro_df, _ = t._prepare_macro_dataframe(
+            date(2020, 3, 31),
+            missing_value_strategy=t.MISSING_VALUE_STRATEGY_NATIVE_NAN,
+        )
+        self.assertAlmostEqual(float(macro_df['yield_curve'].iloc[0]), 0.5)
 
     def test_interaction_build_on_v3_base(self):
         df = pd.DataFrame({name: [0.5] for name in t.TRAINING_BASE_FEATURES_V3})
         df, names = t._build_interaction_features(df, list(t.TRAINING_BASE_FEATURES_V3))
-        self.assertEqual(len(names), 33)
+        self.assertEqual(len(names), 34)
         self.assertIn('rsi_x_macro_phase', names)
         self.assertNotIn('northbound_flow_x_mom_5d', names)
 
