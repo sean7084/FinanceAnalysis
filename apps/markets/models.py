@@ -232,9 +232,11 @@ class OHLCV(models.Model):
         verbose_name = _("OHLCV Data")
         verbose_name_plural = _("OHLCV Data")
         ordering = ['-date']
-        # No separate (asset, date) index: unique_together below already builds one on
-        # exactly that pair, so this was a byte-identical duplicate.
-        indexes = []
+        # unique_together below already indexes (asset, date); the extra date-only index
+        # serves the two consumers that constrain date alone — the catch-up detector's
+        # 60-session cross-section and the freshness probe's newest-date read. Measured
+        # before adding in docs/reports/ohlcv-date-index-measurement-2026-12-07.md.
+        indexes = [models.Index(fields=['date'], name='markets_ohlcv_date_idx')]
         unique_together = ('asset', 'date')
 
     def __str__(self):
