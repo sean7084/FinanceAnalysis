@@ -18,7 +18,7 @@ from apps.markets.benchmarking import (
     point_in_time_union_asset_ids_by_dates,
     required_pit_index_codes_for_date,
 )
-from apps.markets.models import Asset, IndexMembership, Market
+from apps.markets.models import Asset, AssetSTInterval, IndexMembership, Market
 
 
 def _asset(market, symbol, suffix, status='A', delist=None):
@@ -50,6 +50,8 @@ class UniversePolicyTests(TestCase):
             IndexMembership.objects.create(asset=asset, index_code='000905.SH', trade_date=cls.snap1, weight=1.0)
         for asset in [cls.main1, cls.chinext, cls.st_main]:
             IndexMembership.objects.create(asset=asset, index_code='000905.SH', trade_date=cls.snap2, weight=1.0)
+        # The ST coverage guard is satisfied by the test database's sentinel
+        # (apps/markets/test_sentinels.py); no per-class interval is needed here.
 
     def test_default_disables_chinext_star_bse(self):
         ids = point_in_time_union_asset_ids(date(2020, 1, 8))
@@ -127,3 +129,29 @@ class UniversePolicyTests(TestCase):
 
     def test_empty_membership_returns_empty(self):
         self.assertEqual(point_in_time_union_asset_ids(date(2020, 1, 8), index_codes=('000852.SH',)), [])
+
+
+class StLayerFailClosedTests(TestCase):
+    """Enabling the ST layer with no ST data at all must refuse, not pass everything."""
+
+    def setUp(self):
+        # The test database carries one sentinel interval (test_sentinels.py); delete it
+        # inside this test's transaction so the guard sees a truly empty table. The delete
+        # is rolled back with the test.
+        AssetSTInterval.objects.all().delete()
+        market = Market.objects.create(code='SZSE', name='SZSE')
+        self.asset = Asset.objects.create(
+            market=market, symbol='000001', ts_code='000001.SZ', name='Test 000001')
+        IndexMembership.objects.create(
+            asset=self.asset, index_code='000905.SH', trade_date=date(2020, 1, 6), weight=1.0)
+
+    def test_enabled_without_any_interval_rows_raises(self):
+        with patch.object(up, 'ST_LAYER_ENABLED', True):
+            with self.assertRaises(up.UniversePolicyError) as raised:
+                point_in_time_union_asset_ids(date(2020, 1, 8))
+        self.assertIn('no AssetSTInterval rows', str(raised.exception))
+
+    def test_the_same_universe_with_the_layer_disabled_does_not_raise(self):
+        with patch.object(up, 'ST_LAYER_ENABLED', False):
+            self.assertEqual(
+                point_in_time_union_asset_ids(date(2020, 1, 8)), [self.asset.id])

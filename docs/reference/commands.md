@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-06T14:42:20Z_
+_Generated: 2026-12-07T03:37:33Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -851,6 +851,7 @@ Reconcile reconstructed current-ST intervals vs current asset names (ST enableme
 | --- | --- | --- | --- | --- |
 | `--as-of` | value | `""` |  | YYYY-MM-DD (default today). |
 | `--report-dir` | value | `docs/reports/stock` |  |  |
+| `--explain` | value | `""` |  | Path to a file of "<ts_code> <reason>" lines. Listed diffs are recorded as explained and do not fail the run; unexplained diffs still do. |
 
 
 ### `reconcile_suspension_ohlcv_overlaps`

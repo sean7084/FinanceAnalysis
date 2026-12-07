@@ -3271,6 +3271,10 @@ def run_backtest(self, backtest_run_id):
         run.win_rate = _clamp(win_rate, DECIMAL_0, DECIMAL_1)
         run.total_trades = total_trades
         run.winning_trades = winning
+        # #145: the run snapshots the provenance its trades' models declared, so the
+        # result can be attributed from its own row. ``report.model_references`` keeps
+        # the same list for display; ``parameters`` persists it with the configuration.
+        run.parameters = {**(run.parameters or {}), 'model_provenance': model_references}
         run.report = _clear_runtime_state(report)
         run.pending_control_action = BacktestRun.ControlAction.NONE
         run.current_task_id = ''

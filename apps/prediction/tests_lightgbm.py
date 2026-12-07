@@ -15,6 +15,7 @@ from apps.markets.models import Asset, ExchangeTradingCalendar, IndexMembership,
 from .models_lightgbm import LightGBMModelArtifact, LightGBMPrediction, EnsembleWeightSnapshot, FeatureImportanceSnapshot
 from .models import ModelVersion
 from .tasks_lightgbm import (
+    LABEL_DEFINITION_VERSION,
     MISSING_VALUE_STRATEGY_LEGACY,
     MISSING_VALUE_STRATEGY_NATIVE_NAN,
     _build_lightgbm_model_version,
@@ -233,6 +234,49 @@ class LightGBMPredictionTests(TestCase):
         self.assertIn('rsi_x_relative_volume_5d', feature_df.columns)
         self.assertIn('rsi_x_macro_phase', feature_df.columns)
         self.assertNotIn('factor_composite_x_sentiment', feature_df.columns)
+
+    def test_engineered_features_survive_for_every_asset_not_only_the_first(self):
+        # The 2026-12-07 bug: masks were reindexed by label after merge_asof reset the
+        # index, so only the first asset in the concat kept its six engineered features.
+        d = self._seed_features()
+        self._seed_training_fleet(d, asset_count=2, session_count=35)
+        fleet_assets = list(Asset.objects.filter(symbol__startswith='70'))
+        fleet_ids = [asset.id for asset in fleet_assets]
+        # The six engineered columns read TechnicalIndicator rows of these types; the fleet
+        # helper seeds only RSI/MOM_5D/RS_SCORE, so seed the sources across the window.
+        engineered_sources = {
+            'RETURN_3D': Decimal('0.01000000'),
+            'RETURN_5D': Decimal('0.02000000'),
+            'RETURN_10D': Decimal('0.03000000'),
+            'RELATIVE_VOLUME_5D': Decimal('1.10000000'),
+            'RELATIVE_VOLUME_20D': Decimal('1.20000000'),
+            'REALIZED_VOLATILITY_5D': Decimal('0.03000000'),
+        }
+        for asset in fleet_assets:
+            for offset in range(35):
+                as_of = d - timezone.timedelta(days=offset)
+                for indicator_type, value in engineered_sources.items():
+                    TechnicalIndicator.objects.create(
+                        asset=asset, indicator_type=indicator_type, value=value,
+                        timestamp=timezone.make_aware(
+                            timezone.datetime.combine(as_of, timezone.datetime.min.time())),
+                    )
+        matrix = _create_feature_matrix(
+            d - timezone.timedelta(days=10), d,
+            asset_ids=fleet_ids,
+            missing_value_strategy=MISSING_VALUE_STRATEGY_NATIVE_NAN,
+        ).reset_index()
+        # Only features whose window fits the 11-session fixture: a 20d window cannot
+        # produce a value there, and that absence is legitimate, not the bug.
+        engineered = (
+            'return_3d', 'return_5d', 'return_10d',
+            'relative_volume_5d', 'realized_volatility_5d',
+        )
+        counts = matrix.groupby('asset_id')[list(engineered)].apply(
+            lambda frame: frame.notna().sum()
+        )
+        self.assertGreaterEqual(len(counts), 2)
+        self.assertTrue((counts > 0).all().all(), f'per-asset non-null counts: {counts.to_dict()}')
 
     def test_create_feature_matrix_uses_stored_technical_indicator_values(self):
         d = timezone.datetime(2024, 2, 2).date()
@@ -726,6 +770,14 @@ class LightGBMPredictionTests(TestCase):
         self.assertEqual(artifact.metadata['lgb_params']['lambda_l1'], 1.0)
         self.assertEqual(artifact.metadata['lgb_params']['lambda_l2'], 1.0)
         self.assertEqual(artifact.metadata['lgb_params']['feature_fraction'], 0.6)
+        self.assertEqual(artifact.metadata['label_definition'], LABEL_DEFINITION_VERSION)
+        self.assertEqual(
+            artifact.metadata['data_snapshot_version'],
+            f'{(d - timezone.timedelta(days=10)).isoformat()}..{d.isoformat()}',
+        )
+        self.assertRegex(artifact.metadata['schema_version'], r'^[0-9a-f]{12}$')
+        self.assertIn('git_commit', artifact.metadata)
+        self.assertIn('code_version', artifact.metadata)
         self.assertTrue(any(name.endswith('_x_macro_phase') for name in artifact.feature_names))
         self.assertTrue(FeatureImportanceSnapshot.objects.filter(model_artifact=artifact).exists())
         self.assertTrue(ModelVersion.objects.filter(model_type=ModelVersion.ModelType.LIGHTGBM, version=artifact.version).exists())

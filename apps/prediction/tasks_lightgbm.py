@@ -1,8 +1,10 @@
+import hashlib
 import json
 import os
 import pickle
 import re
 import resource
+import subprocess
 import time
 from bisect import bisect_left
 from collections import OrderedDict
@@ -135,6 +137,51 @@ def _build_lightgbm_model_version(horizon_days, training_end, version_tag=''):
     if not normalized_tag:
         return base_version
     return f'{base_version}-{normalized_tag}'
+
+
+#: Identity of the stock direction label (UP >= +2%, DOWN <= -2%, else FLAT) defined in
+#: ``_label_records_for_training``. Travels in artifact metadata so a metric can be
+#: attributed to the label set that produced it; bump when the thresholds change.
+LABEL_DEFINITION_VERSION = 'stock-direction-up2-down2-v1'
+
+
+def _code_version_info():
+    """Resolved git HEAD of the running checkout; nulls when it cannot be read.
+
+    Never invented — a deployment without ``.git`` (a container) must record nulls so a
+    reader can tell "built from an unknown commit" apart from a real hash.
+    """
+    commit = ''
+    try:
+        result = subprocess.run(
+            ['git', 'rev-parse', 'HEAD'],
+            cwd=str(settings.BASE_DIR), capture_output=True, text=True, timeout=5,
+        )
+        if result.returncode == 0:
+            commit = result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        commit = ''
+    return {'code_version': commit[:12] or None, 'git_commit': commit or None}
+
+
+def _feature_schema_version(feature_names):
+    """Short stable hash of the ordered feature list, so schema drift is visible."""
+    return hashlib.sha1('|'.join(feature_names).encode('utf-8')).hexdigest()[:12]
+
+
+def _model_provenance(training_start, training_end, feature_names):
+    """The #145 provenance block recorded on artifacts, ModelVersions and backtest runs.
+
+    ``data_snapshot_version`` names the training window (the as-of of the panel);
+    ``schema_version`` hashes the exact ordered feature list, so two artifacts trained on
+    different windows or feature sets are distinguishable from their rows alone.
+    """
+    return {
+        'label_definition': LABEL_DEFINITION_VERSION,
+        'data_snapshot_version': f'{training_start.isoformat()}..{training_end.isoformat()}',
+        **_code_version_info(),
+        'schema_version': _feature_schema_version(list(feature_names)),
+    }
 
 
 def _save_model_artifacts(model_dict, horizon_days, version, extra_metadata=None):
@@ -1266,12 +1313,15 @@ def _merge_same_day_indicator_frame(
     feature_name,
     source_prefix,
     position_map,
-    valid_mask,
+    valid_mask_column,
     default_value,
     missing_value_strategy,
     preserve_true_missing,
 ):
-    resolved_valid_mask = pd.Series(valid_mask, index=asset_df.index)
+    # ``valid_mask_column`` names a boolean column computed **before** the merges below.
+    # It must not arrive as a Series: those masks carry the groupby's original index labels,
+    # while ``merge_asof`` resets the frame index to 0..n-1 -- reindexing by label there
+    # blanked six engineered features for every asset except the first (2026-12-07 diagnosis).
     if indicator_df.empty:
         asset_df[feature_name] = _default_numeric(
             default_value,
@@ -1291,6 +1341,7 @@ def _merge_same_day_indicator_frame(
         direction='backward',
     )
     asset_df[source_position_column] = asset_df[source_date_column].dt.date.map(position_map).astype('float64')
+    resolved_valid_mask = asset_df[valid_mask_column]
     age_valid = (asset_df['trade_position'] - asset_df[source_position_column]).eq(0.0)
     if preserve_true_missing:
         asset_df[feature_name] = asset_df[feature_name].where(resolved_valid_mask & age_valid)
@@ -1694,6 +1745,14 @@ def _create_feature_matrix(
         volatility_5d_valid = _exact_window_valid_mask(asset_df['trade_position'], 5)
         asset_df['_rsi_window_valid'] = rsi_valid
         asset_df['_mom_5d_window_valid'] = mom_5d_valid
+        # Same pattern for the six engineered features: their masks must ride through the
+        # merges as columns, not be reindexed afterwards (see the merge helper's comment).
+        asset_df['_return_3d_window_valid'] = return_3d_valid
+        asset_df['_return_5d_window_valid'] = return_5d_valid
+        asset_df['_return_10d_window_valid'] = return_10d_valid
+        asset_df['_relative_volume_5d_window_valid'] = relative_volume_5d_valid
+        asset_df['_relative_volume_20d_window_valid'] = relative_volume_20d_valid
+        asset_df['_volatility_5d_window_valid'] = volatility_5d_valid
 
         asset_rsi_df = rsi_df[rsi_df['asset_id'] == asset_id][['date', 'rsi']].sort_values('date')
         if asset_rsi_df.empty:
@@ -1742,7 +1801,7 @@ def _create_feature_matrix(
             'return_3d',
             'return_3d',
             position_map,
-            return_3d_valid,
+            '_return_3d_window_valid',
             0.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1755,7 +1814,7 @@ def _create_feature_matrix(
             'return_5d',
             'return_5d',
             position_map,
-            return_5d_valid,
+            '_return_5d_window_valid',
             0.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1768,7 +1827,7 @@ def _create_feature_matrix(
             'return_10d',
             'return_10d',
             position_map,
-            return_10d_valid,
+            '_return_10d_window_valid',
             0.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1783,7 +1842,7 @@ def _create_feature_matrix(
             'relative_volume_5d',
             'relative_volume_5d',
             position_map,
-            relative_volume_5d_valid,
+            '_relative_volume_5d_window_valid',
             1.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1798,7 +1857,7 @@ def _create_feature_matrix(
             'relative_volume_20d',
             'relative_volume_20d',
             position_map,
-            relative_volume_20d_valid,
+            '_relative_volume_20d_window_valid',
             1.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1813,7 +1872,7 @@ def _create_feature_matrix(
             'realized_volatility_5d',
             'realized_volatility_5d',
             position_map,
-            volatility_5d_valid,
+            '_volatility_5d_window_valid',
             0.0,
             missing_value_strategy,
             preserve_true_missing,
@@ -1943,6 +2002,12 @@ def _create_feature_matrix(
             columns=[
                 '_rsi_window_valid',
                 '_mom_5d_window_valid',
+                '_return_3d_window_valid',
+                '_return_5d_window_valid',
+                '_return_10d_window_valid',
+                '_relative_volume_5d_window_valid',
+                '_relative_volume_20d_window_valid',
+                '_volatility_5d_window_valid',
                 'rsi_source_date',
                 'rsi_source_position',
                 'mom_5d_source_date',
@@ -2455,6 +2520,7 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
             )[:10]
 
             model_version = _build_lightgbm_model_version(horizon, training_end, normalized_version_tag)
+            provenance = _model_provenance(training_start, training_end, selected_feature_names)
             artifact_metadata = {
                 'engineered_feature_version': 'v3',
                 'calibration_method': calibration_method,
@@ -2474,6 +2540,7 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
                 'pit_benchmark_code': pit_benchmark_code_for(pit_index_codes, policy=universe_policy),
                 'version_tag': normalized_version_tag,
                 'lgb_params': dict(lgb_params),
+                **provenance,
             }
             artifacts = {
                 'model': model,
@@ -2496,6 +2563,7 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
                     'holdout_start': (holdout_start.isoformat()
                                       if holdout_start is not None else None),
                     'purge_sessions': horizon,
+                    **provenance,
                 },
             )
 

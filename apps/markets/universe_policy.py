@@ -116,6 +116,21 @@ def apply_universe_policy(
         ids = [i for i in ids if board_for(asset_ts_codes.get(i, '')) not in excluded_boards]
 
     if st_on:
+        # Fail closed when the layer is enabled but there is no ST data at all: an empty
+        # interval table would silently pass every asset through, which is the opposite of
+        # what enabling the layer claims. A *per-date* empty set is legitimate (early
+        # history, or a month with no ST names) and must not raise -- batch paths call this
+        # once per day, so the test is global emptiness, not "today's set is empty".
+        # It runs even when ``st_asset_ids`` was supplied, because the cached batch path
+        # pre-seeds ``{date: set()}`` for an empty table and would otherwise stay silent.
+        from apps.markets.models import AssetSTInterval
+
+        if not AssetSTInterval.objects.exists():
+            raise UniversePolicyError(
+                'ST layer is enabled but there are no AssetSTInterval rows; refusing to '
+                'treat every asset as non-ST (run sync_asset_namechanges / '
+                'reconcile_st_history first, or disable the ST layer explicitly).'
+            )
         if st_asset_ids is None:
             from apps.markets.st_history import st_asset_ids_as_of
 

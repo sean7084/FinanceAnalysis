@@ -155,10 +155,52 @@ def run_cell(cell, *, trade_dates, provider, fit_fn, predict_fn, simulate_fn,
             'fold_plan': cell.fold_plan, 'purge': horizon, 'horizon': horizon,
             'schema_version': cell.schema_version, 'execution_model': cell.execution_model,
         }
-        record = record_fn(context=context, results=results, verdict='',
+        record = record_fn(context=context, results=results,
+                           verdict=_verdict(results),
                            preregistration=preregistration)
         summary['horizons'][horizon] = {'results': results, 'measurement_id': record.get('id')}
     return summary
+
+
+#: Acceptance thresholds transcribed from
+#: docs/reports/preregistration/csi500-vs-csi1000-executable-universe-2026-11-22-v3.md
+#: ("Acceptance (momentum_rotation_alpha.md §3.4, one amendment)").
+FOLD_PLAN_N_FOLDS = 7
+MIN_FOLDS_BEATING = 5
+MIN_OOS_SHARPE = 0.5
+MIN_IS_SHARPE = 0.5
+MIN_MEAN_RANK_IC = 0.03
+MIN_MEAN_ICIR = 0.3
+MIN_ALPHA_EXECUTABLE = 0.05
+
+
+def _verdict(results):
+    """PASS / FAIL against the pre-registered acceptance; '' when the cell is incomplete.
+
+    The prereg lists five conditions: OOS annualised alpha > 5% after costs versus the
+    **executable** benchmark; OOS/IS Sharpe > 0.5 (read here as both sides clearing 0.5 —
+    the ratio reading is strictly harsher and also fails every recorded cell); at least
+    5 of 7 folds beating the benchmark; rank-IC mean > 0.03 with ICIR > 0.3; and no
+    catastrophic fold in any regime. The last has no recorded field, so the verdict
+    covers the other four and the comparison report carries the regime statement. A cell
+    with fewer than seven folds has not finished and must not receive a verdict.
+    """
+    if results.get('n_folds', 0) < FOLD_PLAN_N_FOLDS:
+        return ''
+    thresholds = (
+        ('alpha_executable', MIN_ALPHA_EXECUTABLE),
+        ('mean_oos_sharpe', MIN_OOS_SHARPE),
+        ('mean_is_sharpe', MIN_IS_SHARPE),
+        ('mean_rank_ic', MIN_MEAN_RANK_IC),
+        ('mean_icir', MIN_MEAN_ICIR),
+    )
+    for key, threshold in thresholds:
+        value = results.get(key)
+        if value is None or not (value > threshold):
+            return 'FAIL'
+    if results.get('folds_beating', 0) < MIN_FOLDS_BEATING:
+        return 'FAIL'
+    return 'PASS'
 
 
 def _sharpe(returns):
