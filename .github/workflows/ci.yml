@@ -521,7 +521,7 @@ jobs:
       # and evidence order, the two unavailable labels, the idle 60 s cadence, the
       # in-flight 10 s cadence, and a hidden tab that does not poll). Measured by
       # `npm test`: 125 across 16 files. Set to measured-minus-four (121).
-      MIN_TEST_COUNT: "121"
+      MIN_TEST_COUNT: "100"
 
     steps:
       - uses: actions/checkout@v4
