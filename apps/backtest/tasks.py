@@ -1248,6 +1248,7 @@ def _record_candidate_cross_section(run, dt, ranked_rows, selected_count):
             'up_probability': payload.get('up_probability'),
             'combined_up_probability': payload.get('combined_up_probability'),
             'trade_score': payload.get('trade_score'),
+            'bottom_probability_score': payload.get('bottom_probability_score'),
             'candidate_selected': position <= selected_count,
         })
     StockCandidateCrossSection.objects.update_or_create(
@@ -2036,9 +2037,10 @@ def _pick_candidates(run, dt, cache):
             .order_by('-bottom_probability_score')
             .values_list('asset_id', 'bottom_probability_score')
         )
-        return [
+        ranked_rows = [
             {
                 'asset_id': asset_id,
+                'rank_value': score,
                 'signal_payload': {
                     'strategy': BacktestRun.StrategyType.BOTTOM_CANDIDATE,
                     'prediction_source': 'factor_score',
@@ -2046,8 +2048,10 @@ def _pick_candidates(run, dt, cache):
                     'generated_on_demand': False,
                 },
             }
-            for asset_id, score in list(qs[:top_n])
+            for asset_id, score in qs
         ]
+        _record_candidate_cross_section(run, dt, ranked_rows, top_n)
+        return ranked_rows[:top_n]
 
     horizon = int(params.get('horizon_days', 7))
     up_threshold = _d(params.get('up_threshold', '0.55'))
@@ -2134,6 +2138,7 @@ def _pick_candidates(run, dt, cache):
                 },
             })
         rows.sort(key=lambda row: row['rank_value'], reverse=True)
+        _record_candidate_cross_section(run, dt, rows, top_n)
         rows = rows[:top_n]
         cache[cache_key] = rows
     else:
