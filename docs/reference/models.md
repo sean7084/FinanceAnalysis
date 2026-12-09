@@ -6,7 +6,7 @@
 
 # Model Registry and Artifacts
 
-_Generated: 2026-12-06T13:34:13Z_
+_Generated: 2026-12-09T09:39:37Z_
 
 Read this sheet before trusting any accuracy or feature count quoted in prose. `LightGBMModelArtifact` is the authority for per-horizon LightGBM deployment; `ModelVersion` is a higher-level registry that does **not** keep one simultaneously active row per horizon. The rationale for that split, and the version-tag naming convention, are explained in `TECHNICAL_GUIDE.md`; the promote/rollback procedure is in `docs/how-to/retrain.md`.
 
@@ -21,7 +21,7 @@ Read this sheet before trusting any accuracy or feature count quoted in prose. `
 **Reading the IC t-stat.** A |t| below 2 is not distinguishable from zero at that threshold; it is **not** evidence of an inverted signal. Active fleet: 3d t=0.364 (not distinguishable from zero); 7d t=1.968 (borderline, not distinguishable from zero); 30d t=3.960 (clears).
 
 
-Registry totals: **254** `LightGBMModelArtifact` rows, **3** active.
+Registry totals: **263** `LightGBMModelArtifact` rows, **3** active.
 
 
 ## ModelVersion registry
@@ -93,6 +93,15 @@ Registry totals: **254** `LightGBMModelArtifact` rows, **3** active.
 | 66 | ETF_LSTM | `etf-lstm-2023-12-29-t-fd4deb21` |  | ARCHIVED | 2026-10-22 19:49:39 | &mdash; | &mdash; | 0.028158 |  | &mdash; | models/etf_rotation/lstm/etf-lstm-2023-12-29-t-fd4deb21 |
 | 64 | ETF_LSTM | `etf-lstm-2023-11-30-oos23` |  | ARCHIVED | 2026-10-20 18:35:40 | &mdash; | &mdash; | 0.038336 |  | &mdash; | models/etf_rotation/lstm/etf-lstm-2023-11-30-oos23 |
 | 61 | ETF_LSTM | `etf-lstm-2026-09-14` |  | ARCHIVED | 2026-10-20 18:13:05 | &mdash; | &mdash; | 0.031707 |  | &mdash; | models/etf_rotation/lstm/etf-lstm-2026-09-14 |
+| 135 | LIGHTGBM | `lgb-30d-2026-11-09-ab-legacy` |  | READY | 2026-12-09 09:30:20 | 0.451861 | purged_holdout | 0.063344 | 4.709418 | 2025-10-29 | models/lightgbm/30d_lgb-30d-2026-11-09-ab-legacy |
+| 134 | LIGHTGBM | `lgb-7d-2026-11-09-ab-legacy` |  | READY | 2026-12-09 09:29:44 | 0.439248 | purged_holdout | 0.053844 | 5.259443 | 2025-10-29 | models/lightgbm/7d_lgb-7d-2026-11-09-ab-legacy |
+| 133 | LIGHTGBM | `lgb-3d-2026-11-09-ab-legacy` |  | READY | 2026-12-09 09:29:07 | 0.510528 | purged_holdout | 0.03196 | 3.089359 | 2025-10-29 | models/lightgbm/3d_lgb-3d-2026-11-09-ab-legacy |
+| 132 | LIGHTGBM | `lgb-30d-2026-11-09-ab-v4` |  | READY | 2026-12-09 09:20:22 | 0.450025 | purged_holdout | 0.0619 | 4.576199 | 2025-10-29 | models/lightgbm/30d_lgb-30d-2026-11-09-ab-v4 |
+| 131 | LIGHTGBM | `lgb-7d-2026-11-09-ab-v4` |  | READY | 2026-12-09 09:19:44 | 0.441652 | purged_holdout | 0.047561 | 4.569572 | 2025-10-29 | models/lightgbm/7d_lgb-7d-2026-11-09-ab-v4 |
+| 130 | LIGHTGBM | `lgb-3d-2026-11-09-ab-v4` |  | READY | 2026-12-09 09:19:06 | 0.509042 | purged_holdout | 0.034304 | 3.320109 | 2025-10-29 | models/lightgbm/3d_lgb-3d-2026-11-09-ab-v4 |
+| 129 | LIGHTGBM | `lgb-30d-2026-11-09-v4-deadcol` |  | READY | 2026-12-07 20:27:36 | 0.453515 | purged_holdout | 0.064195 | 4.831965 | 2025-10-28 | models/lightgbm/30d_lgb-30d-2026-11-09-v4-deadcol |
+| 128 | LIGHTGBM | `lgb-7d-2026-11-09-v4-deadcol` |  | READY | 2026-12-07 20:27:00 | 0.441652 | purged_holdout | 0.047562 | 4.569627 | 2025-10-29 | models/lightgbm/7d_lgb-7d-2026-11-09-v4-deadcol |
+| 127 | LIGHTGBM | `lgb-3d-2026-11-09-v4-deadcol` |  | READY | 2026-12-07 20:26:22 | 0.509042 | purged_holdout | 0.034304 | 3.320124 | 2025-10-29 | models/lightgbm/3d_lgb-3d-2026-11-09-v4-deadcol |
 | 122 | LIGHTGBM | `lgb-30d-2026-11-08-post-p49-holdout` |  | READY | 2026-11-09 14:43:43 | 0.389598 | purged_holdout | 0.049524 | 3.581332 | &mdash; | models/lightgbm/30d_lgb-30d-2026-11-08-post-p49-holdout |
 | 121 | LIGHTGBM | `lgb-7d-2026-11-08-post-p49-holdout` |  | READY | 2026-11-09 14:42:58 | 0.403654 | purged_holdout | 0.015027 | 1.292664 | &mdash; | models/lightgbm/7d_lgb-7d-2026-11-08-post-p49-holdout |
 | 120 | LIGHTGBM | `lgb-3d-2026-11-08-post-p49-holdout` |  | READY | 2026-11-09 14:42:18 | 0.478165 | purged_holdout | 0.008021 | 0.735145 | &mdash; | models/lightgbm/3d_lgb-3d-2026-11-08-post-p49-holdout |
@@ -153,7 +162,7 @@ Registry totals: **254** `LightGBMModelArtifact` rows, **3** active.
 | 7 | 2026-11-03 | 0.3597 | 0.3041 | 0.3362 | 60 | 0.534849 | 0.452167 | 0.5 |
 | 5 | 2026-09-21 | 0.3520 | 0.3161 | 0.3319 | 60 | 0.53019 | 0.476111 | 0.5 |
 
-`FeatureImportanceSnapshot`: **1,530** rows, latest id `2242`.
+`FeatureImportanceSnapshot`: **1,842** rows, latest id `2554`.
 
 
 ## On-disk LightGBM artifacts
@@ -175,6 +184,9 @@ Registry totals: **254** `LightGBMModelArtifact` rows, **3** active.
 | `30d_lgb-30d-2026-11-08-post-p49-holdout` | lgb-30d-2026-11-08-post-p49-holdout | 30 | 2026-11-09 14:43:42 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `30d_lgb-30d-2026-11-08-post-sentiment-holdout` | lgb-30d-2026-11-08-post-sentiment-holdout | 30 | 2026-11-09 11:36:12 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `30d_lgb-30d-2026-11-09` | lgb-30d-2026-11-09 | 30 | 2026-11-10 16:43:03 | 2016-06-01 → 2026-11-09 | 36 | none | native_nan |
+| `30d_lgb-30d-2026-11-09-ab-legacy` | lgb-30d-2026-11-09-ab-legacy | 30 | 2026-12-09 09:30:20 | 2016-06-01 → 2026-11-09 | 36 | none | native_nan |
+| `30d_lgb-30d-2026-11-09-ab-v4` | lgb-30d-2026-11-09-ab-v4 | 30 | 2026-12-09 09:20:21 | 2016-06-01 → 2026-11-09 | 34 | none | native_nan |
+| `30d_lgb-30d-2026-11-09-v4-deadcol` | lgb-30d-2026-11-09-v4-deadcol | 30 | 2026-12-07 20:27:36 | 2016-06-01 → 2026-11-09 | 34 | none | native_nan |
 | `30d_wf-board_only-2018-01-02-f0-h30` | wf-board_only-2018-01-02-f0-h30 | 30 | 2026-11-21 19:27:46 |  →  | 33 | &mdash; | ABSENT |
 | `30d_wf-board_only-2018-01-02-f1-h30` | wf-board_only-2018-01-02-f1-h30 | 30 | 2026-11-21 19:28:12 |  →  | 33 | &mdash; | ABSENT |
 | `30d_wf-board_only-2018-01-02-f2-h30` | wf-board_only-2018-01-02-f2-h30 | 30 | 2026-11-21 19:28:40 |  →  | 33 | &mdash; | ABSENT |
@@ -261,6 +273,9 @@ Registry totals: **254** `LightGBMModelArtifact` rows, **3** active.
 | `3d_lgb-3d-2026-11-08-post-p49-holdout` | lgb-3d-2026-11-08-post-p49-holdout | 3 | 2026-11-09 14:42:16 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `3d_lgb-3d-2026-11-08-post-sentiment-holdout` | lgb-3d-2026-11-08-post-sentiment-holdout | 3 | 2026-11-09 11:34:58 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `3d_lgb-3d-2026-11-09` | lgb-3d-2026-11-09 | 3 | 2026-11-10 16:41:38 | 2016-06-01 → 2026-11-09 | 36 | none | native_nan |
+| `3d_lgb-3d-2026-11-09-ab-legacy` | lgb-3d-2026-11-09-ab-legacy | 3 | 2026-12-09 09:29:07 | 2016-06-01 → 2026-11-09 | 36 | none | native_nan |
+| `3d_lgb-3d-2026-11-09-ab-v4` | lgb-3d-2026-11-09-ab-v4 | 3 | 2026-12-09 09:19:05 | 2016-06-01 → 2026-11-09 | 34 | none | native_nan |
+| `3d_lgb-3d-2026-11-09-v4-deadcol` | lgb-3d-2026-11-09-v4-deadcol | 3 | 2026-12-07 20:26:21 | 2016-06-01 → 2026-11-09 | 34 | none | native_nan |
 | `3d_wf-board_only-2018-01-02-f0-h3` | wf-board_only-2018-01-02-f0-h3 | 3 | 2026-11-21 19:19:26 |  →  | 33 | &mdash; | ABSENT |
 | `3d_wf-board_only-2018-01-02-f1-h3` | wf-board_only-2018-01-02-f1-h3 | 3 | 2026-11-21 19:19:52 |  →  | 33 | &mdash; | ABSENT |
 | `3d_wf-board_only-2018-01-02-f2-h3` | wf-board_only-2018-01-02-f2-h3 | 3 | 2026-11-21 19:20:22 |  →  | 33 | &mdash; | ABSENT |
@@ -347,6 +362,9 @@ Registry totals: **254** `LightGBMModelArtifact` rows, **3** active.
 | `7d_lgb-7d-2026-11-08-post-p49-holdout` | lgb-7d-2026-11-08-post-p49-holdout | 7 | 2026-11-09 14:42:57 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `7d_lgb-7d-2026-11-08-post-sentiment-holdout` | lgb-7d-2026-11-08-post-sentiment-holdout | 7 | 2026-11-09 11:35:36 | 2016-06-01 → 2026-11-08 | 39 | none | native_nan |
 | `7d_lgb-7d-2026-11-09` | lgb-7d-2026-11-09 | 7 | 2026-11-10 16:42:22 | 2016-06-01 → 2026-11-09 | 36 | none | native_nan |
+| `7d_lgb-7d-2026-11-09-ab-legacy` | lgb-7d-2026-11-09-ab-legacy | 7 | 2026-12-09 09:29:43 | 2016-06-01 → 2026-11-09 | 36 | none | native_nan |
+| `7d_lgb-7d-2026-11-09-ab-v4` | lgb-7d-2026-11-09-ab-v4 | 7 | 2026-12-09 09:19:44 | 2016-06-01 → 2026-11-09 | 34 | none | native_nan |
+| `7d_lgb-7d-2026-11-09-v4-deadcol` | lgb-7d-2026-11-09-v4-deadcol | 7 | 2026-12-07 20:26:59 | 2016-06-01 → 2026-11-09 | 34 | none | native_nan |
 | `7d_wf-board_only-2018-01-02-f0-h7` | wf-board_only-2018-01-02-f0-h7 | 7 | 2026-11-21 19:23:36 |  →  | 33 | &mdash; | ABSENT |
 | `7d_wf-board_only-2018-01-02-f1-h7` | wf-board_only-2018-01-02-f1-h7 | 7 | 2026-11-21 19:24:02 |  →  | 33 | &mdash; | ABSENT |
 | `7d_wf-board_only-2018-01-02-f2-h7` | wf-board_only-2018-01-02-f2-h7 | 7 | 2026-11-21 19:24:32 |  →  | 33 | &mdash; | ABSENT |
