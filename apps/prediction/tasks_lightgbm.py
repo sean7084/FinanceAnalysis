@@ -433,6 +433,20 @@ def _runtime_cache_key(*parts):
     return ('prediction_tasks_lightgbm', *parts)
 
 
+def _latest_factor_score(asset_id, as_of, cache=None):
+    cache_entry = _runtime_cache_key('latest_factor_score', int(asset_id), str(as_of))
+    if cache is not None and cache_entry in cache:
+        return cache[cache_entry]
+    factor = FactorScore.objects.filter(
+        asset_id=asset_id,
+        date__lte=as_of,
+        mode=FactorScore.FactorMode.COMPOSITE,
+    ).order_by('-date').first()
+    if cache is not None:
+        cache[cache_entry] = factor
+    return factor
+
+
 def _get_recent_ohlcv_rows(asset_id, as_of, limit=30, cache=None):
     cache_entry = _runtime_cache_key('recent_ohlcv_rows', int(asset_id), str(as_of), int(limit))
     if cache is not None and cache_entry in cache:
@@ -1129,11 +1143,7 @@ def _extract_features_for_asset(
     )
 
     # Phase 11: Multi-Factor Scores
-    factor = FactorScore.objects.filter(
-        asset_id=asset_id,
-        date__lte=as_of,
-        mode=FactorScore.FactorMode.COMPOSITE,
-    ).order_by('-date').first()
+    factor = _latest_factor_score(asset_id, as_of, cache=cache)
 
     features['pe_ttm_percentile'] = (
         _safe_float(

@@ -983,6 +983,9 @@ def _build_lightgbm_prediction_map(dt, horizon, cache, trade_decision_policy=Non
     asset_ids = _prediction_eligible_asset_ids(dt, cache)
     for prime_date in _lightgbm_indicator_prime_dates(dt):
         prime_indicator_candidates(asset_ids, prime_date, LIGHTGBM_INDICATOR_SIGNATURES, cache)
+    _prime_extractor_feature_cache(asset_ids, dt, cache)
+    _prime_decision_ohlcv_cache(asset_ids, dt, cache)
+    prime_indicator_candidates(asset_ids, dt, LIGHTGBM_DECISION_INDICATOR_SIGNATURES, cache)
     asset_loop_started = perf_counter()
     if resolved_backend == 'cpu_batched':
         mapping = _predict_lightgbm_for_assets_batched(
@@ -1099,7 +1102,121 @@ LIGHTGBM_INDICATOR_SIGNATURES = (
     ('MOM_5D', 'n_days', 5, 1),
     ('RS_SCORE', None, None, 1),
 )
+
+
+def _prime_extractor_feature_cache(asset_ids, dt, cache):
+    """Preload the extractor's recent-row window and latest FactorScore, one query each.
+
+    ``_get_recent_ohlcv_rows(limit=25)`` is a plain ordered slice with no gate, and
+    ``_latest_factor_score`` is a plain ``order_by('-date').first()``; both are installed
+    under the exact cache keys their cache-keyed readers use, so the primed path returns
+    the same row objects the single-asset queries would.
+    """
+    from django.contrib.postgres.expressions import ArraySubquery
+    from django.db.models import OuterRef
+
+    from apps.prediction import tasks_lightgbm as tl
+
+    asset_ids = list(asset_ids)
+    if not asset_ids:
+        return 0
+    columns = {}
+    for field in ('date', 'close', 'volume'):
+        correlated = (
+            OHLCV.objects.filter(asset_id=OuterRef('pk'), date__lte=dt)
+            .order_by('-date')
+            .values(field)[:25]
+        )
+        columns[field] = dict(
+            Asset.objects.filter(id__in=asset_ids)
+            .annotate(values=ArraySubquery(correlated))
+            .values_list('id', 'values')
+        )
+    factor_pks = dict(
+        Asset.objects.filter(id__in=asset_ids)
+        .annotate(values=ArraySubquery(
+            FactorScore.objects.filter(
+                asset_id=OuterRef('pk'),
+                date__lte=dt,
+                mode=FactorScore.FactorMode.COMPOSITE,
+            ).order_by('-date').values('pk')[:1]
+        ))
+        .values_list('id', 'values')
+    )
+    wanted = sorted({pk for pks in factor_pks.values() for pk in (pks or [])})
+    hydrated = {row.pk: row for row in FactorScore.objects.filter(pk__in=wanted)} if wanted else {}
+    primed = 0
+    for asset_id in asset_ids:
+        dates = columns['date'].get(asset_id) or []
+        closes = columns['close'].get(asset_id) or []
+        volumes = columns['volume'].get(asset_id) or []
+        cache[tl._runtime_cache_key('recent_ohlcv_rows', int(asset_id), str(dt), 25)] = [
+            {'date': row_date, 'close': close, 'volume': volume}
+            for row_date, close, volume in zip(dates, closes, volumes)
+        ]
+        pk_list = factor_pks.get(asset_id) or []
+        factor = hydrated.get(pk_list[0]) if pk_list else None
+        cache[tl._runtime_cache_key('latest_factor_score', int(asset_id), str(dt))] = factor
+        primed += 1
+    return primed
 LIGHTGBM_INDICATOR_PRIME_SESSIONS = 18
+
+
+def _prime_decision_ohlcv_cache(asset_ids, dt, cache):
+    """Install the odds decision read (last 60 high/low rows) for every asset in two queries.
+
+    The single-asset read in ``odds.estimate_trade_decision`` has no freshness gate --
+    it is a plain ``values('high', 'low')[:60]`` -- so priming the same ordered slice is
+    equivalent by construction. High and low arrive as two aligned ArraySubqueries (same
+    filter, same ordering, same limit), zipped back into the dict rows the read caches.
+    """
+    from django.contrib.postgres.expressions import ArraySubquery
+    from django.db.models import OuterRef
+
+    from apps.prediction.odds import _cache_key as odds_cache_key
+
+    asset_ids = list(asset_ids)
+    if not asset_ids:
+        return 0
+    columns = {}
+    for field in ('high', 'low'):
+        correlated = (
+            OHLCV.objects.filter(asset_id=OuterRef('pk'), date__lte=dt)
+            .order_by('-date')
+            .values(field)[:60]
+        )
+        columns[field] = dict(
+            Asset.objects.filter(id__in=asset_ids)
+            .annotate(values=ArraySubquery(correlated))
+            .values_list('id', 'values')
+        )
+    primed = 0
+    for asset_id in asset_ids:
+        highs = columns['high'].get(asset_id) or []
+        lows = columns['low'].get(asset_id) or []
+        cache[odds_cache_key('recent_rows', int(asset_id), str(dt))] = [
+            {'high': high, 'low': low} for high, low in zip(highs, lows)
+        ]
+        primed += 1
+    return primed
+
+# The decision-side reads are not covered by the 18-date prime above: odds.py
+# estimate_trade_decision reads BBANDS/SMA60/SMA50, and the extractor reads the
+# RETURN/RELATIVE_VOLUME/REALIZED_VOLATILITY indicators, all unprimed. Expanding the
+# 18-date set to include them was measured at 22.5 s -> 71.8 s (comment above), so they
+# are primed at the candidate date only -- one date's ArraySubquery per signature instead
+# of eighteen.
+LIGHTGBM_DECISION_INDICATOR_SIGNATURES = (
+    ('BBANDS', 'timeperiod', 20, 1),
+    ('SMA', 'timeperiod', 60, 1),
+    ('SMA', 'timeperiod', 50, 1),
+    ('RETURN_3D', 'n_days', 3, 1),
+    ('RETURN_5D', 'n_days', 5, 1),
+    ('RETURN_10D', 'n_days', 10, 1),
+    ('RELATIVE_VOLUME_5D', 'n_days', 5, 1),
+    ('RELATIVE_VOLUME_20D', 'n_days', 20, 1),
+    ('REALIZED_VOLATILITY_5D', 'window', 5, 1),
+)
 
 
 def _lightgbm_indicator_prime_dates(dt):
@@ -1137,6 +1254,7 @@ def _build_heuristic_prediction_map(dt, horizon, cache, trade_decision_policy=No
     mapping = {}
     eligible_asset_ids = list(_eligible_backtest_asset_ids(dt, cache))
     prime_indicator_candidates(eligible_asset_ids, dt, HEURISTIC_INDICATOR_SIGNATURES, cache)
+    _prime_decision_ohlcv_cache(eligible_asset_ids, dt, cache)
     for asset_id in eligible_asset_ids:
         mapping[asset_id] = _predict_heuristic_for_asset(asset_id, dt, horizon, cache, trade_decision_policy)
 
