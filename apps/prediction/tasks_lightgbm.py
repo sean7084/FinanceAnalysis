@@ -519,10 +519,51 @@ LEGACY_INTERACTION_FEATURE_SPECS = (
     ('northbound_flow_x_mom_5d', 'northbound_flow', 'mom_5d'),
 )
 
+#: Named (base, interaction-specs) pairs for the research-only feature-set switch.
+#: ``v4`` is the serving schema (31 base + 3 interactions = 34). ``legacy-2026-11`` is
+#: the pre-A5 36-column list the serving fleet (``lgb-*-2026-11-09``) declared — v4 plus
+#: the constant ``northbound_flow`` (0.5, no data dependency) and the legacy interaction
+#: (0.5 * mom_5d, an exact linear redundancy). Both legacy columns are still produced by
+#: the matrix builder, which makes a same-day A/B (same code, universe and holdout,
+#: differing only in the feature list) possible without reverting code. The legacy arm is
+#: research-only and must never activate — the command refuses it without ``--no-activate``.
+STOCK_FEATURE_SETS = {
+    'v4': (TRAINING_BASE_FEATURES_V3, INTERACTION_FEATURE_SPECS),
+    'legacy-2026-11': (
+        TRAINING_BASE_FEATURES_V3 + ('northbound_flow',),
+        INTERACTION_FEATURE_SPECS + LEGACY_INTERACTION_FEATURE_SPECS,
+    ),
+}
 
-def _build_interaction_features(df, feature_names):
+
+def resolve_stock_feature_set(name):
+    """The named ``(base, interaction_specs)`` pair; an unknown name is refused by name."""
+    try:
+        return STOCK_FEATURE_SETS[name]
+    except KeyError:
+        raise ValueError(
+            f'unknown stock feature set {name!r}; known: {sorted(STOCK_FEATURE_SETS)}'
+        ) from None
+
+
+def _ensure_feature_columns_present(columns, requested):
+    """Refuse a named feature list the builder cannot produce, by name.
+
+    Silently training fewer columns than the set declares (or dying inside pandas with a
+    bare KeyError) would hide a schema change behind a valid-looking artifact.
+    """
+    missing = [name for name in requested if name not in columns]
+    if missing:
+        raise ValueError(
+            'feature set columns missing from the built matrix: ' + ', '.join(missing)
+        )
+
+
+def _build_interaction_features(df, feature_names, specs=None):
     created = []
-    for output_name, left_name, right_name in INTERACTION_FEATURE_SPECS:
+    for output_name, left_name, right_name in (
+        specs if specs is not None else INTERACTION_FEATURE_SPECS
+    ):
         if left_name in df.columns and right_name in df.columns:
             df[output_name] = df[left_name] * df[right_name]
             created.append(output_name)
@@ -1463,6 +1504,8 @@ def _create_feature_matrix(
     universe_policy=None,
     pit_index_codes=None,
     st_layer=None,
+    base_features=None,
+    interaction_specs=None,
 ):
     """
     Create a feature matrix for all assets over a date range.
@@ -2030,7 +2073,9 @@ def _create_feature_matrix(
             errors='ignore',
         )
 
-        frames.append(asset_df[['date', 'asset_id', *TRAINING_BASE_FEATURES_V3]])
+        requested_base = base_features or TRAINING_BASE_FEATURES_V3
+        _ensure_feature_columns_present(asset_df.columns, requested_base)
+        frames.append(asset_df[['date', 'asset_id', *requested_base]])
 
     if not frames:
         timer.tick('per-asset masking produced no frames')
@@ -2042,7 +2087,9 @@ def _create_feature_matrix(
     df = pd.concat(frames, ignore_index=True)
     base_feature_names = [col for col in df.columns if col not in ['date', 'asset_id']]
     timer.tick(f'concatenated shape={df.shape}, building interaction features')
-    df, feature_names = _build_interaction_features(df, base_feature_names)
+    df, feature_names = _build_interaction_features(
+        df, base_feature_names, specs=interaction_specs,
+    )
     df.attrs['feature_names'] = feature_names
     timer.tick(f'done shape={df.shape} features={len(feature_names)}')
     return df
@@ -2346,7 +2393,7 @@ def _fit_lightgbm_horizon(X_train_aligned, horizon, selected_feature_names):
 
 
 @shared_task
-def train_lightgbm_models(training_start_date=None, training_end_date=None, horizons=None, version_tag='', use_snapshot_pruning=False, universe_policy=None, pit_index_codes=None, activate=True):
+def train_lightgbm_models(training_start_date=None, training_end_date=None, horizons=None, version_tag='', use_snapshot_pruning=False, universe_policy=None, pit_index_codes=None, activate=True, feature_set='v4'):
     """
     Train LightGBM models for 3, 7, 30-day horizons.
     Invoke manually or from an explicit operational workflow.
@@ -2417,12 +2464,15 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
 
     # Create feature and label matrices
     missing_value_strategy = MISSING_VALUE_STRATEGY_NATIVE_NAN
+    base_features, interaction_specs = resolve_stock_feature_set(feature_set)
     X_df = _create_feature_matrix(
         training_start,
         training_end,
         missing_value_strategy=missing_value_strategy,
         universe_policy=universe_policy,
         pit_index_codes=pit_index_codes,
+        base_features=base_features,
+        interaction_specs=interaction_specs,
     )
     feature_names = list(X_df.attrs.get('feature_names') or [col for col in X_df.columns if col not in ['date', 'asset_id']])
     # Say it at retrain time, which is the only moment it can still change anything.
@@ -2523,6 +2573,7 @@ def train_lightgbm_models(training_start_date=None, training_end_date=None, hori
             provenance = _model_provenance(training_start, training_end, selected_feature_names)
             artifact_metadata = {
                 'engineered_feature_version': 'v3',
+                'feature_set': feature_set,
                 'calibration_method': calibration_method,
                 MISSING_VALUE_STRATEGY_METADATA_KEY: missing_value_strategy,
                 'interaction_features': [name for name in selected_feature_names if '_x_' in name],
