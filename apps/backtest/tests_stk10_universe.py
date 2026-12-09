@@ -582,11 +582,16 @@ class SupersetSurfaceIntegrationTests(SimpleTestCase):
         artifact = LightGBMModelArtifact(
             id=47, version='lgb-7d-2026-11-09', horizon_days=7,
         )
-        with patch.object(tasks, '_get_lightgbm_runtime', return_value={'model_artifact': artifact}), \
-                patch.object(tasks, '_resolved_lightgbm_inference_backend', return_value='cpu_serial'), \
-                patch.object(tasks, '_prediction_eligible_asset_ids', return_value=[1]), \
-                patch.object(tasks, '_lightgbm_indicator_prime_dates', return_value=[]), \
-                patch.object(tasks, '_predict_lightgbm_for_asset', return_value={'up_probability': 0.6}) as predict:
+        with (
+            patch.object(tasks, '_get_lightgbm_runtime', return_value={'model_artifact': artifact}),
+            patch.object(tasks, '_resolved_lightgbm_inference_backend', return_value='cpu_serial'),
+            patch.object(tasks, '_prediction_eligible_asset_ids', return_value=[1]),
+            patch.object(tasks, '_lightgbm_indicator_prime_dates', return_value=[]),
+            patch.object(tasks, 'prime_indicator_candidates', return_value=0),
+            patch.object(tasks, '_prime_decision_ohlcv_cache', return_value=0),
+            patch.object(tasks, '_prime_extractor_feature_cache', return_value=0),
+            patch.object(tasks, '_predict_lightgbm_for_asset', return_value={'up_probability': 0.6}) as predict,
+        ):
             tasks._build_lightgbm_prediction_map(
                 D, 7, self._cache('research_full', False), run=self._run('research_full', False),
             )
@@ -610,11 +615,16 @@ class SupersetSurfaceIntegrationTests(SimpleTestCase):
         second_run = self._run('default', False)
         first_run.parameters['prediction_universe'] = 'arm'
         second_run.parameters['prediction_universe'] = 'arm'
-        with patch.object(tasks, '_get_lightgbm_runtime', return_value={'model_artifact': artifact}), \
-                patch.object(tasks, '_resolved_lightgbm_inference_backend', return_value='cpu_serial'), \
-                patch.object(tasks, '_prediction_eligible_asset_ids', return_value=[1]), \
-                patch.object(tasks, '_lightgbm_indicator_prime_dates', return_value=[]), \
-                patch.object(tasks, '_predict_lightgbm_for_asset', return_value={'up_probability': 0.6}) as predict:
+        with (
+            patch.object(tasks, '_get_lightgbm_runtime', return_value={'model_artifact': artifact}),
+            patch.object(tasks, '_resolved_lightgbm_inference_backend', return_value='cpu_serial'),
+            patch.object(tasks, '_prediction_eligible_asset_ids', return_value=[1]),
+            patch.object(tasks, '_lightgbm_indicator_prime_dates', return_value=[]),
+            patch.object(tasks, 'prime_indicator_candidates', return_value=0),
+            patch.object(tasks, '_prime_decision_ohlcv_cache', return_value=0),
+            patch.object(tasks, '_prime_extractor_feature_cache', return_value=0),
+            patch.object(tasks, '_predict_lightgbm_for_asset', return_value={'up_probability': 0.6}) as predict,
+        ):
             tasks._build_lightgbm_prediction_map(D, 7, first_cache, run=first_run)
             tasks._build_lightgbm_prediction_map(D, 7, second_cache, run=second_run)
 
