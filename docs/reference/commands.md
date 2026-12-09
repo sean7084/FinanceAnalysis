@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-07T03:37:33Z_
+_Generated: 2026-12-09T07:12:18Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -1007,6 +1007,7 @@ Backfill features and retrain 3/7/30-day LightGBM models end-to-end.
 | `--universe-policy` | value | &mdash; |  | Executable-universe policy for training (default / research_full / research_cap). Default: serving default. |
 | `--pit-index-codes` | value | &mdash; |  | Comma-separated PIT index codes for training (e.g. 000852.SH). Default: serving default. |
 | `--no-activate` | flag | `False` |  | Train without touching the serving fleet: new artifacts and ModelVersions are registered inactive and ensemble weights are not refreshed. |
+| `--feature-set` | value | `v4` |  | Named feature list (v4 = serving schema, 34 columns; legacy-2026-11 = the pre-A5 36-column list, research-only and requires --no-activate). |
 
 
 ### `rebuild_lstm_pipeline`

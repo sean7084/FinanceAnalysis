@@ -14,7 +14,7 @@ from apps.core.date_contract import (
 )
 from apps.markets.benchmarking import PITMembershipCoverageError, ensure_pit_membership_coverage
 from apps.markets.models import OHLCV
-from apps.prediction.tasks_lightgbm import train_lightgbm_models
+from apps.prediction.tasks_lightgbm import STOCK_FEATURE_SETS, train_lightgbm_models
 
 
 class Command(BaseCommand):
@@ -75,6 +75,13 @@ class Command(BaseCommand):
             action='store_true',
             help='Train without touching the serving fleet: new artifacts and ModelVersions are registered inactive and ensemble weights are not refreshed.',
         )
+        parser.add_argument(
+            '--feature-set',
+            default='v4',
+            choices=sorted(STOCK_FEATURE_SETS),
+            help='Named feature list (v4 = serving schema, 34 columns; legacy-2026-11 = the '
+                 'pre-A5 36-column list, research-only and requires --no-activate).',
+        )
 
     def _parse_date(self, value, name):
         try:
@@ -130,6 +137,13 @@ class Command(BaseCommand):
 
         horizons = self._parse_horizons(options['horizons'])
 
+        feature_set = str(options['feature_set'] or 'v4')
+        if feature_set != 'v4' and not options['no_activate']:
+            raise CommandError(
+                f'--feature-set {feature_set} is research-only (it can contain constant or '
+                'redundant columns); pair it with --no-activate so it cannot reach serving.'
+            )
+
         if not options['skip_backfill']:
             self.stdout.write('Running model data backfill...')
             backfill_kwargs = {
@@ -159,6 +173,7 @@ class Command(BaseCommand):
                 if options['pit_index_codes'] else None
             ),
             activate=activate,
+            feature_set=feature_set,
         )
 
         self.stdout.write(json.dumps(results, ensure_ascii=True, indent=2, sort_keys=True))
