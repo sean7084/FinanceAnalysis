@@ -938,6 +938,20 @@ metric.
 > over it yields another tuning measurement rather than restored out-of-sample
 > evidence -- no date in this contract changes that.
 
+> **Re-baseline notice (index valuation, 2026-12-15).** The ETF index-valuation family's
+> gate denominator is now the registered 20-code working set
+> (`docs/reports/preregistration/etf-valuation-working-set-2026-12-15.md`, digest
+> `daf76ae70db4`) — the mapped indices TuShare's `index_dailybasic` live-serves. The
+> 2026-12-15 sync lifted stored coverage from 6 codes / 17,168 rows to **20 codes /
+> 74,176 rows** (history from 2004). Readings against the old denominators — 299 mapped
+> indices (2.01%) and the ADV-eligible pool (12.1% / 14.5% `has_index_valuation`) — are
+> invalid for this family and are superseded by citation, not edited. Pool coverage stays
+> 20/299 mapped indices (6.69%) / 580/3009 ETFs: a declared limitation, not a gate.
+> `FEATURE_COLUMNS` is unchanged — the family remains outside the model schema.
+> Evidence: `docs/reports/etf-index-valuation-quality-2026-12-15-registration.md`
+> (pre-sync, fail 6/20) and `...-post-sync.md` (pass 20/20), ledger ids `7c5fc9644460`
+> and `fce17902c599`.
+
 ### Measured consequence of the ETF boundary
 
 Re-running the reference RULE configuration (`MONTHLY`, 3 positions, `mom60`,
