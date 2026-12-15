@@ -60,7 +60,7 @@ from apps.markets.models import (
     PointInTimeBenchmarkDaily,
 )
 from apps.etf_rotation import valuation_qc
-from apps.etf_rotation.models import ETFIndexMapping, IndexValuationDaily
+from apps.etf_rotation.models import IndexValuationDaily
 
 
 #: Distinct from ``None``, which is a real answer ("the factor table is empty"). Lets the
@@ -1001,17 +1001,18 @@ class Command(BaseCommand):
 
     def _validate_etf_index_valuation(self, trading_dates, start_date, end_date, writer, counters, table_counters, field_counters):
         """#66: exactly four rules, plus the spot-check rows that justify the verdict."""
+        working_set = set(valuation_qc.VALUATION_WORKING_SET)
         rows = list(
             IndexValuationDaily.objects
-            .filter(date__gte=start_date, date__lte=end_date)
+            .filter(date__gte=start_date, date__lte=end_date,
+                    index_code__in=valuation_qc.VALUATION_WORKING_SET)
             .order_by('index_code', 'date')
             .values('index_code', 'date', 'pe_ttm', 'pb', 'turnover_rate')
         )
-        mapped = set(ETFIndexMapping.objects.values_list('index_code', flat=True))
         expected = [day for day in trading_dates if start_date <= day <= end_date]
         report = valuation_qc.quality_report(
-            rows, mapped_indices=mapped,
-            expected_dates_by_index={code: expected for code in mapped},
+            rows, working_set=working_set,
+            expected_dates_by_index={code: expected for code in working_set},
             as_of=end_date,
         )
         for issue in report['issues']:
@@ -1034,8 +1035,8 @@ class Command(BaseCommand):
             })
         coverage = report['coverage']
         self.stdout.write(
-            f"  ETF valuation: {report['total']} row(s), index coverage "
-            f"{coverage['covered']}/{coverage['mapped']}, {len(report['issues'])} issue(s)"
+            f"  ETF valuation: {report['total']} row(s), working-set coverage "
+            f"{coverage['covered']}/{coverage['expected']}, {len(report['issues'])} issue(s)"
         )
         for row in report['spot_check']:
             self.stdout.write(

@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-09T07:12:18Z_
+_Generated: 2026-12-15T15:05:28Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -427,7 +427,7 @@ Run a pre-registered sensitivity grid over panel starts and arms.
 
 ### `report_etf_index_valuation_quality`
 
-Report IndexValuationDaily quality and file the spot-check table (#66).
+Report IndexValuationDaily quality against the registered working set (#157).
 
 | Option | Takes | Default | Required | Help |
 | --- | --- | --- | --- | --- |
@@ -435,6 +435,7 @@ Report IndexValuationDaily quality and file the spot-check table (#66).
 | `--end` | value | &mdash; |  | Panel end (ISO). Default: latest row. |
 | `--as-of` | value | &mdash; |  | Staleness reference date (ISO). |
 | `--out` | value | &mdash; |  | Markdown path. Default: docs/reports/etf-index-valuation-quality-<date>.md |
+| `--preregistration` | value | &mdash; |  | Pre-registration file; its sha256[:12] digest is recorded in the ledger row and the report. |
 
 
 ### `report_etf_rotation_evidence`
@@ -605,6 +606,8 @@ Sync index valuation history for every index mapped from an ETF.
 | `--limit` | value | `0` |  | Only the first N indices. |
 | `--pause` | value | `1.2` |  | Seconds between calls (default 1.2; the free tier throttles above roughly one call per second and then returns empty frames instead of an error). |
 | `--only-missing` | flag | `False` |  | Skip index codes that already have valuation rows. |
+| `--working-set` | flag | `False` |  | Sync only the registered #157 working set (VALUATION_WORKING_SET, intersected with the ETF mapping). |
+| `--dry-run` | flag | `False` |  | Print the codes that would be synced and exit (no API calls, no writes). |
 
 
 ### `sync_index_weight`
