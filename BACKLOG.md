@@ -17,6 +17,7 @@ intact, or being archived verbatim.
 ## Current state
 
 **2026-12-10 — S7 no-action on #138, S6 shipped on #139.** The DQ per-asset phase was re-measured (6 cells + interleaved A,B,B,A at 2y): per-asset is a tie warm and ~1.5–2% slower interleaved, so the pre-registered gating criterion fails and the production path is unchanged (`docs/reports/dq-bulk-vs-per-asset-2026-12-10.md`). The candidate-day decision reads shipped in PR #325: queries −62% (147,987 → 55,836 over an 18-run replay window), wall clock −37%, payload digest identical (`docs/reports/stock/candidate-day-batching-2026-12-09.md`).
+**2026-12-14 — #139 closed** on that result (owner decision): the residual cold-read cost, here and in #138, is deferred to the planned **database migration to SSD**, not to further query-shape work on the current storage.
 
 **2026-11-20 — universe campaign.** The CSI500 → CSI1000 executable-universe comparison opened (KB spec `notes/2026-11-09_csi500_vs_csi1000_comparison_spec.md` in investment-kb). W0-1 re-verification passed; this index was reconciled to GitHub issue state (#185). Campaign evidence: `docs/reports/stock/universe-campaign-evidence-2026.md`.
 
@@ -34,7 +35,7 @@ What remains is organised as three milestones. The ordering is a principle, not 
 **fix the measuring instrument before adding signal.** Much of what reads as "no edge" in the ETF
 results is currently indistinguishable from "the instrument cannot resolve the edge".
 
-- **M1 — measurement power** (Phase D): #138, #139
+- **M1 — measurement power** (Phase D): #138
 - **M2 — model quality** (Phase E): #137
 - **M3 — hygiene and micro-tasks**: #160
 - **Owner decisions** — deployment hygiene, not diffs: #150
@@ -49,19 +50,18 @@ Seven PRs came out of executing the milestones: [#163](https://github.com/sean70
 | Issue | One line | Gate |
 |---|---|---|
 | [#138](https://github.com/sean7084/FinanceAnalysis/issues/138) | DQ gate: bulk-read the per-asset phase — [PR #165](https://github.com/sean7084/FinanceAnalysis/pull/165), [PR #169](https://github.com/sean7084/FinanceAnalysis/pull/169) (sizing), the timestamp-column removal, and in-process sub-timers. **4.4× win at 6 months** (149.0 → 34.1 s). Two-year penalty **+10.6 s** (105.05 → 115.67 s), ~12 s of which was one prefetched column no consumer read. Byte-identical everywhere. **The residual IS in the reads** — `per_asset_prefetch` 77.2 / 86.6 s against `per_asset_loop_body` 39.1 / 40.7 s on two adjacent cold passes; the replay that showed bulk reads 6.85 s *cheaper* measured SELECT shapes with no loop, no writer and no link contention around them | **Closed by measurement 2026-12-10**: per-asset is not stably faster anywhere measured — warm-state ties at 6m/1y/2y and an interleaved A,B,B,A pair puts it ~1.5–2% slower (43.75/43.64 vs 42.54/42.81 s) — so no gating was implemented and the per-asset path stays deleted. What remains open is the cold bulk read itself: 122–135 s of the per-asset phase at every window. `bulk_2y_cold` = 134.82 s reproduces the recorded 134.5 s. Report: `docs/reports/dq-bulk-vs-per-asset-2026-12-10.md`. Caveat for anyone re-measuring: sequential cells can only make the first cell per window cold, and unchanged phases swing up to 10× between sessions |
-| [#139](https://github.com/sean7084/FinanceAnalysis/issues/139) | Backtest engine: candidate indicator IO — **fixed in [PR #170](https://github.com/sean7084/FinanceAnalysis/pull/170)** (stacked on #167). Run 1468 is **58 sessions** (not 28), 1,805.8 s = 31.1 s/day; a cold candidate day was 20.72 s / **5,490 queries** (2,994 of them `analytics_technicalindicator`). One `ArraySubquery` per read signature now replaces the per-asset reads: **5,490 → 3,001 queries/day**, adjacent cold pairs **-4.21 / -4.63 / -0.69 s**, projected 1,806 → ~1,626 s. Equivalence proven by payload hash (`067fd96138d90882` unchanged; `4ca3472d2df0f4ec` off-vs-on same day) plus **2,495 ordered-id comparisons, 0 mismatches** | the ~99 ms/query the plan inherited was DQ *server-side aggregate* cost, not link latency — these read at ~1.7 ms, which caps any query-count fix. the other ~3,000 queries/day (OHLCV recent-rows, factors, calendar staleness) are now addressed too: [PR #325](https://github.com/sean7084/FinanceAnalysis/pull/325) primes the decision-side reads (9 indicator signatures at the candidate date, the odds high/low window, the recent OHLCV window, the latest FactorScore) — on an 18-run replay window (one candidate day each) **147,987 → 55,836 queries (−62%)**, wall −37%, `asset_loop` 244 → 63 s, content-sorted payload digest identical; residual 7,135 fallbacks (≈396/run) unattributed, oracle shows no output change (`docs/reports/stock/candidate-day-batching-2026-12-09.md`). Run 1468 also made **0 trades over 58 sessions**, which was the instrument's question (adjudicated in the rev3 grid), not an IO one |
 
-#138 and #139 look like the same trap — per-asset fetches, one round trip at a time — but they
-are not the same size of problem, and the shared number that made them look alike turned out to
-be wrong. The named-cursor problem was already removed by the `db_scans` rewrite, so the
-expectation was query *count* — and on a short window that is what it was: the per-asset phase
+#138 is the long-window half of the per-asset-fetch trap. Its sibling #139 (candidate-day
+IO) closed 2026-12-14 on PR #325's −62% query result, with the residual cold-read cost deferred
+to the SSD migration. The named-cursor problem was already removed by the `db_scans` rewrite, so
+the expectation was query *count* — and on a short window that is what it was: the per-asset phase
 measured **149.0 s of 165 s (90%)**, and the bulk read took it to **34.1 s** with every detail
 CSV byte-identical. At two years the same change was *slower*, which is how the real term got
 found: two terms, not one. **Per-row materialisation cost** — one prefetched column no consumer
 read, worth ~12 s — and, once that was gone, **the bulk read's own I/O**: in-process sub-timers put
 prefetch at 77.2–86.6 s against a 39–41 s loop body, where an isolated SELECT replay had said the
-bulk reads were 6.85 s cheaper. The replay measured queries; the phase measures interleaving. #139's candidate day costs 3.8 ms per query, so batching there buys ~1.5–3×, not 4.4×;
-treating the ~99 ms link profile as general was the error. An earlier full-range profile had
+bulk reads were 6.85 s cheaper. The replay measured queries; the phase measures interleaving.
+Treating the ~99 ms link profile as general was the error. An earlier full-range profile had
 attributed **47.8%** to per-asset scans and **44.6%** to the universe/audit writes; both
 readings are true of their own window, and neither licenses quoting a full-range speedup before
 measuring one (the warning is in `db_scans.py:71`). #138 is a release gate, where the failure
