@@ -77,8 +77,8 @@ FEATURE_COLUMNS: tuple[str, ...] = (
 )
 
 #: Index-valuation columns: computed and stored, but **not** part of ``FEATURE_COLUMNS``.
-#: TuShare's ``index_dailybasic`` only covers six broad indices, which reaches 12% of the
-#: eligible pool -- far below the 70% pre-registered floor -- so a model trained on them
+#: TuShare's ``index_dailybasic`` live-probes at 38 indices (2026-12-15), of which 20 are
+#: in the 299-code ETF mapping (~6.7%) -- far below the 70% pre-registered floor -- so a model trained on them
 #: would learn "this fund has a broad-benchmark mapping" rather than a valuation signal.
 #: The plumbing stays (mapping table, valuation table, :func:`attach_index_valuation`) so a
 #: source with real coverage can switch them on by moving these names into the tuple above.
