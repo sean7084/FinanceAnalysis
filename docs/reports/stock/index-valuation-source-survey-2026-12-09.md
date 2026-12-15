@@ -53,3 +53,53 @@ regardless of points).
   measurement that would quote valuation features — the historical reports stay invalid for that
   family, exactly as the issue's acceptance requires.
 - Otherwise keep #157 **parked**; this survey changes no data and closes nothing.
+
+---
+
+## Addendum 2026-12-15 — full interface enumeration + live coverage probe
+
+The original survey checked `index_dailybasic` against its documentation and our stored rows,
+plus two free alternatives; it did **not** enumerate the rest of TuShare's index family or
+re-probe the live full-list coverage. The owner challenged that gap; this addendum closes it.
+Every number below is a live API probe on 2026-12-15 unless marked otherwise.
+
+### What the 指数专题 (doc_id=93) actually contains
+
+| interface | valuation fields? | coverage / gate | verdict for our 299 |
+| :--- | :--- | :--- | :--- |
+| `index_dailybasic` (128) | pe, pe_ttm, pb, turnover, mv | **38 codes live on 20261211** — not the doc's ~9 nor the MCP description's 6; our token has access | 20/299 overlap; thematic CSI still empty |
+| `sw_daily` (327) | **pe, pb**, float_mv, total_mv | 申万 `.SI` family (~439 codes); 5000 points; **our token: 40203 no permission** | 0/299 (mapping has no `.SI` codes) |
+| `ci_daily` (308) | none (OHLCV + vol/amount) | 中信 `.CI` family | no valuation to offer |
+| `idx_factor_pro` (358) | none (~90 technical factors) | 大盘 / 申万 / 中信 | technical only |
+| `index_daily`/`weekly`/`monthly`/mins (95/171/172/419/403/420), `index_global` (211), `vix_index` (498) | none | price only | — |
+| `index_basic` (94), `index_member`/`index_weight` (96), `etf_index` (386) | none | metadata / membership | — |
+| `daily_info` (215), 深圳市场每日交易情况 (268) | market-level stats | whole-exchange, not per-index | not per-index valuation |
+| 量化因子库 (485/486/490) | 未核实 | stock-factor library, not probed | out of scope until checked |
+
+### Live coverage vs our mapping (measured)
+
+- `index_dailybasic(trade_date=20261211)` returns **38** distinct codes, including CSI ones
+  (`000918/000919/000922/000941/000985/000988/000990/000994/000995/932000/H30184/H30269.CSI`).
+- **20 of the 38 are among our 299 mapped codes**; the other 18 are not (e.g. `000300.SH`,
+  `000905.SH`, `000852.SH` — suffix variants of indices we map under another code).
+- A thematic mapped code (`000859.CSI`) returns **empty** for 20261201–20261211.
+- `000985.CSI` (中证全指) has history back to **20150105** — the expanded coverage is not
+  forward-only.
+- Our DB holds 6 codes / 17,168 rows, last date 2026-10-23. `sync_index_valuation` iterates
+  **all** mapped codes (no hardcoded list), so the 6-code state reflects vendor coverage at the
+  last sync, not a limit in our code.
+
+### Corrected verdict
+
+1. The original "≈9 broad indices, a product boundary no tier can widen" claim is
+   **falsified**: live coverage is 38 and includes CSI codes with deep history. The doc text
+   and the MCP tool description are both stale; the local-row count (6) was true of our last
+   sync, not of the vendor today.
+2. Coverage against our pool is still **20/299 ≈ 6.7%**, far below the 70% floor; the thematic
+   CSI codes that make up most of the 188 remain uncovered.
+3. New actionable free step: **re-run `sync_index_valuation`** — expected to lift stored
+   coverage from 6 to ~20 codes with full history. It is a production write and needs the
+   owner's separate yes; nothing was executed in this survey.
+4. The purchase / declared-re-baseline decision for the remaining ~279 codes is unchanged.
+5. The stale comment at `apps/etf_rotation/features.py` ("only covers six broad indices …
+   12%") is corrected in the same PR to cite the measured 20/299.
