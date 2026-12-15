@@ -2267,7 +2267,7 @@ class MacroFreshnessTests(TestCase):
 
 
 class EtfIndexValuationQualityTests(TestCase):
-    """#66: four rules over the valuation table, and a filed spot-check table."""
+    """#157: rules over the valuation table against the registered working set."""
 
     def test_an_empty_valuation_table_reports_a_coverage_failure_not_silence(self):
         from datetime import date
@@ -2275,18 +2275,19 @@ class EtfIndexValuationQualityTests(TestCase):
         from apps.etf_rotation import valuation_qc
 
         report = valuation_qc.quality_report(
-            [], mapped_indices={'000300.SH'},
+            [], working_set={'000300.SH'},
             expected_dates_by_index={'000300.SH': []}, as_of=date(2026, 10, 27),
         )
 
         self.assertTrue(report['empty'])
         self.assertEqual(report['coverage']['ratio'], 0.0)
+        self.assertEqual(report['coverage']['expected'], 1)
         self.assertEqual(
             [issue['issue_type'] for issue in report['issues']],
             ['etf_index_valuation_empty'],
         )
 
-    def test_the_filed_report_carries_the_spot_check_that_justifies_terminating_the_family(self):
+    def test_the_filed_report_carries_the_spot_check_and_the_rebaseline_sections(self):
         from datetime import date
 
         from apps.etf_rotation import valuation_qc
@@ -2303,7 +2304,7 @@ class EtfIndexValuationQualityTests(TestCase):
             },
         ]
         report = valuation_qc.quality_report(
-            rows, mapped_indices={'000300.SH', '000905.SH'},
+            rows, working_set={'000300.SH', '399300.SZ'},
             expected_dates_by_index={
                 '000300.SH': [date(2026, 1, 2), date(2026, 1, 5)],
             },
@@ -2312,12 +2313,213 @@ class EtfIndexValuationQualityTests(TestCase):
 
         text = _render(
             report, start=date(2026, 1, 1), end=date(2026, 1, 31), as_of=date(2026, 1, 6),
+            pool={'mapped_indices': 2, 'working_set_in_mapped': 2,
+                  'etfs_in_working_set': 1, 'etf_universe': 1},
+            prereg_path='docs/reports/preregistration/etf-valuation-working-set-2026-12-15.md',
+            digest='0123456789ab', verdict='fail: etf_index_valuation_history_depth',
         )
 
         self.assertIn('## Spot check', text)
         self.assertIn('000300.SH', text)
         self.assertIn('1/2', text)
-        self.assertIn('Why the family was terminated', text)
+        self.assertIn('## Re-baseline (registered working set)', text)
+        self.assertIn('## Declared limitations', text)
+        self.assertIn('**Verdict:** fail: etf_index_valuation_history_depth', text)
+        self.assertNotIn('Why the family was terminated', text)
+
+
+class ValuationWorkingSetTests(TestCase):
+    """#157: the frozen pre-registration block and the code constant cannot drift apart."""
+
+    def _prereg_working_set(self):
+        import re
+        from pathlib import Path
+
+        from django.conf import settings
+
+        path = Path(settings.BASE_DIR) / (
+            'docs/reports/preregistration/etf-valuation-working-set-2026-12-15.md'
+        )
+        text = path.read_text(encoding='utf-8')
+        match = re.search(r'<!-- WORKING_SET -->\s*```\n(.*?)```', text, re.S)
+        self.assertIsNotNone(match)
+        return [line.strip() for line in match.group(1).splitlines() if line.strip()]
+
+    def test_the_constant_equals_the_frozen_prereg_block(self):
+        from apps.etf_rotation import valuation_qc
+
+        self.assertEqual(tuple(self._prereg_working_set()), valuation_qc.VALUATION_WORKING_SET)
+
+    def test_the_frozen_file_still_hashes_to_the_registered_digest(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        from apps.etf_rotation import evidence
+
+        path = Path(settings.BASE_DIR) / (
+            'docs/reports/preregistration/etf-valuation-working-set-2026-12-15.md'
+        )
+        self.assertEqual(evidence.preregistration_file_digest(path), 'daf76ae70db4')
+
+    def test_the_working_set_is_twenty_sorted_unique_codes(self):
+        from apps.etf_rotation import valuation_qc
+
+        working_set = valuation_qc.VALUATION_WORKING_SET
+        self.assertEqual(len(working_set), 20)
+        self.assertEqual(list(working_set), sorted(working_set))
+        self.assertEqual(len(set(working_set)), 20)
+        for code in working_set:
+            self.assertRegex(code, r'^\d{6}\.(SH|SZ|CSI)$')
+
+
+class ValuationRulesRebaselineTests(TestCase):
+    """#157: the gate is the working set; depth and per-code staleness can fail on their own."""
+
+    def _rows(self, code, n, *, pe=True, turnover_count=None, latest=None):
+        from datetime import date, timedelta
+
+        end = latest or date(2026, 12, 15)
+        rows = []
+        for i in range(n):
+            rows.append({
+                'index_code': code,
+                'date': end - timedelta(days=n - 1 - i),
+                'pe_ttm': 10.0 if pe else None,
+                'pb': 1.0 if pe else None,
+                'turnover_rate': 0.5 if (turnover_count is None or i < turnover_count) else None,
+            })
+        return rows
+
+    def _report(self, rows, working_set, as_of=None, **kw):
+        from datetime import date
+
+        from apps.etf_rotation import valuation_qc
+
+        return valuation_qc.quality_report(
+            rows, working_set=working_set,
+            expected_dates_by_index={code: [] for code in working_set},
+            as_of=as_of or date(2026, 12, 16), **kw,
+        )
+
+    def _issue_types(self, report):
+        return [issue['issue_type'] for issue in report['issues']]
+
+    def test_thirteen_of_twenty_working_set_codes_fail_coverage(self):
+        from apps.etf_rotation import valuation_qc
+
+        working_set = valuation_qc.VALUATION_WORKING_SET
+        rows = []
+        for code in working_set[:13]:
+            rows += self._rows(code, 250)
+        report = self._report(rows, working_set)
+        self.assertIn('etf_index_valuation_index_coverage', self._issue_types(report))
+        self.assertEqual(report['coverage']['covered'], 13)
+        self.assertEqual(report['coverage']['expected'], 20)
+
+    def test_fourteen_of_twenty_passes_coverage(self):
+        from apps.etf_rotation import valuation_qc
+
+        working_set = valuation_qc.VALUATION_WORKING_SET
+        rows = []
+        for code in working_set[:14]:
+            rows += self._rows(code, 250)
+        report = self._report(rows, working_set)
+        self.assertNotIn('etf_index_valuation_index_coverage', self._issue_types(report))
+
+    def test_249_sessions_fail_the_depth_rule_and_250_pass(self):
+        from apps.etf_rotation import valuation_qc
+
+        working_set = valuation_qc.VALUATION_WORKING_SET
+        rows = []
+        for code in working_set[:13]:
+            rows += self._rows(code, 250)
+        rows += self._rows(working_set[13], 249)
+        report = self._report(rows, working_set)
+        depth = [i for i in report['issues'] if i['issue_type'] == 'etf_index_valuation_history_depth']
+        self.assertEqual([i['index_code'] for i in depth], [working_set[13]])
+
+        rows2 = [row for row in rows if row['index_code'] != working_set[13]]
+        rows2 += self._rows(working_set[13], 250)
+        report2 = self._report(rows2, working_set)
+        self.assertNotIn('etf_index_valuation_history_depth', self._issue_types(report2))
+
+    def test_119_turnover_sessions_fail_the_depth_rule(self):
+        from apps.etf_rotation import valuation_qc
+
+        working_set = valuation_qc.VALUATION_WORKING_SET
+        rows = []
+        for code in working_set[:13]:
+            rows += self._rows(code, 250)
+        rows += self._rows(working_set[13], 250, turnover_count=119)
+        report = self._report(rows, working_set)
+        depth = [i for i in report['issues'] if i['issue_type'] == 'etf_index_valuation_history_depth']
+        self.assertEqual([i['index_code'] for i in depth], [working_set[13]])
+
+    def test_a_single_stale_code_warns_while_the_global_latest_is_fresh(self):
+        from datetime import date
+
+        from apps.etf_rotation import valuation_qc
+
+        working_set = valuation_qc.VALUATION_WORKING_SET
+        rows = []
+        for code in working_set[:13]:
+            rows += self._rows(code, 250, latest=date(2026, 12, 15))
+        rows += self._rows(working_set[13], 250, latest=date(2026, 11, 20))
+        report = self._report(rows, working_set, as_of=date(2026, 12, 16))
+        stale = [i for i in report['issues'] if i['issue_type'] == 'etf_index_valuation_index_stale']
+        self.assertEqual([i['index_code'] for i in stale], [working_set[13]])
+        self.assertFalse(report['staleness']['stale'])
+
+    def test_codes_outside_the_working_set_are_listed_not_counted(self):
+        from apps.etf_rotation import valuation_qc
+
+        working_set = valuation_qc.VALUATION_WORKING_SET
+        rows = []
+        for code in working_set[:14]:
+            rows += self._rows(code, 250)
+        rows += self._rows('999999.SH', 250, pe=False, turnover_count=0)
+        report = self._report(rows, working_set)
+        self.assertEqual(report['coverage']['out_of_set'], ['999999.SH'])
+        self.assertNotIn('etf_index_valuation_index_coverage', self._issue_types(report))
+        self.assertNotIn('etf_index_valuation_history_depth', self._issue_types(report))
+
+    def test_the_report_command_appends_one_ledger_row_with_the_prereg_digest(self):
+        import json
+        import os
+        import tempfile
+        from datetime import date
+        from pathlib import Path
+
+        from django.conf import settings
+        from django.core.management import call_command
+        from django.test import override_settings
+
+        from apps.etf_rotation import evidence
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = os.path.join(tmp, 'ledger.jsonl')
+            out = os.path.join(tmp, 'report.md')
+            prereg = str(Path(settings.BASE_DIR) / (
+                'docs/reports/preregistration/etf-valuation-working-set-2026-12-15.md'))
+            wanted_digest = evidence.preregistration_file_digest(prereg)
+            self.assertEqual(len(wanted_digest), 12)
+            with override_settings(ETF_EVIDENCE_PATH=ledger):
+                call_command(
+                    'report_etf_index_valuation_quality',
+                    preregistration=prereg, out=out, as_of=date(2026, 12, 16).isoformat(),
+                    verbosity=0,
+                )
+            text = Path(out).read_text(encoding='utf-8')
+            self.assertIn('## Re-baseline (registered working set)', text)
+            self.assertIn('## Declared limitations', text)
+            self.assertIn(wanted_digest, text)
+            lines = [line for line in Path(ledger).read_text(encoding='utf-8').splitlines() if line.strip()]
+            self.assertEqual(len(lines), 1)
+            record = json.loads(lines[0])
+            self.assertEqual(record['preregistration'], wanted_digest)
+            self.assertEqual(record['context']['measurement'], 'index_valuation_quality')
+            self.assertEqual(record['results']['coverage']['expected'], 20)
 
 
 class StaleBacktestSweepTests(TestCase):
