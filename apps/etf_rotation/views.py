@@ -590,6 +590,9 @@ class ETFRotationPositionViewSet(viewsets.ReadOnlyModelViewSet):
         etf_id = _int_param(params, 'etf')
         if etf_id is not None:
             qs = qs.filter(etf_id=etf_id)
+        ts_code = params.get('ts_code')
+        if ts_code:
+            qs = qs.filter(etf__ts_code=ts_code.upper())
         signal_id = _int_param(params, 'signal')
         if signal_id is not None:
             qs = qs.filter(signal_id=signal_id)

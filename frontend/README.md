@@ -157,8 +157,8 @@ layout and lazy-loaded through `React.lazy` + `Suspense`.
 | `/settings` | `SettingsPage` | Display language only |
 | `/data-limits` | `DataLimitsPage` | Stored data extents, the date contract, model thresholds, ETF coverage counts |
 
-Twenty routes render a page (each wrapped in `withSuspense`), and the table
-lists those twenty pages. Redirects live outside `App.tsx` in
+Twenty-three routes render a page (each wrapped in `withSuspense`), and the table
+lists those twenty-three pages. Redirects live outside `App.tsx` in
 `src/routes/redirects.tsx`: `/` -> `/dashboard`, `/models` -> `/stock/models`,
 `/backtest` -> `/stock/backtest`, `/indicator-board` -> `/stock/indicator-board`,
 `/stock` -> `/stock/screener`, `/stock/<symbol>` -> `/stock/detail/<symbol>`,

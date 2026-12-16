@@ -25,6 +25,7 @@ const navGroups: NavGroup[] = [
     items: [
       // Every route under `/stock/...` is a flat sibling, so each item still
       // needs `end`: without it every `/stock/...` link lights up together.
+      { to: '/stock/dashboard', key: 'nav.stockDashboard', exact: true },
       { to: '/stock/screener', key: 'nav.stockScreener', exact: true },
       { to: '/stock/indicator-board', key: 'nav.stockIndicatorBoard', exact: true },
       { to: '/stock/models', key: 'nav.stockModels', exact: true },
@@ -50,6 +51,7 @@ const navGroups: NavGroup[] = [
       // `/etf/models`, `/etf/universe` and `/etf/backtest` are siblings under a
       // prefix that is itself only a redirect (`/etf` -> the global overview), so
       // each still needs `end`.
+      { to: '/etf/dashboard', key: 'nav.etfDashboard', exact: true },
       { to: '/etf/models', key: 'nav.etfModels', exact: true },
       { to: '/etf/universe', key: 'nav.etfUniverse', exact: true },
       { to: '/etf/backtest', key: 'nav.etfBacktest', exact: true },
