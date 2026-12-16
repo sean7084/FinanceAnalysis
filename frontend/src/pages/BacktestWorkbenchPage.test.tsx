@@ -1029,7 +1029,11 @@ describe('BacktestWorkbenchPage runner controls', () => {
     })
 
     const extraRunsSelect = screen.getByLabelText('Extra Comparison Runs')
-    expect(mockFetchBacktestComparisonCurve).toHaveBeenCalledWith(84, [])
+    // The initial fetch is an effect: it may not have fired when the form first paints
+    // (seen as a CI-only flake). Wait for it instead of asserting synchronously.
+    await waitFor(() => {
+      expect(mockFetchBacktestComparisonCurve).toHaveBeenCalledWith(84, [])
+    })
 
     await user.selectOptions(extraRunsSelect, ['60', '52'])
 
