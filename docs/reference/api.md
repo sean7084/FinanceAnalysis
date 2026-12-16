@@ -276,7 +276,6 @@ response schemas are in Swagger; this is the map.
 | `/alerts/`, `/alert-events/` | analytics | Alert rules and fired events |
 | `/signals/` | analytics | Signal events |
 | `/factors/fundamentals/`, `/factors/capital-flows/` | factors | Snapshot tables behind `FactorScore` |
-| `/macro/snapshots/`, `/macro/contexts/`, `/macro/event-impacts/` | macro | Monthly macro surface and inferred regime |
 | `/prediction/`, `/prediction-model-versions/` | prediction | Heuristic predictions and the model registry |
 | `/lightgbm-predictions/`, `/lightgbm-models/`, `/ensemble-weights/` | prediction | LightGBM surface |
 | `/lstm-predictions/` | prediction | LSTM surface |

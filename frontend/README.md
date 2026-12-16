@@ -142,7 +142,12 @@ layout and lazy-loaded through `React.lazy` + `Suspense`.
 | `/stock/models` | `StockModelsPage` | Stock model registry, artifacts, ensemble weights, feature importance |
 | `/stock/backtest` | `BacktestWorkbenchPage` | Run creation, rolling batches, comparison curves, trade detail |
 | `/stock/detail/:symbol` | `StockDetailPage` | Single-asset detail with candlestick and probability charts |
-| `/macro` | `MacroContextPage` | Macro snapshots and inferred market regime |
+| `/macro` | `MacroOverviewPage` | Latest value of each macro series and the current phase |
+| `/macro/growth` | `MacroGrowthPage` | Manufacturing / non-manufacturing PMI and the 3-month delta |
+| `/macro/inflation` | `MacroInflationPage` | CPI, PPI and the scissors between them |
+| `/macro/rates` | `MacroRatesPage` | Seven treasury tenors and the 10Y-3Y slope |
+| `/macro/fx` | `MacroFxPage` | FXCM dollar index basket and CNY per USD |
+| `/macro/regime` | `MacroRegimePage` | Macro phase and event-tag history |
 | `/etf/models` | `EtfModelsPage` | ETF model status: ETF ranker card, strategy parameters |
 | `/etf/universe` | `EtfUniversePage` | The rankable ETF directory with search and paging |
 | `/etf/backtest` | `EtfBacktestWorkbenchPage` | ETF rule-backtest creation, progress, pause/resume, server-side sorting |
@@ -152,8 +157,8 @@ layout and lazy-loaded through `React.lazy` + `Suspense`.
 | `/settings` | `SettingsPage` | Display language only |
 | `/data-limits` | `DataLimitsPage` | Stored data extents, the date contract, model thresholds, ETF coverage counts |
 
-Fifteen routes render a page (each wrapped in `withSuspense`), and the table
-lists those fifteen pages. Redirects live outside `App.tsx` in
+Twenty routes render a page (each wrapped in `withSuspense`), and the table
+lists those twenty pages. Redirects live outside `App.tsx` in
 `src/routes/redirects.tsx`: `/` -> `/dashboard`, `/models` -> `/stock/models`,
 `/backtest` -> `/stock/backtest`, `/indicator-board` -> `/stock/indicator-board`,
 `/stock` -> `/stock/screener`, `/stock/<symbol>` -> `/stock/detail/<symbol>`,

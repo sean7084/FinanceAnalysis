@@ -3,7 +3,11 @@ import { TableSkeleton } from '../components/layout/TableSkeleton'
 import { useApiResource } from '../hooks/useApiResource'
 import { useI18n } from '../useI18n'
 
-export function MacroContextPage() {
+/**
+ * The macro phase and event-tag history. This was `MacroContextPage`; the
+ * overview now lives at `/macro` and each topic has its own page.
+ */
+export function MacroRegimePage() {
   const { t } = useI18n()
   const contextsResource = useApiResource<MacroContextDto[]>(
     'macro/contexts?limit=30',
@@ -14,8 +18,8 @@ export function MacroContextPage() {
   return (
     <section>
       <header className="page-header">
-        <h2>{t('macro.title')}</h2>
-        <p>{t('macro.desc')}</p>
+        <h2>{t('macro.regime.title')}</h2>
+        <p>{t('macro.regime.desc')}</p>
       </header>
       <div className="card">
         {contextsResource.loading && <TableSkeleton columns={3} rows={6} />}

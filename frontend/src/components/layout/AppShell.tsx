@@ -29,7 +29,19 @@ const navGroups: NavGroup[] = [
       { to: '/stock/indicator-board', key: 'nav.stockIndicatorBoard', exact: true },
       { to: '/stock/models', key: 'nav.stockModels', exact: true },
       { to: '/stock/backtest', key: 'nav.stockBacktest', exact: true },
-      { to: '/macro', key: 'nav.macro', exact: true },
+    ],
+  },
+  {
+    key: 'nav.group.macro',
+    items: [
+      // Flat siblings: the overview is a sibling page, not a parent layout,
+      // so each item keeps `end`.
+      { to: '/macro', key: 'nav.macroOverview', exact: true },
+      { to: '/macro/growth', key: 'nav.macroGrowth', exact: true },
+      { to: '/macro/inflation', key: 'nav.macroInflation', exact: true },
+      { to: '/macro/rates', key: 'nav.macroRates', exact: true },
+      { to: '/macro/fx', key: 'nav.macroFx', exact: true },
+      { to: '/macro/regime', key: 'nav.macroRegime', exact: true },
     ],
   },
   {

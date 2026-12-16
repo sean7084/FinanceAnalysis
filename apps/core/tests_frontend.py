@@ -67,7 +67,7 @@ class SPAFallbackRoutingTests(TestCase):
         The SPA's react-router-dom handles ``/dashboard`` on the client, so the
         catch-all in ``config/urls.py`` must serve the shell rather than 404.
         """
-        for path in ("/dashboard", "/stock/models", "/stock/detail/600519", "/macro", "/etf/models"):
+        for path in ("/dashboard", "/stock/models", "/stock/detail/600519", "/macro", "/macro/rates", "/etf/models"):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
@@ -134,13 +134,18 @@ class PageLoadLatencyHarnessTests(SimpleTestCase):
         Path(__file__).resolve().parents[2] / "scripts" / "measure_browser_time_to_data.sh"
     )
 
-    # The fifteen routed pages, per the router in frontend/src/App.tsx.
+    # The twenty routed pages, per the router in frontend/src/App.tsx.
     EXPECTED_GROUPS = {
         "Dashboard",
         "Stock Screener",
         "Indicator Board",
         "Stock Detail",
-        "Macro Context",
+        "Macro Overview",
+        "Macro Growth",
+        "Macro Inflation",
+        "Macro Rates",
+        "Macro FX",
+        "Macro Regime",
         "Stock Models",
         "Stock Backtest",
         "ETF Models",
