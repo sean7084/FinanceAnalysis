@@ -202,7 +202,7 @@ if [[ -z "$STOCK_SYMBOL" ]]; then
 	exit 1
 fi
 
-ROUTES=("/dashboard" "/stock/screener" "/stock/indicator-board" "/stock/models" "/stock/backtest" "/stock/detail/$STOCK_SYMBOL" "/macro" "/etf/models" "/etf/universe" "/etf/backtest" "/backfill" "/processes" "/alerts" "/settings" "/data-limits")
+ROUTES=("/dashboard" "/stock/screener" "/stock/indicator-board" "/stock/models" "/stock/backtest" "/stock/detail/$STOCK_SYMBOL" "/macro" "/macro/growth" "/macro/inflation" "/macro/rates" "/macro/fx" "/macro/regime" "/etf/models" "/etf/universe" "/etf/backtest" "/backfill" "/processes" "/alerts" "/settings" "/data-limits")
 RAW="$OUT_DIR/raw.jsonl"
 : >"$RAW"
 ITERATIONS="${ITERATIONS:-$([[ "$COLD" == "1" ]] && echo 1 || echo 3)}"

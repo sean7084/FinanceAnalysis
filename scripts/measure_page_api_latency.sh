@@ -168,8 +168,16 @@ ENDPOINTS=(
 	"Stock Detail|prediction|/prediction/$ASSET_SYMBOL/"
 	"Stock Detail|lightgbm prediction|/lightgbm-predictions/$ASSET_SYMBOL/"
 	# The sentiment endpoint was decommissioned; this row timed a dead URL.
-	# Macro Context: fetchMacroContexts(30), not the Dashboard's page_size=1.
-	'Macro Context|macro contexts|/macro/contexts/?page_size=30'
+	# Macro Overview: the whole snapshot table plus the current context.
+	'Macro Overview|macro snapshots|/macro/snapshots/?page_size=1000'
+	'Macro Overview|current context|/macro/contexts/current/'
+	# Growth / Inflation / Rates / FX: the same snapshots read, amortised by queryCache.
+	'Macro Growth|macro snapshots|/macro/snapshots/?page_size=1000'
+	'Macro Inflation|macro snapshots|/macro/snapshots/?page_size=1000'
+	'Macro Rates|macro snapshots|/macro/snapshots/?page_size=1000'
+	'Macro FX|macro snapshots|/macro/snapshots/?page_size=1000'
+	# Macro Regime: the phase/event history table.
+	'Macro Regime|macro contexts|/macro/contexts/?page_size=30'
 	'Stock Models|model versions|/prediction-model-versions/?page_size=20'
 	'Stock Models|lightgbm models|/lightgbm-models/?page_size=20'
 	'Stock Models|ensemble weights|/ensemble-weights/?page_size=20'
@@ -385,7 +393,8 @@ lines += [
 # One budget per routed page in frontend/src/App.tsx. Settings is in the list
 # even though it makes no API call, because its cost is the SPA shell.
 BUDGETS = {page: 3.0 for page in (
-    'Dashboard', 'Stock Screener', 'Indicator Board', 'Stock Detail', 'Macro Context',
+    'Dashboard', 'Stock Screener', 'Indicator Board', 'Stock Detail',
+    'Macro Overview', 'Macro Growth', 'Macro Inflation', 'Macro Rates', 'Macro FX', 'Macro Regime',
     'Stock Models', 'Stock Backtest', 'ETF Models', 'ETF Universe', 'ETF Backtest',
     'Alert Center', 'Settings', 'Data Limits', 'Backfill', 'Processes',
 )}

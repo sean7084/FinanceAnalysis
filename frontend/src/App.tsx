@@ -11,7 +11,12 @@ const IndicatorBoardPage = lazy(() => import('./pages/IndicatorBoardPage').then(
 const StockDetailPage = lazy(() => import('./pages/StockDetailPage').then((m) => ({ default: m.StockDetailPage })))
 const StockModelsPage = lazy(() => import('./pages/StockModelsPage').then((m) => ({ default: m.StockModelsPage })))
 const BacktestWorkbenchPage = lazy(() => import('./pages/BacktestWorkbenchPage').then((m) => ({ default: m.BacktestWorkbenchPage })))
-const MacroContextPage = lazy(() => import('./pages/MacroContextPage').then((m) => ({ default: m.MacroContextPage })))
+const MacroOverviewPage = lazy(() => import('./pages/MacroOverviewPage').then((m) => ({ default: m.MacroOverviewPage })))
+const MacroGrowthPage = lazy(() => import('./pages/MacroGrowthPage').then((m) => ({ default: m.MacroGrowthPage })))
+const MacroInflationPage = lazy(() => import('./pages/MacroInflationPage').then((m) => ({ default: m.MacroInflationPage })))
+const MacroRatesPage = lazy(() => import('./pages/MacroRatesPage').then((m) => ({ default: m.MacroRatesPage })))
+const MacroFxPage = lazy(() => import('./pages/MacroFxPage').then((m) => ({ default: m.MacroFxPage })))
+const MacroRegimePage = lazy(() => import('./pages/MacroRegimePage').then((m) => ({ default: m.MacroRegimePage })))
 const EtfModelsPage = lazy(() => import('./pages/EtfModelsPage').then((m) => ({ default: m.EtfModelsPage })))
 const EtfUniversePage = lazy(() => import('./pages/EtfUniversePage').then((m) => ({ default: m.EtfUniversePage })))
 const EtfBacktestWorkbenchPage = lazy(() => import('./pages/EtfBacktestWorkbenchPage').then((m) => ({ default: m.EtfBacktestWorkbenchPage })))
@@ -49,7 +54,12 @@ const router = createBrowserRouter([
       { path: 'stock/models', element: withSuspense(<StockModelsPage />) },
       { path: 'stock/backtest', element: withSuspense(<BacktestWorkbenchPage />) },
       { path: 'stock/detail/:symbol', element: withSuspense(<StockDetailPage />) },
-      { path: 'macro', element: withSuspense(<MacroContextPage />) },
+      { path: 'macro', element: withSuspense(<MacroOverviewPage />) },
+      { path: 'macro/growth', element: withSuspense(<MacroGrowthPage />) },
+      { path: 'macro/inflation', element: withSuspense(<MacroInflationPage />) },
+      { path: 'macro/rates', element: withSuspense(<MacroRatesPage />) },
+      { path: 'macro/fx', element: withSuspense(<MacroFxPage />) },
+      { path: 'macro/regime', element: withSuspense(<MacroRegimePage />) },
       { path: 'etf/models', element: withSuspense(<EtfModelsPage />) },
       { path: 'etf/universe', element: withSuspense(<EtfUniversePage />) },
       { path: 'etf/backtest', element: withSuspense(<EtfBacktestWorkbenchPage />) },

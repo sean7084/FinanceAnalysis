@@ -677,6 +677,44 @@ export async function fetchMacroContexts(limit = 20): Promise<MacroContextDto[]>
   return payload.results
 }
 
+export interface MacroSnapshotDto {
+  id: number
+  date: string
+  fxcm_usdollar: string | null
+  cny_usd: string | null
+  cn6m_yield: string | null
+  cn1y_yield: string | null
+  cn3y_yield: string | null
+  cn5y_yield: string | null
+  cn7y_yield: string | null
+  cn10y_yield: string | null
+  cn30y_yield: string | null
+  pmi_manufacturing: string | null
+  pmi_non_manufacturing: string | null
+  cpi_yoy: string | null
+  ppi_yoy: string | null
+  metadata: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+type MacroSnapshotPage = Paginated<MacroSnapshotDto>
+
+// One request covers the whole table (~204 rows) under the 1000 page-size cap.
+// The viewset orders newest-first, so the rows are reversed here.
+export async function fetchMacroSnapshots(): Promise<MacroSnapshotDto[]> {
+  const payload = await apiGet<MacroSnapshotPage>('/macro/snapshots/?page_size=1000')
+  return [...payload.results].reverse()
+}
+
+export async function fetchMacroCurrentContext(): Promise<MacroContextDto | null> {
+  const payload = await apiGetSafe<MacroContextDto | { detail: string }>(
+    '/macro/contexts/current/',
+    { detail: 'No active context found.' },
+  )
+  return 'macro_phase' in payload ? payload : null
+}
+
 export async function fetchBacktestRuns(limit = 20): Promise<BacktestRunDto[]> {
   const payload = await apiGet<Paginated<BacktestRunDto>>(`/backtest/?page_size=${limit}`)
   return payload.results
