@@ -38,6 +38,7 @@ from apps.markets.models import (
 )
 from apps.prediction.models import PredictionResult
 from apps.prediction.models_lightgbm import LightGBMPrediction
+from apps.stock_ledger.models import StockSelectionSignal
 
 from . import freshness
 from .models import AlertEvent, AlertRule, SignalEvent, TechnicalIndicator
@@ -134,6 +135,7 @@ class FreshnessFixture(TestCase):
         self._seed_derived_layers()
         self._seed_etf()
         MacroSnapshot.objects.create(date=D)
+        StockSelectionSignal.objects.create(date=D, driver='LIGHTGBM', horizon_days=7)
 
     def _seed_derived_layers(self, *, day=D):
         anchor = self.assets[0]
@@ -180,11 +182,11 @@ def _domain(report, key):
 
 
 class FreshnessReportTests(FreshnessFixture):
-    def test_the_report_covers_eleven_domains_with_the_full_key_set(self):
+    def test_the_report_covers_twelve_domains_with_the_full_key_set(self):
         # No rows at all: every domain must still be present and answer ``missing``.
         for model in (OHLCV, TechnicalIndicator, SignalEvent, FactorScore, PredictionResult,
                       LightGBMPrediction, ETFDaily, BenchmarkIndexDaily, ETFFeatureSnapshot,
-                      ETFRotationSignal, MacroSnapshot, IndexMembership):
+                      ETFRotationSignal, StockSelectionSignal, MacroSnapshot, IndexMembership):
             model.objects.all().delete()
 
         report = self.report(_at(D, 23))
@@ -562,7 +564,7 @@ class DataStaleAlertTests(FreshnessFixture):
 
         # Idempotent: a second poll adds nothing.
         self._run(_at(D, 23))
-        self.assertEqual(seeded.count(), 7)
+        self.assertEqual(seeded.count(), 8)
 
     def test_check_alert_rules_pages_once_per_stale_domain(self):
         self._stale_factor_scores()

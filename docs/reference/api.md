@@ -281,7 +281,7 @@ response schemas are in Swagger; this is the map.
 | `/lstm-predictions/` | prediction | LSTM surface |
 | `/backtest/`, `/backtest-trades/` | backtest | Runs, lifecycle actions, comparison curves, trade detail |
 | `/etf/universe/`, `/etf/daily/`, `/etf/features/`, `/etf/signals/`, `/etf/positions/`, `/etf/backtests/` | etf_rotation | ETF rotation: fund directory, daily bars, point-in-time features, rotation signals, position legs, and a create/pause/resume/rerun/restart/delete backtest surface |
-| `/system/date-contract/`, `/system/data-limits/`, `/system/freshness/`, `/system/schedule/`, `/system/celery-active/` | core | Read-only introspection: the date contract, stored-data extent and model thresholds, the eleven-domain freshness report (cached 900 s), the 48-hour beat forecast (cached 300 s), and the worker task probe (cached 30 s, degrades instead of failing) |
+| `/system/date-contract/`, `/system/data-limits/`, `/system/freshness/`, `/system/schedule/`, `/system/celery-active/` | core | Read-only introspection: the date contract, stored-data extent and model thresholds, the twelve-domain freshness report (cached 900 s), the 48-hour beat forecast (cached 300 s), and the worker task probe (cached 30 s, degrades instead of failing) |
 | `/catchup/runs/`, `/catchup/series/` | catchup | Backfill audit trail (filterable, paginated), the zero-quota gap survey at `runs/gaps/`, the live pass at `runs/current/`, the series registry, and the bounded `runs/trigger/` action |
 | `/developer/changelog/` | developer | Public, read-only API changelog |
 
@@ -591,7 +591,7 @@ useless, so nothing but what a worker is executing *right now* is visible.
 
 ### System freshness report
 
-`GET /api/v1/system/freshness/` answers, for eleven domains, *how far the newest
+`GET /api/v1/system/freshness/` answers, for twelve domains, *how far the newest
 stored watermark trails the session it should hold*. It is computed on read by
 `apps/analytics/freshness.py` — never stored — so a recovering feed goes green
 with no cleanup row — and is cached under `STOCK_FRESHNESS_CACHE_SECONDS`

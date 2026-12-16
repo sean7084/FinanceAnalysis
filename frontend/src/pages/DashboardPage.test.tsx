@@ -125,6 +125,7 @@ const FRESHNESS_DOMAINS: Array<[string, string]> = [
   ['etf_benchmark', 'ETF benchmark index'],
   ['etf_features', 'ETF feature snapshots'],
   ['etf_signal', 'ETF rotation signal'],
+  ['stock_ledger', 'Stock ledger signal'],
   ['macro', 'Macro snapshots'],
 ]
 
@@ -250,6 +251,7 @@ describe('DashboardPage freshness panel', () => {
         freshnessDomain('etf_bars', 'ETF daily bars'),
         freshnessDomain('etf_benchmark', 'ETF benchmark index'),
         freshnessDomain('etf_features', 'ETF feature snapshots'),
+        freshnessDomain('stock_ledger', 'Stock ledger signal'),
         freshnessDomain('etf_signal', 'ETF rotation signal', {
           latest: '2026-10-29', lag_sessions: 1, status: 'stale', reason_code: 'signal_lag',
           detail: {
@@ -276,7 +278,7 @@ describe('DashboardPage freshness panel', () => {
     expect(await screen.findByText('Data Freshness')).toBeInTheDocument()
     // Every domain gets a card, including the healthy ones: "green" has to be
     // visible or it is indistinguishable from "not checking".
-    expect(container.querySelectorAll('.freshness-panel .metric-card')).toHaveLength(11)
+    expect(container.querySelectorAll('.freshness-panel .metric-card')).toHaveLength(12)
 
     const okCard = screen.getByText('Stock daily bars').closest('article')!
     expect(okCard).toHaveClass('fresh-ok')
