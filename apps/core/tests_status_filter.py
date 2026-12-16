@@ -53,13 +53,21 @@ class EtfStatusFilterTests(_StatusFilterCases, APITestCase):
 
 class EtfPositionTsCodeFilterTests(APITestCase):
     def test_ts_code_filter_is_case_insensitive_and_exact(self):
-        from apps.etf_rotation.models import ETFRotationPosition, ETFUniverse
+        from apps.etf_rotation.models import ETFRotationPosition, ETFRotationSignal, ETFUniverse
 
         fund_a = ETFUniverse.objects.create(ts_code='512890.SH', symbol='512890', name='Bank ETF')
         fund_b = ETFUniverse.objects.create(ts_code='510500.SH', symbol='510500', name='CSI 500 ETF')
+        # A production signal: rows with signal=None are dropped by the viewset's
+        # SHADOW exclusion (NOT(NULL) is not true in SQL).
+        signal = ETFRotationSignal.objects.create(
+            date=date(2026, 9, 1), signal_type=ETFRotationSignal.SignalType.WEEKLY,
+            model_version='rule-v1',
+        )
         for fund in (fund_a, fund_b):
             ETFRotationPosition.objects.create(
-                etf=fund, entry_date=date(2026, 9, 1), entry_price='1.0000', weight=0.5,
+                etf=fund, signal=signal, entry_date=date(2026, 9, 1),
+                entry_price='1.0000', weight=0.5,
+                metadata={'signal_type': 'WEEKLY'},
             )
 
         response = self.client.get('/api/v1/etf/positions/?ts_code=512890.sh')
