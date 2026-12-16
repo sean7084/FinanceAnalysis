@@ -137,6 +137,7 @@ layout and lazy-loaded through `React.lazy` + `Suspense`.
 | Path | Page | Purpose |
 | --- | --- | --- |
 | `/dashboard` | `DashboardPage` | Freshness panel, ETF summary, stock model summary: KPIs, today's signal events, the not-yet-enabled ledger notice |
+| `/stock/dashboard` | `StockDashboardPage` | Stock model KPIs, today signals and open simulated positions |
 | `/stock/screener` | `StockScreenerPage` | Candidate filter configuration, carried-over backtest reminder fields, filtered candidate table |
 | `/stock/indicator-board` | `IndicatorBoardPage` | All-stocks technical indicator board |
 | `/stock/models` | `StockModelsPage` | Stock model registry, artifacts, ensemble weights, feature importance |
@@ -148,6 +149,8 @@ layout and lazy-loaded through `React.lazy` + `Suspense`.
 | `/macro/rates` | `MacroRatesPage` | Seven treasury tenors and the 10Y-3Y slope |
 | `/macro/fx` | `MacroFxPage` | FXCM dollar index basket and CNY per USD |
 | `/macro/regime` | `MacroRegimePage` | Macro phase and event-tag history |
+| `/etf/dashboard` | `EtfDashboardPage` | Rotation signal, selection and ranking, simulated ledger, equity comparison |
+| `/etf/detail/:code` | `EtfDetailPage` | Per-fund detail: bars, features, ledger legs, recent rankings |
 | `/etf/models` | `EtfModelsPage` | ETF model status: ETF ranker card, strategy parameters |
 | `/etf/universe` | `EtfUniversePage` | The rankable ETF directory with search and paging |
 | `/etf/backtest` | `EtfBacktestWorkbenchPage` | ETF rule-backtest creation, progress, pause/resume, server-side sorting |
@@ -161,8 +164,8 @@ Twenty-three routes render a page (each wrapped in `withSuspense`), and the tabl
 lists those twenty-three pages. Redirects live outside `App.tsx` in
 `src/routes/redirects.tsx`: `/` -> `/dashboard`, `/models` -> `/stock/models`,
 `/backtest` -> `/stock/backtest`, `/indicator-board` -> `/stock/indicator-board`,
-`/stock` -> `/stock/screener`, `/stock/<symbol>` -> `/stock/detail/<symbol>`,
-and `/etf`, `/etf/<typo>`, `/etf/<typo>/<more>` -> `/dashboard`. They are
+`/stock` -> `/stock/dashboard`, `/stock/<symbol>` -> `/stock/detail/<symbol>`,
+and `/etf`, `/etf/<typo>`, `/etf/<typo>/<more>` -> `/etf/dashboard`. They are
 `<Navigate replace>` elements and deliberately not wrapped, because
 `apps/core/tests_frontend.py` counts page wrappers rather than URL entries — and
 a legacy `path:` literal in `App.tsx` would derive a measured-route prefix that
