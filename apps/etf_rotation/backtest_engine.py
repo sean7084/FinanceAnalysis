@@ -2449,9 +2449,14 @@ def _persist_progress(run: Any, ctx: _Context, cursor: int, total_sessions: int)
     # only. Slippage is a market-impact cost, not a fee, and is reported separately.
     run.total_fees = float(ctx.state.total_commission)
     run.status = ETFRotationBacktest.Status.RUNNING
-    run.save(update_fields=[
-        'report', 'equity_curve', 'trade_log', 'total_fees', 'status', 'updated_at',
-    ])
+    # A guarded UPDATE, not save(): on a pk that no longer exists Django falls
+    # through to INSERT and resurrects a deleted row under the same id. update()
+    # does not apply auto_now, so updated_at is written explicitly -- it is the
+    # staleness clock task_health reads.
+    ETFRotationBacktest.objects.filter(pk=run.pk).update(
+        report=run.report, equity_curve=run.equity_curve, trade_log=run.trade_log,
+        total_fees=run.total_fees, status=run.status, updated_at=timezone.now(),
+    )
 
 
 def _chunk_boundary_control(run: Any, cursor: int, total_sessions: int) -> str | None:

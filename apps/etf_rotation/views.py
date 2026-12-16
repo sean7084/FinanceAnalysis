@@ -636,7 +636,11 @@ class ETFRotationBacktestViewSet(viewsets.ModelViewSet):
         params = self.request.query_params
         status_value = params.get('status')
         if status_value:
-            qs = qs.filter(status=status_value.upper())
+            statuses = [part.strip().upper() for part in status_value.split(',') if part.strip()]
+            if len(statuses) == 1:
+                qs = qs.filter(status=statuses[0])
+            elif statuses:
+                qs = qs.filter(status__in=statuses)
         model_type = params.get('model_type')
         if model_type:
             qs = qs.filter(model_type=model_type.upper())

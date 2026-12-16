@@ -491,6 +491,17 @@ revoked, `terminate=True` discards the in-flight chunk, and revoking a task that
 already winding down would make the stale-owner check flag a finishing row as
 orphaned.
 
+**Status filter.** Both backtest list endpoints accept `?status=` as either a single
+value or a comma-separated list (`?status=RUNNING,FAILED,PAUSED,PENDING`), which is what
+`/processes` reads to show non-RUNNING rows in one request per side. A single value behaves
+exactly as before.
+
+**Automatic cleanup.** `manage.py sweep_stale_backtest_runs` gained `--delete`: it removes
+an orphaned RUNNING row only when its progress is also cold, re-checks that predicate under
+`select_for_update`, clears the owner before the delete, and is driven daily at 05:30 CST by
+`sweep-stale-backtest-runs-daily`. `--dry-run` remains the command default.
+
+
 Both list and detail rows carry `task_state` and `has_stale_task_owner`, resolved
 by `apps.core.task_health` — the same helper [`celery.md`](celery.md) describes for
 the stock route — because `status='RUNNING'` cannot by itself tell an advancing run

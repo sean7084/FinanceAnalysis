@@ -556,6 +556,11 @@ DQ_PREFETCH_CHUNK_ASSETS = env.int('DQ_PREFETCH_CHUNK_ASSETS', default=25)
 # Backtest task health: how long a RUNNING backtest run can sit with no progress
 # before it is considered orphaned. See apps/core/task_health.py.
 BACKTEST_STALE_TASK_MAX_AGE_SECONDS = env.int('BACKTEST_STALE_TASK_MAX_AGE_SECONDS', default=2400)
+# How stale the last progress write must be before a run's progress stops
+# counting as "fresh". Read by apps/core/task_health.py since #131 but never
+# declared until now, so the 86400 default always won.
+BACKTEST_STALE_PROGRESS_MAX_AGE_SECONDS = env.int(
+    'BACKTEST_STALE_PROGRESS_MAX_AGE_SECONDS', default=86400)
 # TTL for cached backtest `trades` / `comparison_curve` payloads. Both are
 # immutable once a run reaches a terminal status, and the key includes the run's
 # status and updated_at, so this is a ceiling rather than a staleness window.
@@ -770,6 +775,14 @@ CELERY_BEAT_SCHEDULE = {
     # '7', and 0 is Sunday in its crontab numbering.
         'task': 'apps.etf_rotation.tasks.sync_etf_fund_shares',
         'schedule': crontab(hour='2', minute='10', day_of_week='0'),
+    },
+    # Deletes RUNNING backtest rows whose Celery owner is provably gone and whose
+    # progress is cold. This reverses the 0.1.47 decision (no beat schedule) for
+    # delete-only-provably-dead rows: 05:30 CST, after the 04:15 ledger and the
+    # 05:00 monthly report, before the next 00:10 sync.
+    'sweep-stale-backtest-runs-daily': {
+        'task': 'apps.core.tasks.sweep_stale_backtest_runs',
+        'schedule': crontab(hour='5', minute='30'),
     },
 }
 

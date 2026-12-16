@@ -56,6 +56,9 @@ PRE_UNIFICATION_UTC = {
     'report-etf-rotation-live-track-monthly': {'hour': '21', 'minute': '0',
                                                'day_of_month': '1'},
     'sync-etf-fund-shares-weekly': {'hour': '18', 'minute': '10', 'day_of_week': '6'},
+    # Added later than the rest: a genuinely new entry, recorded here so the
+    # same-instants check still proves its +8 arithmetic.
+    'sweep-stale-backtest-runs-daily': {'hour': '21', 'minute': '30'},
 }
 
 WINDOW_START = datetime(2026, 10, 29, 0, 0, tzinfo=UTC)

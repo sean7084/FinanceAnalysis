@@ -6,7 +6,7 @@
 
 # Environment Variable Reference
 
-_Generated: 2026-12-06T13:33:52Z_
+_Generated: 2026-12-16T14:42:01Z_
 
 `.env` at the repository root is the only env file the native stack needs; `manage.py` sets `DJANGO_READ_DOT_ENV_FILE=True` when it exists. OS environment variables take precedence over `.env` values.
 
@@ -14,8 +14,8 @@ _Generated: 2026-12-06T13:33:52Z_
 
 | Variable | Type | Default | In `.env.example` | Read at |
 | --- | --- | --- | --- | --- |
-| `ALERTS_ENABLE_SMS` | `bool` | `False` | yes | base.py:906 |
-| `ALERT_NOTIFY_EMAILS` | `list` | `[]` | yes | base.py:910 |
+| `ALERTS_ENABLE_SMS` | `bool` | `False` | yes | base.py:919 |
+| `ALERT_NOTIFY_EMAILS` | `list` | `[]` | yes | base.py:923 |
 | `ARTIFACT_LOCAL_CACHE_ROOT` | `str` | `str(BASE_DIR)` | **no** | base.py:544 |
 | `ARTIFACT_S3_ACCESS_KEY_ID` | `str` | `''` | yes | base.py:547 |
 | `ARTIFACT_S3_ADDRESSING_STYLE` | `str` | `'path'` | yes | base.py:550 |
@@ -24,46 +24,47 @@ _Generated: 2026-12-06T13:33:52Z_
 | `ARTIFACT_S3_REGION` | `str` | `'us-east-1'` | yes | base.py:549 |
 | `ARTIFACT_S3_SECRET_ACCESS_KEY` | `str` | `''` | yes | base.py:548 |
 | `ARTIFACT_STORE_BACKEND` | `str` | `'local'` | yes | base.py:543 |
-| `BACKTEST_PAYLOAD_CACHE_SECONDS` | `int` | `3600` | yes | base.py:562 |
+| `BACKTEST_PAYLOAD_CACHE_SECONDS` | `int` | `3600` | yes | base.py:567 |
+| `BACKTEST_STALE_PROGRESS_MAX_AGE_SECONDS` | `int` | `86400` | yes | base.py:562 |
 | `BACKTEST_STALE_TASK_MAX_AGE_SECONDS` | `int` | `2400` | yes | base.py:558 |
 | `CAPITAL_FLOW_DAILY_SYNC_LOOKBACK_DAYS` | `int` | `20` | yes | base.py:424 |
-| `CATCHUP_CROSS_SECTION_MIN_RATIO` | `float` | `0.5` | yes | base.py:631 |
-| `CATCHUP_LOCK_SECONDS` | `int` | `1500` | yes | base.py:624 |
-| `CATCHUP_LOOKBACK_TRADING_DAYS` | `int` | `60` | yes | base.py:618 |
-| `CATCHUP_MAX_CALLS_PER_RUN` | `int` | `200` | yes | base.py:619 |
-| `CATCHUP_MAX_SECONDS_PER_RUN` | `int` | `900` | yes | base.py:620 |
-| `CATCHUP_SURVEY_CACHE_SECONDS` | `int` | `60` | yes | base.py:639 |
+| `CATCHUP_CROSS_SECTION_MIN_RATIO` | `float` | `0.5` | yes | base.py:636 |
+| `CATCHUP_LOCK_SECONDS` | `int` | `1500` | yes | base.py:629 |
+| `CATCHUP_LOOKBACK_TRADING_DAYS` | `int` | `60` | yes | base.py:623 |
+| `CATCHUP_MAX_CALLS_PER_RUN` | `int` | `200` | yes | base.py:624 |
+| `CATCHUP_MAX_SECONDS_PER_RUN` | `int` | `900` | yes | base.py:625 |
+| `CATCHUP_SURVEY_CACHE_SECONDS` | `int` | `60` | yes | base.py:644 |
 | `CELERY_BROKER_URL` | `str` | `'redis://localhost:6379/0'` | yes | base.py:235 |
 | `CELERY_REDIS_BACKEND_HEALTH_CHECK_INTERVAL` | `int` | `25` | yes | base.py:263 |
 | `CELERY_REDIS_RETRY_ON_TIMEOUT` | `bool` | `True` | yes | base.py:266 |
 | `CELERY_REDIS_SOCKET_CONNECT_TIMEOUT` | `float` | `10` | yes | base.py:267 |
 | `CELERY_REDIS_SOCKET_KEEPALIVE` | `bool` | `True` | yes | base.py:265 |
 | `CELERY_RESULT_EXPIRES` | `int` | `86400` | yes | base.py:285 |
-| `DASHBOARD_INDICATOR_LOOKBACK_DAYS` | `int` | `60` | yes | base.py:577 |
-| `DASHBOARD_STOCKS_CACHE_SECONDS` | `int` | `86400` | yes | base.py:567 |
-| `DASHBOARD_SUMMARY_CACHE_SECONDS` | `int` | `60` | yes | base.py:570 |
+| `DASHBOARD_INDICATOR_LOOKBACK_DAYS` | `int` | `60` | yes | base.py:582 |
+| `DASHBOARD_STOCKS_CACHE_SECONDS` | `int` | `86400` | yes | base.py:572 |
+| `DASHBOARD_SUMMARY_CACHE_SECONDS` | `int` | `60` | yes | base.py:575 |
 | `DATABASE_URL` | `db` | _required_ | yes | base.py:148 |
 | `DB_CONNECT_TIMEOUT_SECONDS` | `int` | `10` | yes | base.py:173 |
 | `DB_CONN_MAX_AGE` | `int` | `0` | yes | base.py:156 |
 | `DB_TCP_KEEPALIVE_COUNT` | `int` | `3` | yes | base.py:177 |
 | `DB_TCP_KEEPALIVE_IDLE_SECONDS` | `int` | `30` | yes | base.py:175 |
 | `DB_TCP_KEEPALIVE_INTERVAL_SECONDS` | `int` | `10` | yes | base.py:176 |
-| `DEFAULT_FROM_EMAIL` | `str` | `'noreply@armillary.local'` | yes | base.py:852 |
+| `DEFAULT_FROM_EMAIL` | `str` | `'noreply@armillary.local'` | yes | base.py:865 |
 | `DJANGO_ALLOWED_HOSTS` | `list` | `['localhost', '0.0.0.0', '127.0.0.1', '192.168.31.30']` | yes | local.py:9 |
 | `DJANGO_DEBUG` | `bool` | `False` | yes | base.py:45 |
 | `DJANGO_EMAIL_BACKEND` | `str` | `'django.core.mail.backends.console.EmailBackend'` | yes | local.py:17 |
 | `DJANGO_READ_DOT_ENV_FILE` | `bool` | `False` | yes | base.py:33 |
 | `DJANGO_SECRET_KEY` | `str` | `'django-insecure-local-secret-key'` | yes | local.py:7 |
-| `DJANGO_VITE_DEV_MODE` | `bool` | `False` | yes | base.py:889 |
-| `DJANGO_VITE_DEV_SERVER_HOST` | `str` | `'localhost'` | yes | base.py:893 |
-| `DJANGO_VITE_DEV_SERVER_PORT` | `int` | `5173` | yes | base.py:894 |
+| `DJANGO_VITE_DEV_MODE` | `bool` | `False` | yes | base.py:902 |
+| `DJANGO_VITE_DEV_SERVER_HOST` | `str` | `'localhost'` | yes | base.py:906 |
+| `DJANGO_VITE_DEV_SERVER_PORT` | `int` | `5173` | yes | base.py:907 |
 | `DQ_PREFETCH_CHUNK_ASSETS` | `int` | `25` | **no** | base.py:555 |
-| `EMAIL_BACKEND` | `str` | `'django.core.mail.backends.console.EmailBackend'` | yes | base.py:848 |
-| `EMAIL_HOST` | `str` | `'localhost'` | yes | base.py:873 |
-| `EMAIL_HOST_PASSWORD` | `str` | `''` | yes | base.py:877 |
-| `EMAIL_HOST_USER` | `str` | `''` | yes | base.py:876 |
-| `EMAIL_PORT` | `str` | `587` | yes | base.py:874 |
-| `EMAIL_USE_TLS` | `bool` | `True` | yes | base.py:875 |
+| `EMAIL_BACKEND` | `str` | `'django.core.mail.backends.console.EmailBackend'` | yes | base.py:861 |
+| `EMAIL_HOST` | `str` | `'localhost'` | yes | base.py:886 |
+| `EMAIL_HOST_PASSWORD` | `str` | `''` | yes | base.py:890 |
+| `EMAIL_HOST_USER` | `str` | `''` | yes | base.py:889 |
+| `EMAIL_PORT` | `str` | `587` | yes | base.py:887 |
+| `EMAIL_USE_TLS` | `bool` | `True` | yes | base.py:888 |
 | `ETF_BENCHMARK_CODE` | `str` | `'H00905.CSI'` | **no** | base.py:488 |
 | `ETF_COMMISSION_RATE` | `float` | `0.0003` | **no** | base.py:525 |
 | `ETF_DEDUP_TRACK_INDEX` | `bool` | `True` | **no** | base.py:451 |
@@ -111,13 +112,13 @@ _Generated: 2026-12-06T13:33:52Z_
 | `MACRO_YIELD_BACKFILL_MAX_RETRIES` | `int` | `3` | yes | base.py:421 |
 | `MACRO_YIELD_BACKFILL_RETRY_SLEEP_SECONDS` | `float` | `65.0` | yes | base.py:422 |
 | `MACRO_YIELD_BACKFILL_WINDOW_MONTHS` | `int` | `36` | yes | base.py:420 |
-| `PREDICTION_GENERATION_LOCK_SECONDS` | `int` | `120` | yes | base.py:598 |
-| `PREDICTION_MIN_COVERAGE_RATIO` | `float` | `0.9` | yes | base.py:604 |
-| `PREDICTION_RECONCILE_LOOKBACK_TRADING_DAYS` | `int` | `5` | yes | base.py:587 |
-| `PREDICTION_RECONCILE_MAX_ASSETS_PER_RUN` | `int` | `250` | yes | base.py:594 |
-| `REDIS_URL` | `str` | `'redis://localhost:6379/1'` | yes | base.py:819, base.py:841 |
-| `SMS_WEBHOOK_URL` | `str` | `''` | yes | base.py:907 |
-| `STOCK_FRESHNESS_CACHE_SECONDS` | `int` | `900` | yes | base.py:609 |
+| `PREDICTION_GENERATION_LOCK_SECONDS` | `int` | `120` | yes | base.py:603 |
+| `PREDICTION_MIN_COVERAGE_RATIO` | `float` | `0.9` | yes | base.py:609 |
+| `PREDICTION_RECONCILE_LOOKBACK_TRADING_DAYS` | `int` | `5` | yes | base.py:592 |
+| `PREDICTION_RECONCILE_MAX_ASSETS_PER_RUN` | `int` | `250` | yes | base.py:599 |
+| `REDIS_URL` | `str` | `'redis://localhost:6379/1'` | yes | base.py:832, base.py:854 |
+| `SMS_WEBHOOK_URL` | `str` | `''` | yes | base.py:920 |
+| `STOCK_FRESHNESS_CACHE_SECONDS` | `int` | `900` | yes | base.py:614 |
 | `TUSHARE_TOKEN` | `str` | `None` | yes | base.py:38 |
 
 **21** variables are env-overridable but absent from `.env.example`: `ARTIFACT_LOCAL_CACHE_ROOT`, `DQ_PREFETCH_CHUNK_ASSETS`, `ETF_BENCHMARK_CODE`, `ETF_COMMISSION_RATE`, `ETF_DEDUP_TRACK_INDEX`, `ETF_DEFENSIVE_ASSET`, `ETF_LABEL_HORIZON_DAYS`, `ETF_LIQUIDITY_FLOOR_MULTIPLE`, `ETF_MAX_CONCURRENT_BACKTESTS`, `ETF_MAX_PER_CATEGORY`, `ETF_MAX_POSITIONS`, `ETF_MIN_AVG_AMOUNT_YUAN`, `ETF_MIN_COMMISSION`, `ETF_MIN_LISTING_AGE_DAYS`, `ETF_SECONDARY_BENCHMARK_CODES`, `ETF_SLIPPAGE`, `ETF_SYNC_MAX_RETRIES`, `ETF_SYNC_REQUEST_SLEEP_SECONDS`, `ETF_SYNC_RETRY_SLEEP_SECONDS`, `ETF_WEIGHTING`, `MACRO_ALIGNMENT_START`. They all have defaults, so nothing breaks -- but they cannot be discovered from the example file.

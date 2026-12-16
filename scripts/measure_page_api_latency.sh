@@ -213,8 +213,8 @@ ENDPOINTS=(
 	# resource on open whether or not anything is running, and a group that appears
 	# only when the stack happens to have work silently drops out of the count.
 	'Processes|current pass|/catchup/runs/current/'
-	'Processes|running stock backtests|/backtest/?status=RUNNING&page_size=50'
-	'Processes|running ETF backtests|/etf/backtests/?status=RUNNING&page_size=50'
+	'Processes|running stock backtests|/backtest/?status=RUNNING,FAILED,PAUSED,PENDING&page_size=50'
+	'Processes|running ETF backtests|/etf/backtests/?status=RUNNING,FAILED,PAUSED,PENDING&page_size=50'
 	'Processes|beat forecast|/system/schedule/'
 	'Processes|celery active tasks|/system/celery-active/'
 )

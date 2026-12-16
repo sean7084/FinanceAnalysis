@@ -71,26 +71,10 @@ def get_backtest_run_task_owner_state(run):
     if reference_dt is not None:
         age_seconds = max(0, int((timezone.now() - reference_dt).total_seconds()))
 
-    if str(run.status) != RUNNING_STATUS:
-        return {
-            'task_state': '',
-            'task_age_seconds': age_seconds,
-            'has_stale_task_owner': False,
-        }
-
-    task_id = (run.current_task_id or '').strip()
-    if not task_id:
-        return {
-            'task_state': '',
-            'task_age_seconds': age_seconds,
-            'has_stale_task_owner': age_seconds is not None and age_seconds >= _stale_task_max_age_seconds(),
-        }
-
-    try:
-        task_state = AsyncResult(task_id, app=celery_app).state
-    except Exception:
-        task_state = 'UNKNOWN'
-
+    # Whether the row's progress was written recently enough that a worker could
+    # still be mid-chunk. Exposed so the sweep's delete verb can refuse a row whose
+    # task is terminal while its progress is still fresh.
+    #
     # The chunked-suite exemption protects a run whose progress is RECENT, not one
     # that merely has a progress key. When progress exists, reference_dt is
     # updated_at, so age_seconds measures time since the last progress write. A
@@ -100,6 +84,28 @@ def get_backtest_run_task_owner_state(run):
         and age_seconds is not None
         and age_seconds < _progress_freshness_seconds()
     )
+
+    if str(run.status) != RUNNING_STATUS:
+        return {
+            'task_state': '',
+            'task_age_seconds': age_seconds,
+            'has_stale_task_owner': False,
+            'progress_is_fresh': progress_is_fresh,
+        }
+
+    task_id = (run.current_task_id or '').strip()
+    if not task_id:
+        return {
+            'task_state': '',
+            'task_age_seconds': age_seconds,
+            'has_stale_task_owner': age_seconds is not None and age_seconds >= _stale_task_max_age_seconds(),
+            'progress_is_fresh': progress_is_fresh,
+        }
+
+    try:
+        task_state = AsyncResult(task_id, app=celery_app).state
+    except Exception:
+        task_state = 'UNKNOWN'
 
     has_stale_task_owner = False
     if task_state in TERMINAL_TASK_STATES:
@@ -120,4 +126,5 @@ def get_backtest_run_task_owner_state(run):
         'task_state': task_state,
         'task_age_seconds': age_seconds,
         'has_stale_task_owner': has_stale_task_owner,
+        'progress_is_fresh': progress_is_fresh,
     }

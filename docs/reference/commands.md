@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-15T15:05:28Z_
+_Generated: 2026-12-16T14:42:01Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -311,6 +311,7 @@ Report or clear RUNNING backtest rows whose Celery task is gone.
 | --- | --- | --- | --- | --- |
 | `--fail` | flag | `False` |  | Mark orphaned rows FAILED and clear their task owner. |
 | `--restart` | flag | `False` |  | Mark orphaned rows PENDING and clear their task owner so the normal dispatcher can start them again. |
+| `--delete` | flag | `False` |  | Delete orphaned rows whose progress is also cold. Irreversible: no soft delete, no undo. |
 | `--dry-run` | flag | `False` |  | Report only. This is the default when no verb is given. |
 
 
