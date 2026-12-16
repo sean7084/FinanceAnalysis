@@ -63,6 +63,12 @@ from apps.developer.views import (
 )
 
 # Create a router and register our viewsets
+from apps.stock_ledger.views import (
+    StockLedgerConfigViewSet,
+    StockPositionViewSet,
+    StockSelectionSignalViewSet,
+)
+
 router = DefaultRouter()
 router.register(r'markets', MarketViewSet, basename='market')
 router.register(r'assets', AssetViewSet, basename='asset')
@@ -105,6 +111,9 @@ router.register(r'system', SystemInfoViewSet, basename='system')
 # basename for the same reason ``system`` does.
 router.register(r'catchup/runs', CatchUpRunViewSet, basename='catchup-run')
 router.register(r'catchup/series', CatchUpSeriesViewSet, basename='catchup-series')
+router.register(r'stock/signals', StockSelectionSignalViewSet, basename='stock-signal')
+router.register(r'stock/positions', StockPositionViewSet, basename='stock-position')
+router.register(r'stock/ledger-config', StockLedgerConfigViewSet, basename='stock-ledger-config')
 
 urlpatterns = [
     # Bare origin serves the SPA shell. Registered first so `/` never falls

@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-16T14:42:01Z_
+_Generated: 2026-12-16T14:49:38Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -14,7 +14,7 @@ Every command also accepts the standard Django options (`--version`, `-v/--verbo
 
 `<dynamic-date>` marks a default computed from the current day rather than a fixed constant. Every dynamic default derives from `timezone.localdate()` -- the Beijing calendar date, taken from Django's active timezone and never from the host clock -- so all commands share one reference today. The exact offset from that reference is not published, because it is a property of the command rather than of this sheet. Read the `Help` column for the intended semantics, or the command source for the precise expression.
 
-**69** project commands across **9** apps.
+**70** project commands across **10** apps.
 
 
 ## `apps.analytics`
@@ -1064,3 +1064,16 @@ Verify registered model artifacts resolve in the configured artifact store.
 | Option | Takes | Default | Required | Help |
 | --- | --- | --- | --- | --- |
 | `--json` | flag | `False` |  | Emit a machine-readable JSON report instead of prose. |
+
+
+## `apps.stock_ledger`
+
+
+### `mark_stock_positions`
+
+Mark the stock ledger open legs to the newest close and close displaced ones.
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--date` | value | &mdash; |  | Mark as of this date (YYYY-MM-DD). |
+| `--dry-run` | flag | `False` |  | Report only. |

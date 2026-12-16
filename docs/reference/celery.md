@@ -6,7 +6,7 @@
 
 # Celery Task and Queue Reference
 
-_Generated: 2026-12-16T14:42:01Z_
+_Generated: 2026-12-16T14:49:39Z_
 
 Operational guidance -- which worker to start, how to scale backtests, what to do when a task times out -- lives in `docs/how-to/local-setup.md` and `docs/how-to/runbook-sync-failure.md`.
 
@@ -44,7 +44,9 @@ A task decorated with its own `soft_time_limit` / `time_limit` overrides the glo
 | `generate-etf-rotation-signal-daily` | `apps.etf_rotation.tasks.generate_etf_rotation_signal_daily` | `45 3 * * *` | &mdash; |
 | `generate-lightgbm-predictions-daily` | `apps.prediction.tasks_lightgbm.generate_lightgbm_predictions_for_date` | `30 2 * * *` | &mdash; |
 | `generate-predictions-daily` | `apps.prediction.tasks.generate_predictions_for_date` | `0 2 * * *` | &mdash; |
+| `generate-stock-selection-signal-daily` | `apps.stock_ledger.tasks.generate_stock_selection_signal_daily` | `0 3 * * *` | &mdash; |
 | `mark-etf-rotation-positions-daily` | `apps.etf_rotation.tasks.mark_etf_rotation_positions_daily` | `15 4 * * *` | &mdash; |
+| `mark-stock-positions-daily` | `apps.stock_ledger.tasks.mark_stock_positions_daily` | `30 4 * * *` | &mdash; |
 | `prewarm-dashboard-stocks-cache` | `apps.analytics.tasks.prewarm_dashboard_stocks_cache` | `15 3 * * *` | &mdash; |
 | `reconcile-prediction-coverage-hourly` | `apps.prediction.tasks.reconcile_prediction_coverage` | `45 * * * *` | &mdash; |
 | `report-etf-rotation-live-track-monthly` | `apps.etf_rotation.tasks.report_etf_rotation_live_track` | `0 5 * 2 *` | &mdash; |
@@ -59,7 +61,7 @@ A task decorated with its own `soft_time_limit` / `time_limit` overrides the glo
 
 Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`, which beat reads them against and which must equal `TIME_ZONE`. Celery does not fall back to Django's `TIME_ZONE`, so a deploy that flips one without the other shifts the whole nightly pipeline eight hours and still looks healthy until the data lands late. `apps/core/tests_beat_schedule.py` is the gate.
 
-**62** registered project tasks, **20** beat entries, **42** reachable only through management commands, API actions, or other tasks.
+**64** registered project tasks, **22** beat entries, **42** reachable only through management commands, API actions, or other tasks.
 
 
 ## Task inventory
@@ -128,6 +130,8 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.prediction.tasks_lstm.generate_lstm_prediction_for_asset` | `ops` | default | global | global | &mdash; |
 | `apps.prediction.tasks_lstm.generate_lstm_predictions_for_date` | `ops` | default | global | global | &mdash; |
 | `apps.prediction.tasks_lstm.train_lstm_models` | `train-lstm` | explicit | global | global | &mdash; |
+| `apps.stock_ledger.tasks.generate_stock_selection_signal_daily` | `ops` | default | global | global | `generate-stock-selection-signal-daily` |
+| `apps.stock_ledger.tasks.mark_stock_positions_daily` | `ops` | default | global | global | `mark-stock-positions-daily` |
 
 ### Tasks overriding the global time limits
 
