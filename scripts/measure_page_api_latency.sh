@@ -149,11 +149,13 @@ ENDPOINTS=(
 	# more mounts. The seven calls the legacy helper still makes are not on the
 	# load path.
 	'Dashboard|summary|/dashboard/stocks/summary/'
-	"Dashboard|stocks (candidate filters)|$DASHBOARD_STOCKS"
+	'Dashboard|recent stock signals|/signals/recent/?days=1'
 	'Dashboard|latest ETF signal|/etf/signals/latest/'
 	'Dashboard|ETF signal freshness|/etf/signals/freshness/'
 	'Dashboard|open ETF positions|/etf/positions/?status=OPEN&ordering=-entry_date&page_size=50'
 	'Dashboard|freshness report|/system/freshness/'
+	# Stock Screener: the candidate table moved off the dashboard.
+	"Stock Screener|stocks (candidate filters)|$DASHBOARD_STOCKS"
 	# Indicator Board: fetchDashboardStocks with no candidateFilters, so the
 	# request skips inference and pays for the wide row over the whole universe.
 	'Indicator Board|stocks (no candidate filter)|/dashboard/stocks/?prediction_horizon=7&page_size=120'
@@ -165,14 +167,14 @@ ENDPOINTS=(
 	"Stock Detail|ohlcv page 3|${OHLCV_BASE}&page=3"
 	"Stock Detail|prediction|/prediction/$ASSET_SYMBOL/"
 	"Stock Detail|lightgbm prediction|/lightgbm-predictions/$ASSET_SYMBOL/"
-	'Stock Detail|sentiment|/sentiment/?score_type=ASSET_7D&page_size=5'
+	# The sentiment endpoint was decommissioned; this row timed a dead URL.
 	# Macro Context: fetchMacroContexts(30), not the Dashboard's page_size=1.
 	'Macro Context|macro contexts|/macro/contexts/?page_size=30'
-	'Models|model versions|/prediction-model-versions/?page_size=20'
-	'Models|lightgbm models|/lightgbm-models/?page_size=20'
-	'Models|ensemble weights|/ensemble-weights/?page_size=20'
-	'Models|feature importance|/lightgbm-models/feature-importance-trends/?limit_models=5&top_n=5'
-	'Backtest|runs|/backtest/?page_size=100'
+	'Stock Models|model versions|/prediction-model-versions/?page_size=20'
+	'Stock Models|lightgbm models|/lightgbm-models/?page_size=20'
+	'Stock Models|ensemble weights|/ensemble-weights/?page_size=20'
+	'Stock Models|feature importance|/lightgbm-models/feature-importance-trends/?limit_models=5&top_n=5'
+	'Stock Backtest|runs|/backtest/?page_size=100'
 	# ETF Models: four useApiResource mounts fire together on open -- the latest
 	# signal (404s when the daily job has produced nothing, and an empty result set
 	# still costs the query), the recent-signal ledger page, the closed legs the
@@ -188,18 +190,17 @@ ENDPOINTS=(
 	# ETF Workbench: one request on open. The page starts with no selected row, so
 	# the retrieve -- the only place `report.runtime_state` lives, and the request a
 	# running row makes every 5s -- is priced below rather than charged to the mount.
-	'ETF Workbench|runs (created sort)|/etf/backtests/?page_size=20&page=1&sort=created'
+	'ETF Backtest|runs (created sort)|/etf/backtests/?page_size=20&page=1&sort=created'
 	# Alert Center: page_size=20. The old entry measured the Dashboard's 200.
 	'Alert Center|alert events|/alert-events/?page_size=20'
-	# Settings shows the date contract, so it now reads the API. The row is
-	# unconditional: a page group that appears only when frontend/dist happens to
-	# be built silently drops the count and the run still reports all green.
-	# apps/core/tests_frontend.py asserts this group is always present.
-	'Settings|date contract|/system/date-contract/'
+	# Settings shows only the display language, so it mounts no API read. What it
+	# costs is the SPA document itself -- the same thing the Settings page pays for
+	# on a cold load. The row stays unconditional so the group never drops out of
+	# the count; apps/core/tests_frontend.py asserts the group is always present.
+	'Settings|SPA document|/'
 	# Data Limits reports stored-data extent and model thresholds. The first cold
 	# read probes fourteen tables; the cached read is what a warm page load sees.
 	'Data Limits|data limits|/system/data-limits/'
-	'Data Limits|date contract|/system/date-contract/'
 	# Backfill: the memoised gap survey (60 s TTL), the audit-trail page, the
 	# series registry, and the live pass read (10 s TTL). The trigger POST is a
 	# click, not a mount, so it is not here.
@@ -219,8 +220,8 @@ ENDPOINTS=(
 )
 
 if [[ -n "$BACKTEST_ID" ]]; then
-	ENDPOINTS+=("Backtest|trades|/backtest/$BACKTEST_ID/trades/")
-	ENDPOINTS+=("Backtest|comparison curve|/backtest/$BACKTEST_ID/comparison_curve/")
+	ENDPOINTS+=("Stock Backtest|trades|/backtest/$BACKTEST_ID/trades/")
+	ENDPOINTS+=("Stock Backtest|comparison curve|/backtest/$BACKTEST_ID/comparison_curve/")
 else
 	echo "note: no backtest runs found; skipping trades/comparison_curve" >&2
 fi
@@ -229,7 +230,7 @@ fi
 # one detail response that carries thousands of points per series.
 if [[ -n "$ETF_BACKTEST_ID" ]]; then
 	ENDPOINTS+=("ETF Models|comparison curve|/etf/backtests/$ETF_BACKTEST_ID/comparison_curve/")
-	ENDPOINTS+=("ETF Workbench|run detail (polled every 5s)|/etf/backtests/$ETF_BACKTEST_ID/")
+	ENDPOINTS+=("ETF Backtest|run detail (polled every 5s)|/etf/backtests/$ETF_BACKTEST_ID/")
 else
 	echo "note: no ETF backtest rows found; skipping etf comparison_curve" >&2
 fi
@@ -384,9 +385,9 @@ lines += [
 # One budget per routed page in frontend/src/App.tsx. Settings is in the list
 # even though it makes no API call, because its cost is the SPA shell.
 BUDGETS = {page: 3.0 for page in (
-    'Dashboard', 'Indicator Board', 'Stock Detail', 'Macro Context', 'Models',
-    'Backtest', 'ETF Models', 'ETF Universe', 'ETF Workbench', 'Alert Center',
-    'Settings', 'Data Limits', 'Backfill', 'Processes',
+    'Dashboard', 'Stock Screener', 'Indicator Board', 'Stock Detail', 'Macro Context',
+    'Stock Models', 'Stock Backtest', 'ETF Models', 'ETF Universe', 'ETF Backtest',
+    'Alert Center', 'Settings', 'Data Limits', 'Backfill', 'Processes',
 )}
 
 for page, items in pages.items():

@@ -1,21 +1,23 @@
 import { Suspense, lazy, type ReactElement } from 'react'
-import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
 import { TableSkeleton } from './components/layout/TableSkeleton'
+import { redirectRoutes } from './routes/redirects'
 import { useI18n } from './useI18n'
 
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })))
-const StockDetailPage = lazy(() => import('./pages/StockDetailPage').then((m) => ({ default: m.StockDetailPage })))
-const MacroContextPage = lazy(() => import('./pages/MacroContextPage').then((m) => ({ default: m.MacroContextPage })))
-const BacktestWorkbenchPage = lazy(() => import('./pages/BacktestWorkbenchPage').then((m) => ({ default: m.BacktestWorkbenchPage })))
+const StockScreenerPage = lazy(() => import('./pages/StockScreenerPage').then((m) => ({ default: m.StockScreenerPage })))
 const IndicatorBoardPage = lazy(() => import('./pages/IndicatorBoardPage').then((m) => ({ default: m.IndicatorBoardPage })))
-const AlertCenterPage = lazy(() => import('./pages/AlertCenterPage').then((m) => ({ default: m.AlertCenterPage })))
-const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
-const DataLimitsPage = lazy(() => import('./pages/DataLimitsPage').then((m) => ({ default: m.DataLimitsPage })))
-const ModelMonitoringPage = lazy(() => import('./pages/ModelMonitoringPage').then((m) => ({ default: m.ModelMonitoringPage })))
+const StockDetailPage = lazy(() => import('./pages/StockDetailPage').then((m) => ({ default: m.StockDetailPage })))
+const StockModelsPage = lazy(() => import('./pages/StockModelsPage').then((m) => ({ default: m.StockModelsPage })))
+const BacktestWorkbenchPage = lazy(() => import('./pages/BacktestWorkbenchPage').then((m) => ({ default: m.BacktestWorkbenchPage })))
+const MacroContextPage = lazy(() => import('./pages/MacroContextPage').then((m) => ({ default: m.MacroContextPage })))
 const EtfModelsPage = lazy(() => import('./pages/EtfModelsPage').then((m) => ({ default: m.EtfModelsPage })))
 const EtfUniversePage = lazy(() => import('./pages/EtfUniversePage').then((m) => ({ default: m.EtfUniversePage })))
 const EtfBacktestWorkbenchPage = lazy(() => import('./pages/EtfBacktestWorkbenchPage').then((m) => ({ default: m.EtfBacktestWorkbenchPage })))
+const AlertCenterPage = lazy(() => import('./pages/AlertCenterPage').then((m) => ({ default: m.AlertCenterPage })))
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
+const DataLimitsPage = lazy(() => import('./pages/DataLimitsPage').then((m) => ({ default: m.DataLimitsPage })))
 const BackfillPage = lazy(() => import('./pages/BackfillPage').then((m) => ({ default: m.BackfillPage })))
 const ProcessesPage = lazy(() => import('./pages/ProcessesPage').then((m) => ({ default: m.ProcessesPage })))
 
@@ -38,23 +40,16 @@ const router = createBrowserRouter([
     path: '/',
     element: <AppShell />,
     children: [
-      { index: true, element: withSuspense(<DashboardPage />) },
-      { path: 'indicator-board', element: withSuspense(<IndicatorBoardPage />) },
-      { path: 'stock/:symbol', element: withSuspense(<StockDetailPage />) },
+      // Redirects live in their own module: they are not pages, and the latency
+      // harness must not count them or derive a measured prefix from them.
+      ...redirectRoutes,
+      { path: 'dashboard', element: withSuspense(<DashboardPage />) },
+      { path: 'stock/screener', element: withSuspense(<StockScreenerPage />) },
+      { path: 'stock/indicator-board', element: withSuspense(<IndicatorBoardPage />) },
+      { path: 'stock/models', element: withSuspense(<StockModelsPage />) },
+      { path: 'stock/backtest', element: withSuspense(<BacktestWorkbenchPage />) },
+      { path: 'stock/detail/:symbol', element: withSuspense(<StockDetailPage />) },
       { path: 'macro', element: withSuspense(<MacroContextPage />) },
-      { path: 'models', element: withSuspense(<ModelMonitoringPage />) },
-      { path: 'backtest', element: withSuspense(<BacktestWorkbenchPage />) },
-      // `/etf` is a prefix of three real routes and no longer a page itself, so a
-      // bare `/etf` (a bookmark, a typo) redirects to the dashboard. The two
-      // parameter routes below catch `/etf/<typo>` and `/etf/<typo>/<more>`; the
-      // real `/etf/...` pages outrank them because static segments score higher.
-      // They are spelled as parameters rather than one `etf/*` splat because
-      // apps/core/tests_frontend.py derives a measured-route prefix from every
-      // literal `path:` and a `*` prefix would match none. None of the three is
-      // wrapped in `withSuspense`: the route count there counts page wrappers.
-      { path: 'etf', element: <Navigate to="/" replace /> },
-      { path: 'etf/:rest', element: <Navigate to="/" replace /> },
-      { path: 'etf/:rest/*', element: <Navigate to="/" replace /> },
       { path: 'etf/models', element: withSuspense(<EtfModelsPage />) },
       { path: 'etf/universe', element: withSuspense(<EtfUniversePage />) },
       { path: 'etf/backtest', element: withSuspense(<EtfBacktestWorkbenchPage />) },

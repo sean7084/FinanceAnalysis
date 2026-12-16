@@ -385,11 +385,11 @@ function LocationDisplay() {
 function renderWorkbench() {
   return render(
     <I18nProvider>
-      <MemoryRouter initialEntries={['/backtest']}>
+      <MemoryRouter initialEntries={['/stock/backtest']}>
         <LocationDisplay />
         <Routes>
-          <Route path="/backtest" element={<BacktestWorkbenchPage />} />
-          <Route path="/" element={<div data-testid="dashboard-target">dashboard</div>} />
+          <Route path="/stock/backtest" element={<BacktestWorkbenchPage />} />
+          <Route path="/stock/screener" element={<div data-testid="screener-target">screener</div>} />
         </Routes>
       </MemoryRouter>
     </I18nProvider>,
@@ -932,10 +932,10 @@ describe('BacktestWorkbenchPage runner controls', () => {
     })
 
     await user.selectOptions(screen.getByLabelText('Backtest Rerun'), '84')
-    await user.click(screen.getByRole('button', { name: 'Open Dashboard With Current Config' }))
+    await user.click(screen.getByRole('button', { name: 'Open Screener With Current Config' }))
 
     await waitFor(() => {
-      expect(screen.getByTestId('dashboard-target')).toBeInTheDocument()
+      expect(screen.getByTestId('screener-target')).toBeInTheDocument()
     })
 
     const locationText = screen.getByTestId('location-display').textContent ?? ''

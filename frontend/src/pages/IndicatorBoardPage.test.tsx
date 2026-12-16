@@ -21,9 +21,9 @@ vi.mock('../lib/api', async () => {
 function renderBoard() {
   return render(
     <I18nProvider>
-      <MemoryRouter initialEntries={['/indicator-board']}>
+      <MemoryRouter initialEntries={['/stock/indicator-board']}>
         <Routes>
-          <Route path="/indicator-board" element={<IndicatorBoardPage />} />
+          <Route path="/stock/indicator-board" element={<IndicatorBoardPage />} />
         </Routes>
       </MemoryRouter>
     </I18nProvider>,

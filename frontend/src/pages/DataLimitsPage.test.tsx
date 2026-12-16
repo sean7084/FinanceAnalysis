@@ -161,3 +161,50 @@ describe('DataLimitsPage failure states', () => {
     expect(apiMocks.fetchDataLimits).toHaveBeenCalledTimes(1)
   })
 })
+
+const contractFixture = {
+  escape_hatch_flag: 'allow-pre-contract-history',
+  note: 'Raw-data bounds are observations about stored history, not enforced limits.',
+  asset_classes: [
+    {
+      key: 'stocks', raw_data_from: '2008-07-02',
+      training_start: '2016-06-01', backtest_start: '2018-01-02',
+    },
+    {
+      key: 'etf', raw_data_from: '2016-01-04',
+      training_start: '2020-01-02', backtest_start: '2021-01-13',
+    },
+  ],
+}
+
+describe('DataLimitsPage date contract', () => {
+  it('renders every boundary from the embedded contract', async () => {
+    apiMocks.fetchDataLimits.mockResolvedValue({ ...payload, contract: contractFixture })
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('2016-06-01')).toBeInTheDocument())
+    expect(screen.getByText('2018-01-02')).toBeInTheDocument()
+    expect(screen.getByText('2020-01-02')).toBeInTheDocument()
+    expect(screen.getByText('2021-01-13')).toBeInTheDocument()
+    // The date also appears as the OHLCV dataset extent, so it is not unique.
+    expect(screen.getAllByText('2008-07-02').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('localises the table rather than leaking raw dictionary keys', async () => {
+    apiMocks.fetchDataLimits.mockResolvedValue({ ...payload, contract: contractFixture })
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('Date contract')).toBeInTheDocument())
+    expect(screen.getByText('Training starts')).toBeInTheDocument()
+    expect(screen.queryByText(/settings\.contract/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/dataLimits\./)).not.toBeInTheDocument()
+  })
+
+  it('labels the two asset classes distinctly', async () => {
+    apiMocks.fetchDataLimits.mockResolvedValue({ ...payload, contract: contractFixture })
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('Stocks')).toBeInTheDocument())
+    expect(screen.getByText('ETFs')).toBeInTheDocument()
+  })
+})

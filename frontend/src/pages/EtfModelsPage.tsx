@@ -5,11 +5,13 @@ import {
   fetchEtfComparisonCurve,
   fetchEtfLatestSignal,
   fetchEtfSignals,
+  fetchModelVersions,
   fmtPct,
   type EtfBacktestDto,
   type EtfComparisonPayloadDto,
   type EtfPositionDto,
   type EtfSignalDto,
+  type ModelVersionDto,
 } from '../lib/api'
 import { BacktestComparisonChart } from '../components/charts/BacktestComparisonChart'
 import { ParamTable } from '../components/layout/ParamTable'
@@ -292,6 +294,98 @@ function ComparisonCard({ runs }: { runs: EtfBacktestDto[] }) {
  * The signal's KPI cards and the open positions are the dashboard's summary; the
  * rankable pool is `/etf/universe`.
  */
+
+const ETF_MODEL_TYPES = new Set(['ETF_RULE', 'ETF_LIGHTGBM', 'ETF_LSTM', 'ETF_ENSEMBLE'])
+
+const ETF_MODEL_TYPE_LABELS: Record<string, string> = {
+  ETF_RULE: 'ETF Rule Engine',
+  ETF_LIGHTGBM: 'ETF LightGBM',
+  ETF_LSTM: 'ETF LSTM',
+  ETF_ENSEMBLE: 'ETF Ensemble',
+}
+
+function etfModelTypeLabel(value: string): string {
+  return ETF_MODEL_TYPE_LABELS[value] ?? value
+}
+
+// `deployment_note` lives in the JSON `metadata` column, so its type is whatever
+// the writer put there; anything that is not a string is not a note.
+function deploymentNoteOf(row: ModelVersionDto): string {
+  const note = row.metadata['deployment_note']
+  return typeof note === 'string' ? note : ''
+}
+
+/**
+ * The ETF ranker card. It used to sit on the stock model page, which rendered
+ * ETF rows out of the shared ModelVersion table; it belongs on the ETF side.
+ */
+function EtfRankersCard() {
+  const { t } = useI18n()
+  const resource = useApiResource<ModelVersionDto[]>('models/etf-rankers', async () => {
+    const versions = await fetchModelVersions(undefined, 20)
+    return versions.filter((row) => ETF_MODEL_TYPES.has(row.model_type))
+  })
+  const etfVersions = resource.data ?? EMPTY_ETF_VERSIONS
+
+  return (
+    <div className="card">
+      <h3>{t('models.etfRankers')}</h3>
+      <p className="subtitle">{t('models.etfRankersDesc')}</p>
+      {etfVersions.map((row) => {
+        const note = deploymentNoteOf(row)
+        return (
+          <article className="runner-card" key={row.id}>
+            <h3>
+              {etfModelTypeLabel(row.model_type)} · {row.version}
+              {' · '}
+              <span className={row.is_active ? 'status connected' : 'status disconnected'}>
+                {row.is_active ? t('models.active') : t('models.inactive')}
+              </span>
+            </h3>
+            {note && <p className="status disconnected">{note}</p>}
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>{t('models.status')}</th>
+                    <th>{t('models.window')}</th>
+                    <th>{t('models.metric')}</th>
+                    <th>{t('models.metricValue')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(row.metrics).map(([metric, value], index) => (
+                    <tr key={metric}>
+                      <td>{index === 0 ? row.status : ''}</td>
+                      <td>
+                        {index === 0
+                          ? `${row.training_window_start ?? '--'} → ${row.training_window_end ?? '--'}`
+                          : ''}
+                      </td>
+                      <td>{metric}</td>
+                      <td>{String(value)}</td>
+                    </tr>
+                  ))}
+                  {Object.keys(row.metrics).length === 0 && (
+                    <tr>
+                      <td colSpan={4}>{t('common.noData')}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </article>
+        )
+      })}
+      {etfVersions.length === 0 && !resource.loading && (
+        <p className="subtitle">{t('models.etfRankersEmpty')}</p>
+      )}
+    </div>
+  )
+}
+
+const EMPTY_ETF_VERSIONS: ModelVersionDto[] = []
+
 export function EtfModelsPage() {
   const { t } = useI18n()
 
@@ -326,6 +420,8 @@ export function EtfModelsPage() {
       </header>
 
       {loadFailed && <p className="status disconnected">{t('etf.dash.loadError')}</p>}
+
+      <EtfRankersCard />
 
       {signalResource.loading && <TableSkeleton columns={3} rows={4} />}
       {!signalResource.loading && signal === null && (

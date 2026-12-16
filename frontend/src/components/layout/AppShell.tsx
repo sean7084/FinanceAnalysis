@@ -16,17 +16,19 @@ const navGroups: NavGroup[] = [
   {
     key: 'nav.group.overview',
     items: [
-      { to: '/', key: 'nav.dashboard', exact: true },
+      { to: '/dashboard', key: 'nav.dashboard', exact: true },
       { to: '/processes', key: 'nav.processes', exact: true },
     ],
   },
   {
-    key: 'nav.group.markets',
+    key: 'nav.group.stock',
     items: [
-      { to: '/indicator-board', key: 'nav.indicatorBoard', exact: true },
-      { to: '/stock/600519', key: 'nav.stock', exact: true },
-      { to: '/models', key: 'nav.models', exact: true },
-      { to: '/backtest', key: 'nav.backtest', exact: true },
+      // Every route under `/stock/...` is a flat sibling, so each item still
+      // needs `end`: without it every `/stock/...` link lights up together.
+      { to: '/stock/screener', key: 'nav.stockScreener', exact: true },
+      { to: '/stock/indicator-board', key: 'nav.stockIndicatorBoard', exact: true },
+      { to: '/stock/models', key: 'nav.stockModels', exact: true },
+      { to: '/stock/backtest', key: 'nav.stockBacktest', exact: true },
       { to: '/macro', key: 'nav.macro', exact: true },
     ],
   },
@@ -34,8 +36,8 @@ const navGroups: NavGroup[] = [
     key: 'nav.group.etf',
     items: [
       // `/etf/models`, `/etf/universe` and `/etf/backtest` are siblings under a
-      // prefix that is itself only a redirect (`/etf` -> `/`), so each still needs
-      // `end`: without it every `/etf/...` link lights up all three.
+      // prefix that is itself only a redirect (`/etf` -> the global overview), so
+      // each still needs `end`.
       { to: '/etf/models', key: 'nav.etfModels', exact: true },
       { to: '/etf/universe', key: 'nav.etfUniverse', exact: true },
       { to: '/etf/backtest', key: 'nav.etfBacktest', exact: true },
