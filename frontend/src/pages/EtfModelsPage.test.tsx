@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '../i18n'
@@ -53,6 +53,18 @@ async function cardByTitle(title: string): Promise<HTMLElement> {
   return card as HTMLElement
 }
 
+// Several knobs share a value ('2' is both `max_per_category` and the excluded count), so
+// a parameter is read off its own row rather than searched for anywhere in the card.
+function paramValue(card: HTMLElement, label: string): string {
+  const cell = within(card).getByText(label)
+  const tr = cell.closest('tr')
+  if (!tr) {
+    throw new Error(`No row rendered for parameter "${label}"`)
+  }
+  const value = within(tr as HTMLElement).getAllByRole('cell')[1]
+  return (value?.textContent ?? '').trim()
+}
+
 beforeEach(() => {
   localStorage.setItem('finance_locale', 'en-US')
   resetQueryCache()
@@ -75,15 +87,57 @@ describe('EtfModelsPage', () => {
     expect(card.textContent).toContain('ETF Rule Engine')
   })
 
-  it('renders the model parameters card', async () => {
+  it('renders every knob in metadata.config, including one the frontend has never heard of', async () => {
     apiMocks.fetchEtfLatestSignal.mockResolvedValue({
       ...signalRow,
-      metadata: { config: { max_positions: 3, brand_new_backend_knob: 'surprise' } },
+      metadata: {
+        model_type: 'RULE',
+        momentum_column: 'mom_60',
+        weight_method: 'score',
+        qualified_count: 14,
+        absolute_momentum_excluded_count: 2,
+        defensive_reason: 'all_negative_to_defensive',
+        model_versions: { rule: 'rule-v1:mom60-score' },
+        config: {
+          max_positions: 3,
+          dedup_track_index: true,
+          max_per_category: 2,
+          kelly_fraction: 0.125,
+          brand_new_backend_knob: 'surprise',
+        },
+        scoring_metadata: {
+          rule_weights: { momentum: 0.5, relative_strength: 0.3, volatility_penalty: 0.2 },
+          momentum_column: 'mom_60',
+          relative_strength_column: 'rs_60',
+          available_momentum_lookbacks: [20, 60, 120],
+        },
+      },
     })
     renderPage()
 
-    const card = await cardByTitle('Model and Strategy Parameters')
-    expect(card.textContent).toContain('brand_new_backend_knob')
+    const paramsCard = await cardByTitle('Model and Strategy Parameters')
+    expect(within(paramsCard).getByText('RULE')).toBeInTheDocument()
+    expect(within(paramsCard).getByText('rule-v1:mom60-score')).toBeInTheDocument()
+
+    // The table walks Object.entries, so a knob added on the backend arrives under the
+    // key the backend chose, with no label of its own and no frontend change.
+    expect(within(paramsCard).getByText('brand_new_backend_knob')).toBeInTheDocument()
+    expect(paramValue(paramsCard, 'brand_new_backend_knob')).toBe('surprise')
+    expect(paramValue(paramsCard, 'dedup_track_index')).toBe('Yes')
+    expect(paramValue(paramsCard, 'max_positions')).toBe('3')
+    expect(paramValue(paramsCard, 'kelly_fraction')).toBe('0.1250')
+
+    expect(paramValue(paramsCard, 'Momentum Weight')).toBe('0.5000')
+    expect(paramValue(paramsCard, 'Relative Strength Weight')).toBe('0.3000')
+    expect(paramValue(paramsCard, 'Volatility Penalty Weight')).toBe('0.2000')
+    expect(paramValue(paramsCard, 'Momentum Column')).toBe('mom_60')
+    expect(paramValue(paramsCard, 'Relative Strength Column')).toBe('rs_60')
+    expect(paramValue(paramsCard, 'Weight Method')).toBe('score')
+    expect(paramValue(paramsCard, 'Qualified Count')).toBe('14')
+    expect(paramValue(paramsCard, 'Absolute Momentum Excluded Count')).toBe('2')
+    expect(paramValue(paramsCard, 'Defensive Reason')).toBe('all_negative_to_defensive')
+    expect(paramValue(paramsCard, 'Available Momentum Lookbacks')).toBe('20, 60, 120')
+    expect(paramValue(paramsCard, 'Model Version Tags')).toBe('{"rule":"rule-v1:mom60-score"}')
   })
 
   it('does not render the ledger card (it lives on the ETF dashboard)', async () => {
