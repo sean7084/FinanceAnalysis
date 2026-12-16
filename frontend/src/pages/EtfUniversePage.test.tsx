@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 
 import { I18nProvider } from '../i18n'
 import { resetQueryCache } from '../lib/queryCache'
@@ -28,7 +29,9 @@ const universeRow = {
 function renderPage() {
   return render(
     <I18nProvider>
-      <EtfUniversePage />
+      <MemoryRouter>
+        <EtfUniversePage />
+      </MemoryRouter>
     </I18nProvider>,
   )
 }

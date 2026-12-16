@@ -122,6 +122,7 @@ BACKTEST_ID=$(get_json '/backtest/?page_size=1' | json_get results.0.id)
 # sort: 'alpha'}) picks it server-side and comparison_curve follows the first row.
 # Reading the id off that same list measures the row the page will actually plot.
 ETF_BACKTEST_ID=$(get_json '/etf/backtests/?page_size=5&sort=alpha' | json_get results.0.id)
+ETF_CODE=$(get_json '/etf/universe/?page_size=1&is_rankable=true' | json_get results.0.ts_code)
 
 if [[ -z "$ASSET_ID" ]]; then
 	echo "No assets returned; cannot measure detail pages." >&2
@@ -150,10 +151,18 @@ ENDPOINTS=(
 	# load path.
 	'Dashboard|summary|/dashboard/stocks/summary/'
 	'Dashboard|recent stock signals|/signals/recent/?days=1'
+	'Dashboard|open stock positions|/stock/positions/?status=OPEN&page_size=50'
+	'Dashboard|latest stock signal|/stock/signals/latest/'
 	'Dashboard|latest ETF signal|/etf/signals/latest/'
 	'Dashboard|ETF signal freshness|/etf/signals/freshness/'
 	'Dashboard|open ETF positions|/etf/positions/?status=OPEN&ordering=-entry_date&page_size=50'
 	'Dashboard|freshness report|/system/freshness/'
+	# Stock Dashboard: the stock-side deep summary.
+	'Stock Dashboard|summary|/dashboard/stocks/summary/'
+	'Stock Dashboard|open stock positions|/stock/positions/?status=OPEN&page_size=50'
+	'Stock Dashboard|latest stock signal|/stock/signals/latest/'
+	'Stock Dashboard|recent stock signals|/signals/recent/?days=1'
+	'Stock Models|ledger config|/stock/ledger-config/'
 	# Stock Screener: the candidate table moved off the dashboard.
 	"Stock Screener|stocks (candidate filters)|$DASHBOARD_STOCKS"
 	# Indicator Board: fetchDashboardStocks with no candidateFilters, so the
@@ -188,10 +197,17 @@ ENDPOINTS=(
 	# still costs the query), the recent-signal ledger page, the closed legs the
 	# realised-PnL summary sums, and the alpha-sorted leaderboard whose first row
 	# the comparison chart follows.
+	'ETF Dashboard|latest signal|/etf/signals/latest/'
+	'ETF Dashboard|signal history|/etf/signals/?page_size=10'
+	'ETF Dashboard|closed positions|/etf/positions/?status=CLOSED&page_size=20'
+	'ETF Dashboard|runs (alpha sort)|/etf/backtests/?page_size=5&sort=alpha'
+	'ETF Detail|universe by code|/etf/universe/?ts_code=$ETF_CODE&page_size=1'
+	'ETF Detail|daily by code|/etf/daily/?ts_code=$ETF_CODE&page_size=120'
+	'ETF Detail|features by code|/etf/features/?ts_code=$ETF_CODE&page_size=5'
+	'ETF Detail|positions by code|/etf/positions/?ts_code=$ETF_CODE&page_size=20'
+	'ETF Detail|signal history|/etf/signals/?page_size=60'
+	# ETF Models (model status): the latest signal feeds the params card.
 	'ETF Models|latest signal|/etf/signals/latest/'
-	'ETF Models|signal history|/etf/signals/?page_size=10'
-	'ETF Models|closed positions|/etf/positions/?status=CLOSED&page_size=20'
-	'ETF Models|runs (alpha sort)|/etf/backtests/?page_size=5&sort=alpha'
 	# ETF Universe: one paginated read of the rankable pool (the page opens on
 	# "rankable only").
 	'ETF Universe|universe (rankable page 1)|/etf/universe/?page_size=20&page=1&is_rankable=true'
@@ -393,9 +409,9 @@ lines += [
 # One budget per routed page in frontend/src/App.tsx. Settings is in the list
 # even though it makes no API call, because its cost is the SPA shell.
 BUDGETS = {page: 3.0 for page in (
-    'Dashboard', 'Stock Screener', 'Indicator Board', 'Stock Detail',
+    'Dashboard', 'Stock Dashboard', 'Stock Screener', 'Indicator Board', 'Stock Detail',
     'Macro Overview', 'Macro Growth', 'Macro Inflation', 'Macro Rates', 'Macro FX', 'Macro Regime',
-    'Stock Models', 'Stock Backtest', 'ETF Models', 'ETF Universe', 'ETF Backtest',
+    'Stock Models', 'Stock Backtest', 'ETF Dashboard', 'ETF Detail', 'ETF Models', 'ETF Universe', 'ETF Backtest',
     'Alert Center', 'Settings', 'Data Limits', 'Backfill', 'Processes',
 )}
 

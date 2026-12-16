@@ -112,6 +112,7 @@ DOMAIN_ORDER = (
     'etf_benchmark',
     'etf_features',
     'etf_signal',
+    'stock_ledger',
     'macro',
 )
 
@@ -126,6 +127,7 @@ DOMAIN_LABELS = {
     'etf_benchmark': 'ETF benchmark index',
     'etf_features': 'ETF feature snapshots',
     'etf_signal': 'ETF rotation signal',
+    'stock_ledger': 'Stock ledger signal',
     'macro': 'Macro snapshots',
 }
 
@@ -144,6 +146,7 @@ DOMAIN_STALE_AFTER_SESSIONS = {
     'etf_benchmark': 1,
     'etf_features': 1,
     'etf_signal': 1,
+    'stock_ledger': 1,
     'macro': MACRO_MAX_AGE_DAYS,
 }
 
@@ -173,6 +176,8 @@ DOMAIN_DUE_TIMES = {
     'etf_features': time(2, 30),
     # generate-etf-rotation-signal-daily (03:45) -> 04:05
     'etf_signal': time(4, 5),
+    # generate-stock-selection-signal-daily (03:00) -> 03:30
+    'stock_ledger': time(3, 30),
     # sync-macro-data-monthly is monthly; age-based, no due instant.
     'macro': None,
 }
@@ -191,6 +196,7 @@ DOMAIN_BEAT_ENTRIES = {
     'etf_benchmark': 'sync-etf-benchmark-index-daily',
     'etf_features': 'compute-etf-features-daily',
     'etf_signal': 'generate-etf-rotation-signal-daily',
+    'stock_ledger': 'generate-stock-selection-signal-daily',
 }
 
 #: The lag code a stale domain reports.
@@ -207,6 +213,7 @@ DOMAIN_LAG_REASON_CODES = {
     'etf_benchmark': ReasonCode.BENCHMARK_LAG,
     'etf_features': ReasonCode.FEATURE_LAG,
     'etf_signal': ReasonCode.SIGNAL_LAG,
+    'stock_ledger': ReasonCode.SIGNAL_LAG,
     'macro': ReasonCode.MACRO_STALE,
 }
 
@@ -657,6 +664,20 @@ def _probe_etf_signal():
     return (None if newest is None else newest['date']), detail
 
 
+def _probe_stock_ledger():
+    """The newest stock selection signal date; the ledger's daily selection job."""
+    from apps.stock_ledger.models import StockSelectionSignal
+
+    newest = (
+        StockSelectionSignal.objects.order_by('-date', '-created_at')
+        .values('date', 'driver', 'horizon_days')
+        .first()
+    )
+    if newest is None:
+        return None, {'driver': None, 'horizon_days': None}
+    return newest['date'], {'driver': newest['driver'], 'horizon_days': newest['horizon_days']}
+
+
 _PROBES = {
     'stock_ohlcv': _probe_stock_ohlcv,
     'stock_indicators': _probe_stock_indicators,
@@ -668,4 +689,5 @@ _PROBES = {
     'etf_benchmark': _probe_etf_benchmark,
     'etf_features': _probe_etf_features,
     'etf_signal': _probe_etf_signal,
+    'stock_ledger': _probe_stock_ledger,
 }

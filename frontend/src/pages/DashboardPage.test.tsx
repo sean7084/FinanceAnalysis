@@ -14,6 +14,7 @@ const apiMocks = vi.hoisted(() => ({
   fetchEtfSignalFreshness: vi.fn(),
   fetchEtfOpenPositions: vi.fn(),
   fetchRecentSignals: vi.fn(),
+  fetchStockPositions: vi.fn(),
 }))
 
 vi.mock('../lib/api', async () => {
@@ -26,6 +27,7 @@ vi.mock('../lib/api', async () => {
     fetchEtfSignalFreshness: apiMocks.fetchEtfSignalFreshness,
     fetchEtfOpenPositions: apiMocks.fetchEtfOpenPositions,
     fetchRecentSignals: apiMocks.fetchRecentSignals,
+    fetchStockPositions: apiMocks.fetchStockPositions,
   }
 })
 
@@ -123,6 +125,7 @@ const FRESHNESS_DOMAINS: Array<[string, string]> = [
   ['etf_benchmark', 'ETF benchmark index'],
   ['etf_features', 'ETF feature snapshots'],
   ['etf_signal', 'ETF rotation signal'],
+  ['stock_ledger', 'Stock ledger signal'],
   ['macro', 'Macro snapshots'],
 ]
 
@@ -185,6 +188,15 @@ beforeEach(() => {
   apiMocks.fetchEtfSignalFreshness.mockResolvedValue(freshEtfFreshness)
   apiMocks.fetchEtfOpenPositions.mockResolvedValue([positionRow])
   apiMocks.fetchRecentSignals.mockResolvedValue([signalEvent])
+  apiMocks.fetchStockPositions.mockResolvedValue([
+    {
+      id: 7, signal: 3, asset: 1, asset_symbol: "600519", asset_name: "Asset One",
+      entry_date: "2026-09-01", exit_date: null, entry_price: "20.0000", exit_price: null,
+      weight: 1, shares: 5000, pnl: null, return_pct: null, status: "OPEN", exit_reason: "",
+      metadata: { live_mark: { date: "2026-09-02", price: 22, unrealized_return_pct: 0.1 } },
+      created_at: "2026-09-01T09:00:00Z",
+    },
+  ])
 })
 
 describe('DashboardPage', () => {
@@ -200,8 +212,8 @@ describe('DashboardPage', () => {
     expect(screen.getByText('600061')).toBeInTheDocument()
     expect(screen.getByText('Golden cross')).toBeInTheDocument()
 
-    // No ledger exists yet: the positions card says so rather than showing zeros.
-    expect(screen.getByText('Simulated position ledger is not enabled yet.')).toBeInTheDocument()
+    // The simulated ledger open legs render in the positions card.
+    expect(screen.getByText('600519')).toBeInTheDocument()
   })
 
   it('renders the KPI cards as soon as the summary lands, without waiting for signals', async () => {
@@ -239,6 +251,7 @@ describe('DashboardPage freshness panel', () => {
         freshnessDomain('etf_bars', 'ETF daily bars'),
         freshnessDomain('etf_benchmark', 'ETF benchmark index'),
         freshnessDomain('etf_features', 'ETF feature snapshots'),
+        freshnessDomain('stock_ledger', 'Stock ledger signal'),
         freshnessDomain('etf_signal', 'ETF rotation signal', {
           latest: '2026-10-29', lag_sessions: 1, status: 'stale', reason_code: 'signal_lag',
           detail: {
@@ -265,7 +278,7 @@ describe('DashboardPage freshness panel', () => {
     expect(await screen.findByText('Data Freshness')).toBeInTheDocument()
     // Every domain gets a card, including the healthy ones: "green" has to be
     // visible or it is indistinguishable from "not checking".
-    expect(container.querySelectorAll('.freshness-panel .metric-card')).toHaveLength(11)
+    expect(container.querySelectorAll('.freshness-panel .metric-card')).toHaveLength(12)
 
     const okCard = screen.getByText('Stock daily bars').closest('article')!
     expect(okCard).toHaveClass('fresh-ok')

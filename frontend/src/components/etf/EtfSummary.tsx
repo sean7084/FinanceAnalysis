@@ -44,7 +44,7 @@ export function EtfSummary({ signal, positions, freshness, loading }: EtfSummary
             <p className="subtitle">{t('etf.summary.desc')}</p>
           </div>
           <div className="runner-actions">
-            <Link className="chip" to="/etf/models">{t('etf.summary.modelsLink')}</Link>
+            <Link className="chip" to="/etf/dashboard">{t('etf.summary.modelsLink')}</Link>
             <Link className="chip" to="/etf/universe">{t('nav.etfUniverse')}</Link>
           </div>
         </div>

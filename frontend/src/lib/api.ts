@@ -1640,3 +1640,110 @@ export async function fetchCatchUpSeries(): Promise<CatchUpSeriesDto[]> {
 export async function triggerCatchUp(body: CatchUpTriggerBody = {}): Promise<CatchUpTriggerDto> {
   return await apiPost<CatchUpTriggerDto>('/catchup/runs/trigger/', body)
 }
+
+// --- Stock simulated ledger -------------------------------------------------
+
+export interface StockPositionDto {
+  id: number
+  signal: number | null
+  asset: number
+  asset_symbol: string
+  asset_name: string
+  entry_date: string
+  exit_date: string | null
+  entry_price: string
+  exit_price: string | null
+  weight: number
+  shares: number | null
+  pnl: number | null
+  return_pct: number | null
+  status: string
+  exit_reason: string
+  metadata: Record<string, unknown>
+  created_at: string
+}
+
+export interface StockSelectionSignalDto {
+  id: number
+  date: string
+  driver: string
+  horizon_days: number
+  rankings: Array<Record<string, unknown>>
+  selected_assets: Array<Record<string, unknown>>
+  model_version: string
+  max_positions: number
+  metadata: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export interface StockLedgerConfigDto {
+  driver: string
+  horizon_days: number
+  rank_metric: string
+  top_n: number
+  min_up_probability: number
+  max_positions: number
+  capital_base: number
+  exit_mode: string
+  holding_period_days: number
+  stop_loss_pct: number | null
+  take_profit_pct: number | null
+  enable_stop_target_exit: boolean
+  commission_rate_per_mille: number
+  commission_min: number
+  stamp_duty_rate_per_mille: number
+  transfer_fee_rate_per_mille: number
+  revision: number
+  updated_at: string
+}
+
+type StockPositionPage = Paginated<StockPositionDto>
+
+export async function fetchStockPositions(status = 'OPEN', limit = 50): Promise<StockPositionDto[]> {
+  const payload = await apiGet<StockPositionPage>(`/stock/positions/?status=${status}&page_size=${limit}`)
+  return payload.results
+}
+
+export async function fetchStockLatestSignal(): Promise<StockSelectionSignalDto | null> {
+  const payload = await apiGetSafe<StockSelectionSignalDto | { detail: string }>(
+    '/stock/signals/latest/',
+    { detail: 'No stock selection signal yet.' },
+  )
+  return 'date' in payload ? payload : null
+}
+
+export async function fetchStockLedgerConfig(): Promise<StockLedgerConfigDto> {
+  return await apiGet<StockLedgerConfigDto>('/stock/ledger-config/')
+}
+
+export async function saveStockLedgerConfig(payload: Record<string, unknown>): Promise<StockLedgerConfigDto> {
+  return await apiPost<StockLedgerConfigDto>('/stock/ledger-config/', payload)
+}
+
+// --- ETF per-fund detail ----------------------------------------------------
+
+type EtfUniversePage = Paginated<EtfUniverseDto>
+type EtfFeaturePage = Paginated<Record<string, unknown>>
+type EtfPositionPage = Paginated<EtfPositionDto>
+
+export async function fetchEtfUniverseByCode(tsCode: string): Promise<EtfUniverseDto | null> {
+  const payload = await apiGet<EtfUniversePage>(
+    `/etf/universe/?ts_code=${encodeURIComponent(tsCode)}&page_size=1`,
+  )
+  return payload.results[0] ?? null
+}
+
+export async function fetchEtfFeaturesByCode(tsCode: string, limit = 5): Promise<Array<Record<string, unknown>>> {
+  const payload = await apiGet<EtfFeaturePage>(
+    `/etf/features/?ts_code=${encodeURIComponent(tsCode)}&page_size=${limit}`,
+  )
+  return payload.results
+}
+
+export async function fetchEtfPositionsByCode(tsCode: string, limit = 20): Promise<EtfPositionDto[]> {
+  const payload = await apiGet<EtfPositionPage>(
+    `/etf/positions/?ts_code=${encodeURIComponent(tsCode)}&page_size=${limit}`,
+  )
+  return payload.results
+}

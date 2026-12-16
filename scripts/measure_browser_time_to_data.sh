@@ -202,7 +202,22 @@ if [[ -z "$STOCK_SYMBOL" ]]; then
 	exit 1
 fi
 
-ROUTES=("/dashboard" "/stock/screener" "/stock/indicator-board" "/stock/models" "/stock/backtest" "/stock/detail/$STOCK_SYMBOL" "/macro" "/macro/growth" "/macro/inflation" "/macro/rates" "/macro/fx" "/macro/regime" "/etf/models" "/etf/universe" "/etf/backtest" "/backfill" "/processes" "/alerts" "/settings" "/data-limits")
+ETF_CODE=$("$PYTHON_BIN" - <<'PY'
+import json, urllib.request
+try:
+    with urllib.request.urlopen("http://localhost:8000/api/v1/etf/universe/?page_size=1&is_rankable=true") as r:
+        rows = json.load(r)["results"]
+except Exception:
+    rows = []
+print(rows[0]["ts_code"] if rows else "")
+PY
+)
+if [[ -z "$ETF_CODE" ]]; then
+	echo "no rankable ETF rows to build an ETF Detail route from; is the database reachable?" >&2
+	exit 1
+fi
+
+ROUTES=("/dashboard" "/stock/dashboard" "/stock/screener" "/stock/indicator-board" "/stock/models" "/stock/backtest" "/stock/detail/$STOCK_SYMBOL" "/macro" "/macro/growth" "/macro/inflation" "/macro/rates" "/macro/fx" "/macro/regime" "/etf/dashboard" "/etf/detail/$ETF_CODE" "/etf/models" "/etf/universe" "/etf/backtest" "/backfill" "/processes" "/alerts" "/settings" "/data-limits")
 RAW="$OUT_DIR/raw.jsonl"
 : >"$RAW"
 ITERATIONS="${ITERATIONS:-$([[ "$COLD" == "1" ]] && echo 1 || echo 3)}"
