@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
+  deleteBacktestRun,
+  deleteEtfBacktest,
   fetchBacktestRunsByStatus,
   fetchBeatForecast,
   fetchCatchUpCurrent,
@@ -21,9 +23,25 @@ const NO_PROGRESS_ROWS: CatchUpCurrentPassDto['progress'] = []
 const NO_BACKTEST_RUNS: BacktestRunDto[] = []
 const NO_ETF_RUNS: EtfBacktestDto[] = []
 
+// One request per side: the endpoints accept a comma-separated status list, so
+// FAILED/PAUSED/PENDING orphans are visible without mounting four more reads.
+const ACTIVE_STATUSES = 'RUNNING,FAILED,PAUSED,PENDING'
+
 type RunningBacktests = {
   stocks: BacktestRunDto[]
   etfs: EtfBacktestDto[]
+}
+
+interface RunningRunRow {
+  key: string
+  kind: 'stock' | 'etf'
+  runId: number
+  label: string
+  statusLabel: string
+  taskState: string
+  age: number | null
+  pendingAction: string
+  hasStaleTaskOwner: boolean
 }
 
 /**
@@ -86,6 +104,16 @@ function formatAge(seconds: number | null | undefined): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
+function normalizePendingAction(value: string | null | undefined): string {
+  return String(value || '').trim().toUpperCase() || 'NONE'
+}
+
+// The workbench's gating expression, verbatim: a DELETE intent only blocks a live
+// row; a stale owner unblocks it.
+function canRemoveRow(row: RunningRunRow): boolean {
+  return row.pendingAction !== 'DELETE' || row.hasStaleTaskOwner
+}
+
 /**
  * The live-state page: what runs now, what ran, and what will run.
  *
@@ -93,11 +121,17 @@ function formatAge(seconds: number | null | undefined): string {
  * the latency harness cannot see (`apps/core/tests_frontend.py` globs
  * `pages/*Page.tsx`). The page is a snapshot, not a monitor: only the manual button
  * re-probes the broker, because a Celery control broadcast on a refresh loop is the
- * one read here that can take the page down with the broker.
+ * one read here that can take the page down with the broker. Removing a row calls
+ * the same DELETE the workbench uses: a live run only gets a delete request (202),
+ * a dead row is deleted outright (204).
  */
 export function ProcessesPage() {
   const { t } = useI18n()
   const [celeryNonce, setCeleryNonce] = useState(0)
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [selected, setSelected] = useState<Record<string, boolean>>({})
+  const [actionMessage, setActionMessage] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const catchupResource = useApiResource('catchup/runs/current', () => fetchCatchUpCurrent())
   // One hook, two list reads: `useApiResource` takes a single loader, so the stock
@@ -107,8 +141,8 @@ export function ProcessesPage() {
     'processes/running-backtests',
     async () => {
       const [stocks, etfs] = await Promise.all([
-        fetchBacktestRunsByStatus('RUNNING', 50),
-        fetchEtfBacktests({ status: 'RUNNING', limit: 50 }),
+        fetchBacktestRunsByStatus(ACTIVE_STATUSES, 50),
+        fetchEtfBacktests({ status: ACTIVE_STATUSES, limit: 50 }),
       ])
       return { stocks: stocks.results, etfs: etfs.results }
     },
@@ -129,6 +163,126 @@ export function ProcessesPage() {
   const etfRuns = running?.etfs ?? NO_ETF_RUNS
   const schedule = scheduleResource.data
   const celery = celeryResource.data
+
+  const stockRows = useMemo<RunningRunRow[]>(() => stockRuns.map((run) => ({
+    key: `stock-${run.id}`,
+    kind: 'stock',
+    runId: run.id,
+    label: `#${run.id} ${run.name}`,
+    statusLabel: runStatusLabel(run, run.report?.progress, t),
+    taskState: run.task_state,
+    age: run.task_age_seconds,
+    pendingAction: normalizePendingAction(run.pending_control_action),
+    hasStaleTaskOwner: Boolean(run.has_stale_task_owner),
+  })), [stockRuns, t])
+
+  const etfRows = useMemo<RunningRunRow[]>(() => etfRuns.map((run) => ({
+    key: `etf-${run.id}`,
+    kind: 'etf',
+    runId: run.id,
+    label: `#${run.id} ${run.name}`,
+    statusLabel: runStatusLabel(run, undefined, t),
+    taskState: run.task_state,
+    age: run.task_age_seconds,
+    pendingAction: normalizePendingAction(run.pending_control_action),
+    hasStaleTaskOwner: Boolean(run.has_stale_task_owner),
+  })), [etfRuns, t])
+
+  const allRows = useMemo(() => [...stockRows, ...etfRows], [stockRows, etfRows])
+  const selectedRows = allRows.filter((row) => selected[row.key])
+
+  const deleteRun = async (row: RunningRunRow): Promise<'deleted' | 'requested'> => {
+    const response = row.kind === 'etf'
+      ? await deleteEtfBacktest(row.runId)
+      : await deleteBacktestRun(row.runId)
+    return response === null ? 'deleted' : 'requested'
+  }
+
+  const handleRemove = async (row: RunningRunRow) => {
+    const confirmed = window.confirm(t('backtest.confirmRemove').replace('{run}', row.label))
+    if (!confirmed) {
+      return
+    }
+    setBusyKey(row.key)
+    setActionMessage(null)
+    setActionError(null)
+    try {
+      const outcome = await deleteRun(row)
+      setActionMessage(
+        outcome === 'deleted'
+          ? t('processes.removeDone').replace('{run}', row.label)
+          : t('processes.removeRequested').replace('{run}', row.label),
+      )
+      setSelected((current) => {
+        const next = { ...current }
+        delete next[row.key]
+        return next
+      })
+      backtestsResource.refresh()
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : t('processes.backtestsLoadError')
+      setActionError(`${t('backtest.controlError')}: ${detail}`)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleBulkRemove = async () => {
+    const targets = selectedRows.filter(canRemoveRow)
+    if (targets.length === 0) {
+      return
+    }
+    const confirmed = window.confirm(t('processes.bulkConfirm').replace('{count}', String(targets.length)))
+    if (!confirmed) {
+      return
+    }
+    setActionMessage(null)
+    setActionError(null)
+    let deleted = 0
+    let requested = 0
+    let failed = 0
+    for (const row of targets) {
+      setBusyKey(row.key)
+      try {
+        const outcome = await deleteRun(row)
+        if (outcome === 'deleted') {
+          deleted += 1
+        } else {
+          requested += 1
+        }
+      } catch {
+        failed += 1
+      }
+    }
+    setBusyKey(null)
+    setSelected({})
+    setActionMessage(
+      t('processes.bulkResult')
+        .replace('{deleted}', String(deleted))
+        .replace('{requested}', String(requested))
+        .replace('{failed}', String(failed)),
+    )
+    backtestsResource.refresh()
+  }
+
+  const tableProps = {
+    selected,
+    onToggle: (key: string) => setSelected((current) => ({ ...current, [key]: !current[key] })),
+    onToggleAll: (rows: RunningRunRow[], next: boolean) => setSelected((current) => {
+      const updated = { ...current }
+      for (const row of rows) {
+        if (next) {
+          updated[row.key] = true
+        } else {
+          delete updated[row.key]
+        }
+      }
+      return updated
+    }),
+    onRemove: handleRemove,
+    busyKey,
+    t,
+  }
 
   const reachedIndex = catchup?.current_series
     ? catchup.current_series.sequence.indexOf(catchup.current_series.series)
@@ -229,12 +383,24 @@ export function ProcessesPage() {
 
       <div className="card">
         <h3>{t('processes.backtestsTitle')}</h3>
+        <p className="subtitle">
+          {t('processes.autoCleanupTitle')}: {t('processes.autoCleanupPolicy')}
+        </p>
         <div className="runner-actions">
           <button type="button" onClick={backtestsResource.refresh}>
             {t('processes.refresh')}
           </button>
+          <button
+            type="button"
+            disabled={busyKey !== null || selectedRows.length === 0}
+            onClick={() => { void handleBulkRemove() }}
+          >
+            {t('processes.bulkRemove').replace('{count}', String(selectedRows.length))}
+          </button>
         </div>
-        {backtestsResource.loading && <TableSkeleton columns={5} rows={4} />}
+        {actionMessage && <p className="status">{actionMessage}</p>}
+        {actionError && <p className="status disconnected">{actionError}</p>}
+        {backtestsResource.loading && <TableSkeleton columns={6} rows={4} />}
         {backtestsResource.error && (
           <p className="status disconnected">{t('processes.backtestsLoadError')}</p>
         )}
@@ -242,27 +408,15 @@ export function ProcessesPage() {
           <>
             <h4>{t('processes.backtestsStocks')}</h4>
             <RunningRunTable
-              rows={stockRuns.map((run) => ({
-                key: `stock-${run.id}`,
-                label: `#${run.id} ${run.name}`,
-                status: runStatusLabel(run, run.report?.progress, t),
-                taskState: run.task_state,
-                age: run.task_age_seconds,
-              }))}
+              rows={stockRows}
               empty={t('processes.backtestsNone')}
-              t={t}
+              {...tableProps}
             />
             <h4>{t('processes.backtestsEtf')}</h4>
             <RunningRunTable
-              rows={etfRuns.map((run) => ({
-                key: `etf-${run.id}`,
-                label: `#${run.id} ${run.name}`,
-                status: runStatusLabel(run, undefined, t),
-                taskState: run.task_state,
-                age: run.task_age_seconds,
-              }))}
+              rows={etfRows}
               empty={t('processes.backtestsNone')}
-              t={t}
+              {...tableProps}
             />
           </>
         )}
@@ -358,35 +512,76 @@ export function ProcessesPage() {
 function RunningRunTable({
   rows,
   empty,
+  selected,
+  onToggle,
+  onToggleAll,
+  onRemove,
+  busyKey,
   t,
 }: {
-  rows: { key: string; label: string; status: string; taskState: string; age: number | null }[]
+  rows: RunningRunRow[]
   empty: string
+  selected: Record<string, boolean>
+  onToggle: (key: string) => void
+  onToggleAll: (rows: RunningRunRow[], next: boolean) => void
+  onRemove: (row: RunningRunRow) => Promise<void>
+  busyKey: string | null
   t: (key: string) => string
 }) {
+  const allSelected = rows.length > 0 && rows.every((row) => Boolean(selected[row.key]))
   return (
     <div className="table-wrap">
       <table className="data-table">
         <thead>
           <tr>
+            <th>
+              <input
+                type="checkbox"
+                aria-label={t('processes.selectAll')}
+                checked={allSelected}
+                onChange={(event) => onToggleAll(rows, event.target.checked)}
+              />
+            </th>
             <th>{t('processes.colRun')}</th>
             <th>{t('processes.colStatus')}</th>
             <th>{t('processes.colTask')}</th>
             <th>{t('processes.colOwnerAge')}</th>
+            <th>{t('processes.colActions')}</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
-            <tr key={row.key}>
-              <td>{row.label}</td>
-              <td>{row.status}</td>
-              <td>{row.taskState || '--'}</td>
-              <td>{formatAge(row.age)}</td>
-            </tr>
-          ))}
+          {rows.map((row) => {
+            const removable = canRemoveRow(row)
+            return (
+              <tr key={row.key}>
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label={`${t('processes.selectRow')} ${row.label}`}
+                    checked={Boolean(selected[row.key])}
+                    onChange={() => onToggle(row.key)}
+                  />
+                </td>
+                <td>{row.label}</td>
+                <td>{row.statusLabel}</td>
+                <td>{row.taskState || '--'}</td>
+                <td>{formatAge(row.age)}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="chip"
+                    disabled={busyKey !== null || !removable}
+                    onClick={() => { void onRemove(row) }}
+                  >
+                    {t('backtest.actionRemove')}
+                  </button>
+                </td>
+              </tr>
+            )
+          })}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={4}>{empty}</td>
+              <td colSpan={6}>{empty}</td>
             </tr>
           )}
         </tbody>

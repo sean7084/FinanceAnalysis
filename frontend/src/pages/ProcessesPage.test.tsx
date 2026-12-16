@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '../i18n'
 import { resetQueryCache } from '../lib/queryCache'
@@ -12,6 +12,8 @@ const apiMocks = vi.hoisted(() => ({
   fetchCatchUpCurrent: vi.fn(),
   fetchCeleryActive: vi.fn(),
   fetchEtfBacktests: vi.fn(),
+  deleteBacktestRun: vi.fn(),
+  deleteEtfBacktest: vi.fn(),
 }))
 
 vi.mock('../lib/api', async () => {
@@ -23,6 +25,8 @@ vi.mock('../lib/api', async () => {
     fetchCatchUpCurrent: apiMocks.fetchCatchUpCurrent,
     fetchCeleryActive: apiMocks.fetchCeleryActive,
     fetchEtfBacktests: apiMocks.fetchEtfBacktests,
+    deleteBacktestRun: apiMocks.deleteBacktestRun,
+    deleteEtfBacktest: apiMocks.deleteEtfBacktest,
   }
 })
 
@@ -171,8 +175,12 @@ describe('ProcessesPage', () => {
     expect(screen.getByText('Tasks the workers are executing')).toBeInTheDocument()
 
     expect(apiMocks.fetchCatchUpCurrent).toHaveBeenCalledTimes(1)
-    expect(apiMocks.fetchBacktestRunsByStatus).toHaveBeenCalledWith('RUNNING', 50)
-    expect(apiMocks.fetchEtfBacktests).toHaveBeenCalledWith({ status: 'RUNNING', limit: 50 })
+    expect(apiMocks.fetchBacktestRunsByStatus).toHaveBeenCalledWith(
+      'RUNNING,FAILED,PAUSED,PENDING', 50,
+    )
+    expect(apiMocks.fetchEtfBacktests).toHaveBeenCalledWith({
+      status: 'RUNNING,FAILED,PAUSED,PENDING', limit: 50,
+    })
     expect(apiMocks.fetchBeatForecast).toHaveBeenCalledTimes(1)
     // The broker probe is read-only and stays on mount: no polling effect exists.
     expect(apiMocks.fetchCeleryActive).toHaveBeenCalledTimes(1)
@@ -272,5 +280,117 @@ describe('ProcessesPage', () => {
 
     await waitFor(() => expect(apiMocks.fetchCeleryActive).toHaveBeenCalledTimes(2))
     expect(apiMocks.fetchCeleryActive).toHaveBeenLastCalledWith({ refresh: true })
+  })
+})
+
+describe('ProcessesPage backtest removal', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function stockResults(results: unknown[]) {
+    return { count: results.length, next: null, previous: null, results }
+  }
+
+  it('enables remove on a live row and on a stale row', async () => {
+    const staleRun = {
+      ...stockRun, id: 43, name: 'Dead batch', status: 'FAILED', has_stale_task_owner: true,
+    }
+    apiMocks.fetchBacktestRunsByStatus.mockResolvedValue(stockResults([stockRun, staleRun]))
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('Running backtests')).toBeInTheDocument())
+    const card = cardByTitle('Running backtests')
+    const liveRow = within(card).getByText('#42 Validation batch').closest('tr') as HTMLElement
+    expect(within(liveRow).getByRole('button', { name: 'Remove' })).toBeEnabled()
+    const deadRow = within(card).getByText('#43 Dead batch').closest('tr') as HTMLElement
+    expect(within(deadRow).getByRole('button', { name: 'Remove' })).toBeEnabled()
+  })
+
+  it('disables remove while a delete intent is pending on a live row', async () => {
+    const deletingRun = {
+      ...stockRun, id: 44, name: 'Deleting batch',
+      pending_control_action: 'DELETE', has_stale_task_owner: false,
+    }
+    apiMocks.fetchBacktestRunsByStatus.mockResolvedValue(stockResults([deletingRun]))
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('#44 Deleting batch')).toBeInTheDocument())
+    const row = screen.getByText('#44 Deleting batch').closest('tr') as HTMLElement
+    expect(within(row).getByRole('button', { name: 'Remove' })).toBeDisabled()
+  })
+
+  it('re-enables remove when a pending delete belongs to a stale owner', async () => {
+    const staleDeleting = {
+      ...stockRun, id: 45, name: 'Stale deleting',
+      pending_control_action: 'DELETE', has_stale_task_owner: true,
+    }
+    apiMocks.fetchBacktestRunsByStatus.mockResolvedValue(stockResults([staleDeleting]))
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('#45 Stale deleting')).toBeInTheDocument())
+    const row = screen.getByText('#45 Stale deleting').closest('tr') as HTMLElement
+    expect(within(row).getByRole('button', { name: 'Remove' })).toBeEnabled()
+  })
+
+  it('does not dispatch when the confirm dialog is cancelled', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('#42 Validation batch')).toBeInTheDocument())
+    const row = screen.getByText('#42 Validation batch').closest('tr') as HTMLElement
+    await user.click(within(row).getByRole('button', { name: 'Remove' }))
+
+    expect(apiMocks.deleteBacktestRun).not.toHaveBeenCalled()
+  })
+
+  it('reports a 204 delete and a 202 request differently', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    apiMocks.deleteBacktestRun.mockResolvedValue(null)
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('#42 Validation batch')).toBeInTheDocument())
+    const row = screen.getByText('#42 Validation batch').closest('tr') as HTMLElement
+    await user.click(within(row).getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => expect(apiMocks.deleteBacktestRun).toHaveBeenCalledWith(42))
+    expect(await screen.findByText('Removed #42 Validation batch.')).toBeInTheDocument()
+  })
+
+  it('reports a 202 delete request as requested', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    apiMocks.deleteBacktestRun.mockResolvedValue({ message: 'delete requested' })
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('#42 Validation batch')).toBeInTheDocument())
+    const row = screen.getByText('#42 Validation batch').closest('tr') as HTMLElement
+    await user.click(within(row).getByRole('button', { name: 'Remove' }))
+
+    expect(await screen.findByText('Removal requested for #42 Validation batch.')).toBeInTheDocument()
+  })
+
+  it('dispatches the bulk remove sequentially and reports mixed outcomes', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const staleRun = {
+      ...stockRun, id: 43, name: 'Dead batch', status: 'FAILED', has_stale_task_owner: true,
+    }
+    apiMocks.fetchBacktestRunsByStatus.mockResolvedValue(stockResults([stockRun, staleRun]))
+    apiMocks.deleteBacktestRun.mockResolvedValueOnce(null)
+    apiMocks.deleteBacktestRun.mockResolvedValueOnce({ message: 'delete requested' })
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('Running backtests')).toBeInTheDocument())
+    const card = cardByTitle('Running backtests')
+    await user.click(within(card).getAllByLabelText('Select all')[0])
+    await user.click(within(card).getByRole('button', { name: 'Remove selected (2)' }))
+
+    await waitFor(() => expect(apiMocks.deleteBacktestRun).toHaveBeenCalledTimes(2))
+    expect(apiMocks.deleteBacktestRun).toHaveBeenNthCalledWith(1, 42)
+    expect(apiMocks.deleteBacktestRun).toHaveBeenNthCalledWith(2, 43)
+    expect(await screen.findByText('Deleted 1, requested 1, failed 0.')).toBeInTheDocument()
   })
 })

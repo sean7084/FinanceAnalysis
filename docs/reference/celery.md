@@ -6,7 +6,7 @@
 
 # Celery Task and Queue Reference
 
-_Generated: 2026-12-03T17:18:11Z_
+_Generated: 2026-12-16T14:42:01Z_
 
 Operational guidance -- which worker to start, how to scale backtests, what to do when a task times out -- lives in `docs/how-to/local-setup.md` and `docs/how-to/runbook-sync-failure.md`.
 
@@ -48,6 +48,7 @@ A task decorated with its own `soft_time_limit` / `time_limit` overrides the glo
 | `prewarm-dashboard-stocks-cache` | `apps.analytics.tasks.prewarm_dashboard_stocks_cache` | `15 3 * * *` | &mdash; |
 | `reconcile-prediction-coverage-hourly` | `apps.prediction.tasks.reconcile_prediction_coverage` | `45 * * * *` | &mdash; |
 | `report-etf-rotation-live-track-monthly` | `apps.etf_rotation.tasks.report_etf_rotation_live_track` | `0 5 * 2 *` | &mdash; |
+| `sweep-stale-backtest-runs-daily` | `apps.core.tasks.sweep_stale_backtest_runs` | `30 5 * * *` | &mdash; |
 | `sync-a-shares-daily-from-tushare` | `apps.markets.tasks.sync_daily_a_shares` | `10 0 * * *` | &mdash; |
 | `sync-asset-suspensions-weekly` | `apps.markets.tasks.sync_asset_suspensions_weekly` | `0 3 0 * *` | &mdash; |
 | `sync-etf-benchmark-index-daily` | `apps.etf_rotation.tasks.sync_etf_benchmark_index` | `5 1 * * *` | &mdash; |
@@ -58,7 +59,7 @@ A task decorated with its own `soft_time_limit` / `time_limit` overrides the glo
 
 Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`, which beat reads them against and which must equal `TIME_ZONE`. Celery does not fall back to Django's `TIME_ZONE`, so a deploy that flips one without the other shifts the whole nightly pipeline eight hours and still looks healthy until the data lands late. `apps/core/tests_beat_schedule.py` is the gate.
 
-**61** registered project tasks, **19** beat entries, **42** reachable only through management commands, API actions, or other tasks.
+**62** registered project tasks, **20** beat entries, **42** reachable only through management commands, API actions, or other tasks.
 
 
 ## Task inventory
@@ -89,6 +90,7 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.analytics.tasks.send_alert_notifications` | `ops` | default | global | global | &mdash; |
 | `apps.backtest.tasks.run_backtest` | `backtest` | explicit | **1800** | **2100** | &mdash; |
 | `apps.catchup.tasks.catch_up_missed_runs` | `ops` | default | **1200** | **1500** | `catch-up-missed-series-hourly` |
+| `apps.core.tasks.sweep_stale_backtest_runs` | `ops` | default | global | global | `sweep-stale-backtest-runs-daily` |
 | `apps.etf_rotation.tasks.check_etf_rotation_feed_health` | `ops` | default | **120** | **180** | `check-etf-rotation-feed-health-daily` |
 | `apps.etf_rotation.tasks.compute_etf_features_daily` | `etf-rotation` | explicit | **1800** | **2000** | `compute-etf-features-daily` |
 | `apps.etf_rotation.tasks.generate_etf_rotation_shadow_signal` | `etf-rotation` | explicit | **900** | **1000** | `generate-etf-rotation-shadow-signal-daily` |

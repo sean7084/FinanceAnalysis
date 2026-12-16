@@ -29,7 +29,9 @@ Phases A–C (reliability and closure) are merged as PRs #129–#135: the NAS-Re
 the `ETFFeatureSnapshot` `NameError`, the freshness rule for immortal `RUNNING` rows, the dead
 event-impact surface, the `--check` verdict ordering, and the BACKLOG triage itself. The frozen
 `RUNNING` rows are now *detectable* (#131); the `--fail`/`--restart` verb that clears them is an
-owner-gated production write, not code.
+owner-gated production write, not code. The sweep now also has a `--delete` verb and a daily
+beat entry (`sweep-stale-backtest-runs-daily`, 05:30 CST) that deletes only rows whose owner is
+gone AND whose progress is cold; turning that beat on in production stays owner-gated.
 
 What remains is organised as three milestones. The ordering is a principle, not a preference:
 **fix the measuring instrument before adding signal.** Much of what reads as "no edge" in the ETF
