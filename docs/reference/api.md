@@ -281,6 +281,7 @@ response schemas are in Swagger; this is the map.
 | `/lstm-predictions/` | prediction | LSTM surface |
 | `/backtest/`, `/backtest-trades/` | backtest | Runs, lifecycle actions, comparison curves, trade detail |
 | `/etf/universe/`, `/etf/daily/`, `/etf/features/`, `/etf/signals/`, `/etf/positions/`, `/etf/backtests/` | etf_rotation | ETF rotation: fund directory, daily bars, point-in-time features, rotation signals, position legs, and a create/pause/resume/rerun/restart/delete backtest surface |
+| `/stock/signals/`, `/stock/positions/`, `/stock/ledger-config/` | stock_ledger | Simulated stock ledger: the daily selection signal (`latest/`), open/closed legs (`?status=`, `?symbol=`, comma-separated `status`), and the singleton config (`GET` reads or creates, `POST` replaces with a `revision` optimistic lock, 409 on a stale revision, throttled 12/hour) |
 | `/system/date-contract/`, `/system/data-limits/`, `/system/freshness/`, `/system/schedule/`, `/system/celery-active/` | core | Read-only introspection: the date contract, stored-data extent and model thresholds, the twelve-domain freshness report (cached 900 s), the 48-hour beat forecast (cached 300 s), and the worker task probe (cached 30 s, degrades instead of failing) |
 | `/catchup/runs/`, `/catchup/series/` | catchup | Backfill audit trail (filterable, paginated), the zero-quota gap survey at `runs/gaps/`, the live pass at `runs/current/`, the series registry, and the bounded `runs/trigger/` action |
 | `/developer/changelog/` | developer | Public, read-only API changelog |
@@ -294,6 +295,9 @@ queue; long runs resume through chunked state stored in `BacktestRun.report`.
 See [`celery.md`](celery.md) and `docs/how-to/backfill.md`.
 
 ### ETF rotation surface
+
+`/etf/positions/` accepts `?ts_code=` (case-insensitive) so the fund detail page
+reads one fund's legs without a code-to-id round trip.
 
 Five of the six `/etf/` routes are `ReadOnlyModelViewSet`: `universe`, `daily`,
 `features`, `signals` and `positions` expose GET and nothing else, and their rows

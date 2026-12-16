@@ -49,3 +49,21 @@ class StockStatusFilterTests(_StatusFilterCases, APITestCase):
 class EtfStatusFilterTests(_StatusFilterCases, APITestCase):
     url = '/api/v1/etf/backtests/'
     model = ETFRotationBacktest
+
+
+class EtfPositionTsCodeFilterTests(APITestCase):
+    def test_ts_code_filter_is_case_insensitive_and_exact(self):
+        from apps.etf_rotation.models import ETFRotationPosition, ETFUniverse
+
+        fund_a = ETFUniverse.objects.create(ts_code='512890.SH', symbol='512890', name='Bank ETF')
+        fund_b = ETFUniverse.objects.create(ts_code='510500.SH', symbol='510500', name='CSI 500 ETF')
+        for fund in (fund_a, fund_b):
+            ETFRotationPosition.objects.create(
+                etf=fund, entry_date=date(2026, 9, 1), entry_price='1.0000', weight=0.5,
+            )
+
+        response = self.client.get('/api/v1/etf/positions/?ts_code=512890.sh')
+
+        self.assertEqual(response.status_code, 200)
+        codes = [row['etf_ts_code'] for row in response.json()['results']]
+        self.assertEqual(codes, ['512890.SH'])

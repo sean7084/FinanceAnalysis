@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -11,6 +12,8 @@ const apiMocks = vi.hoisted(() => ({
   fetchLightGBMModels: vi.fn(),
   fetchEnsembleWeights: vi.fn(),
   fetchLightGBMFeatureImportanceTrends: vi.fn(),
+  fetchStockLedgerConfig: vi.fn(),
+  saveStockLedgerConfig: vi.fn(),
 }))
 
 vi.mock('../lib/api', async () => {
@@ -21,8 +24,32 @@ vi.mock('../lib/api', async () => {
     fetchLightGBMModels: apiMocks.fetchLightGBMModels,
     fetchEnsembleWeights: apiMocks.fetchEnsembleWeights,
     fetchLightGBMFeatureImportanceTrends: apiMocks.fetchLightGBMFeatureImportanceTrends,
+    fetchStockLedgerConfig: apiMocks.fetchStockLedgerConfig,
+    saveStockLedgerConfig: apiMocks.saveStockLedgerConfig,
   }
 })
+
+
+const ledgerConfig = {
+  driver: 'LIGHTGBM',
+  horizon_days: 7,
+  rank_metric: 'UP_PROBABILITY',
+  top_n: 10,
+  min_up_probability: 0.5,
+  max_positions: 5,
+  capital_base: 100000,
+  exit_mode: 'DISPLACED_BY_SIGNAL',
+  holding_period_days: 20,
+  stop_loss_pct: null,
+  take_profit_pct: null,
+  enable_stop_target_exit: false,
+  commission_rate_per_mille: 0.1,
+  commission_min: 5,
+  stamp_duty_rate_per_mille: 0.5,
+  transfer_fee_rate_per_mille: 0.01,
+  revision: 3,
+  updated_at: '2026-12-16T00:00:00Z',
+}
 
 function renderPage() {
   return render(
@@ -55,6 +82,8 @@ beforeEach(() => {
   apiMocks.fetchLightGBMModels.mockResolvedValue([])
   apiMocks.fetchEnsembleWeights.mockResolvedValue([])
   apiMocks.fetchLightGBMFeatureImportanceTrends.mockResolvedValue({ results: [] })
+  apiMocks.fetchStockLedgerConfig.mockResolvedValue(ledgerConfig)
+  apiMocks.saveStockLedgerConfig.mockReset()
 })
 
 describe('StockModelsPage', () => {
@@ -72,5 +101,46 @@ describe('StockModelsPage', () => {
 
     await waitFor(() => expect(screen.getByText('Model Versions')).toBeInTheDocument())
     expect(screen.queryByText('ETF Rotation Rankers')).not.toBeInTheDocument()
+  })
+})
+
+describe('StockModelsPage ledger config', () => {
+  it('renders the stored ledger config', async () => {
+    renderPage()
+
+    const heading = await screen.findByRole('heading', { name: 'Simulated ledger config' })
+    expect(heading).toBeInTheDocument()
+    expect((screen.getByLabelText('Candidate pool (top N)') as HTMLInputElement).value).toBe('10')
+    expect((screen.getByLabelText('Max positions') as HTMLInputElement).value).toBe('5')
+  })
+
+  it('saves the config with the current revision', async () => {
+    const user = userEvent.setup()
+    apiMocks.saveStockLedgerConfig.mockResolvedValue({ ...ledgerConfig, revision: 4 })
+    renderPage()
+
+    const topN = await screen.findByLabelText('Candidate pool (top N)')
+    await user.clear(topN)
+    await user.type(topN, '8')
+    await user.click(screen.getByRole('button', { name: 'Save config' }))
+
+    await waitFor(() => expect(apiMocks.saveStockLedgerConfig).toHaveBeenCalledTimes(1))
+    const payload = apiMocks.saveStockLedgerConfig.mock.calls[0][0]
+    expect(payload.top_n).toBe(8)
+    expect(payload.revision).toBe(3)
+    expect(await screen.findByText('Config saved.')).toBeInTheDocument()
+  })
+
+  it('surfaces a 409 conflict instead of silently clobbering the stored row', async () => {
+    const user = userEvent.setup()
+    apiMocks.saveStockLedgerConfig.mockRejectedValue({ status: 409 })
+    renderPage()
+
+    await screen.findByLabelText('Candidate pool (top N)')
+    await user.click(screen.getByRole('button', { name: 'Save config' }))
+
+    expect(
+      await screen.findByText('Config was changed in another tab; reloaded the stored values.'),
+    ).toBeInTheDocument()
   })
 })
