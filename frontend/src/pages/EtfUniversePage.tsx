@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useState } from 'react'
 import { fetchEtfUniverse } from '../lib/api'
 import { TableSkeleton } from '../components/layout/TableSkeleton'
@@ -83,7 +84,10 @@ function UniverseCard() {
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
-                <td>{row.name} <span className="subtitle">{row.ts_code}</span></td>
+                <td>
+                  <Link to={`/etf/detail/${row.ts_code}`}>{row.name}</Link>
+                  {' '}<span className="subtitle">{row.ts_code}</span>
+                </td>
                 <td>{row.category}{row.sub_category ? ` / ${row.sub_category}` : ''}</td>
                 <td>{row.benchmark || '--'}</td>
                 <td>{row.effective_list_date ?? row.list_date ?? '--'}</td>
