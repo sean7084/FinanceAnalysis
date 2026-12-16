@@ -13,7 +13,7 @@ import { TableSkeleton } from '../components/layout/TableSkeleton'
 import { useApiResource } from '../hooks/useApiResource'
 import { useI18n } from '../useI18n'
 
-interface ModelMonitoringData {
+interface StockModelMonitoringData {
   modelVersions: ModelVersionDto[]
   lightgbmModels: LightGBMModelArtifactDto[]
   ensembleWeights: EnsembleWeightSnapshotDto[]
@@ -22,7 +22,7 @@ interface ModelMonitoringData {
 
 // Module scope so the "no rows yet" value keeps one identity, and so the label map
 // is one object rather than a literal rebuilt per render.
-const EMPTY_MONITORING: ModelMonitoringData = {
+const EMPTY_MONITORING: StockModelMonitoringData = {
   modelVersions: [],
   lightgbmModels: [],
   ensembleWeights: [],
@@ -42,21 +42,8 @@ const MODEL_TYPE_LABELS: Record<string, string> = {
   ETF_ENSEMBLE: 'ETF Ensemble',
 }
 
-const ETF_MODEL_TYPES = new Set(['ETF_RULE', 'ETF_LIGHTGBM', 'ETF_LSTM', 'ETF_ENSEMBLE'])
-
 function modelTypeLabel(value: string): string {
   return MODEL_TYPE_LABELS[value] ?? value
-}
-
-function isEtfModelType(value: string): boolean {
-  return ETF_MODEL_TYPES.has(value)
-}
-
-// `deployment_note` lives in the JSON `metadata` column, so its type is whatever
-// the writer put there; anything that is not a string is not a note.
-function deploymentNoteOf(row: ModelVersionDto): string {
-  const note = row.metadata['deployment_note']
-  return typeof note === 'string' ? note : ''
 }
 
 function topFeatureSummary(featureImportance: Record<string, number>) {
@@ -71,12 +58,16 @@ function topFeatureSummary(featureImportance: Record<string, number>) {
   return entries.map(([name, value]) => `${name} (${value.toFixed(2)})`).join(', ')
 }
 
-export function ModelMonitoringPage() {
+/**
+ * Stock model status: registry, LightGBM artifacts, feature importance and
+ * ensemble weights. The ETF ranker card moved to the ETF section.
+ */
+export function StockModelsPage() {
   const { t } = useI18n()
   // One resource whose loader keeps the four calls in flight together: they all
   // describe the same thing (current model state), so they share one cache key
   // and one revalidation instead of four independent page-level effects.
-  const resource = useApiResource<ModelMonitoringData>('models/monitoring', async () => {
+  const resource = useApiResource<StockModelMonitoringData>('models/monitoring', async () => {
     const [versions, models, weights, trends] = await Promise.all([
       fetchModelVersions(undefined, 20),
       fetchLightGBMModels(20),
@@ -92,10 +83,6 @@ export function ModelMonitoringPage() {
   })
 
   const { modelVersions, lightgbmModels, ensembleWeights, featureTrends } = resource.data ?? EMPTY_MONITORING
-
-  // The ETF rows are already in this response -- ModelVersion is one table for both
-  // products -- so the card below is a filter, not a second request.
-  const etfVersions = modelVersions.filter((row) => isEtfModelType(row.model_type))
 
   const featureTrendRows = useMemo(() => {
     return featureTrends.flatMap((group) => {
@@ -127,62 +114,6 @@ export function ModelMonitoringPage() {
           {t('models.loadError')}
         </p>
       )}
-
-      <div className="card">
-        <h3>{t('models.etfRankers')}</h3>
-        <p className="subtitle">{t('models.etfRankersDesc')}</p>
-        {etfVersions.map((row) => {
-          const note = deploymentNoteOf(row)
-          return (
-            <article className="runner-card" key={row.id}>
-              <h3>
-                {modelTypeLabel(row.model_type)} · {row.version}
-                {' · '}
-                <span className={row.is_active ? 'status connected' : 'status disconnected'}>
-                  {row.is_active ? t('models.active') : t('models.inactive')}
-                </span>
-              </h3>
-              {/* The note is the whole reason this card exists: it is the honest
-                  record of why a READY ranker is not the one producing signals. */}
-              {note && <p className="status disconnected">{note}</p>}
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{t('models.status')}</th>
-                      <th>{t('models.window')}</th>
-                      <th>{t('models.metric')}</th>
-                      <th>{t('models.metricValue')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {Object.entries(row.metrics).map(([metric, value], index) => (
-                      <tr key={metric}>
-                        <td>{index === 0 ? row.status : ''}</td>
-                        <td>
-                          {index === 0
-                            ? `${row.training_window_start ?? '--'} → ${row.training_window_end ?? '--'}`
-                            : ''}
-                        </td>
-                        <td>{metric}</td>
-                        <td>{String(value)}</td>
-                      </tr>
-                    ))}
-                    {Object.keys(row.metrics).length === 0 && (
-                      <tr>
-                        <td colSpan={4}>{t('common.noData')}</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </article>
-          )
-        })}
-        {etfVersions.length === 0 && !resource.loading && (
-          <p className="subtitle">{t('models.etfRankersEmpty')}</p>
-        )}
-      </div>
 
       <div className="card">
         <h3>{t('models.versions')}</h3>

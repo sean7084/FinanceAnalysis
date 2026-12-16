@@ -403,7 +403,7 @@ export function StockDetailPage() {
         <select
           id="stock-switch"
           value={symbol}
-          onChange={(e) => navigate(`/stock/${e.target.value}`)}
+          onChange={(e) => navigate(`/stock/detail/${e.target.value}`)}
         >
           {filteredAssetOptions.length === 0 && <option value={symbol}>{symbol}</option>}
           {filteredAssetOptions.map((asset) => (

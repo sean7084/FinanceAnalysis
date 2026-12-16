@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import {
   fetchDashboardStocks,
@@ -145,7 +146,11 @@ export function IndicatorBoardPage() {
               {displayedRows.map((row) => (
                 <tr key={row.asset_symbol}>
                   {tableColumns.map((column) => (
-                    <td key={`${row.asset_symbol}-${column.key}`}>{renderValue(row[column.key], t)}</td>
+                    <td key={`${row.asset_symbol}-${column.key}`}>
+                      {column.key === 'asset_symbol'
+                        ? <Link to={`/stock/detail/${row.asset_symbol}`}>{row.asset_symbol}</Link>
+                        : renderValue(row[column.key], t)}
+                    </td>
                   ))}
                 </tr>
               ))}

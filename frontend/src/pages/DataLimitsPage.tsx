@@ -15,6 +15,10 @@ export function DataLimitsPage() {
   )
   const data = resource.data
   const coverage = data?.etf_coverage
+  // `/system/data-limits/` already embeds the date contract, so the table the
+  // settings page used to show is read from the same response rather than a
+  // second request.
+  const contract = data?.contract?.asset_classes ?? []
 
   return (
     <section>
@@ -86,6 +90,39 @@ export function DataLimitsPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div className="card">
+        <h3>{t('dataLimits.contractTitle')}</h3>
+        <p>{t('dataLimits.contractDesc')}</p>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>{t('dataLimits.contractAsset')}</th>
+                <th>{t('dataLimits.contractRaw')}</th>
+                <th>{t('dataLimits.contractTraining')}</th>
+                <th>{t('dataLimits.contractBacktest')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {contract.map((row) => (
+                <tr key={row.key}>
+                  <td>{row.key === 'etf' ? t('dataLimits.contractAssetEtf') : t('dataLimits.contractAssetStocks')}</td>
+                  <td>{row.raw_data_from ?? '-'}</td>
+                  <td>{row.training_start}</td>
+                  <td>{row.backtest_start}</td>
+                </tr>
+              ))}
+              {contract.length === 0 && !resource.loading && (
+                <tr>
+                  <td colSpan={4}>{t('common.noData')}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <p>{t('dataLimits.contractNote')}</p>
       </div>
 
       <div className="card">

@@ -71,9 +71,9 @@ function filledPrediction() {
 function renderStockDetail() {
   return render(
     <I18nProvider>
-      <MemoryRouter initialEntries={['/stock/600519']}>
+      <MemoryRouter initialEntries={['/stock/detail/600519']}>
         <Routes>
-          <Route path="/stock/:symbol" element={<StockDetailPage />} />
+          <Route path="/stock/detail/:symbol" element={<StockDetailPage />} />
         </Routes>
       </MemoryRouter>
     </I18nProvider>,

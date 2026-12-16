@@ -136,6 +136,34 @@ layout and lazy-loaded through `React.lazy` + `Suspense`.
 
 | Path | Page | Purpose |
 | --- | --- | --- |
+| `/dashboard` | `DashboardPage` | Freshness panel, ETF summary, stock model summary: KPIs, today's signal events, the not-yet-enabled ledger notice |
+| `/stock/screener` | `StockScreenerPage` | Candidate filter configuration, carried-over backtest reminder fields, filtered candidate table |
+| `/stock/indicator-board` | `IndicatorBoardPage` | All-stocks technical indicator board |
+| `/stock/models` | `StockModelsPage` | Stock model registry, artifacts, ensemble weights, feature importance |
+| `/stock/backtest` | `BacktestWorkbenchPage` | Run creation, rolling batches, comparison curves, trade detail |
+| `/stock/detail/:symbol` | `StockDetailPage` | Single-asset detail with candlestick and probability charts |
+| `/macro` | `MacroContextPage` | Macro snapshots and inferred market regime |
+| `/etf/models` | `EtfModelsPage` | ETF model status: ETF ranker card, strategy parameters |
+| `/etf/universe` | `EtfUniversePage` | The rankable ETF directory with search and paging |
+| `/etf/backtest` | `EtfBacktestWorkbenchPage` | ETF rule-backtest creation, progress, pause/resume, server-side sorting |
+| `/backfill` | `BackfillPage` | Catch-up gap survey, the live pass, run history, series registry, one bounded trigger |
+| `/processes` | `ProcessesPage` | Current catch-up pass, running backtests, the next 48 h of beat work, and the tasks the workers are executing |
+| `/alerts` | `AlertCenterPage` | Live WebSocket stream plus `/alert-events/` history |
+| `/settings` | `SettingsPage` | Display language only |
+| `/data-limits` | `DataLimitsPage` | Stored data extents, the date contract, model thresholds, ETF coverage counts |
+
+Fifteen routes render a page (each wrapped in `withSuspense`), and the table
+lists those fifteen pages. Redirects live outside `App.tsx` in
+`src/routes/redirects.tsx`: `/` -> `/dashboard`, `/models` -> `/stock/models`,
+`/backtest` -> `/stock/backtest`, `/indicator-board` -> `/stock/indicator-board`,
+`/stock` -> `/stock/screener`, `/stock/<symbol>` -> `/stock/detail/<symbol>`,
+and `/etf`, `/etf/<typo>`, `/etf/<typo>/<more>` -> `/dashboard`. They are
+`<Navigate replace>` elements and deliberately not wrapped, because
+`apps/core/tests_frontend.py` counts page wrappers rather than URL entries — and
+a legacy `path:` literal in `App.tsx` would derive a measured-route prefix that
+no RENAMED harness entry could satisfy.
+
+--- | --- | --- |
 | `/` | `DashboardPage` | Freshness panel, ETF summary, composite stock board: factors, indicators, sentiment, dual-model trade decisions |
 | `/indicator-board` | `IndicatorBoardPage` | All-stocks technical indicator board |
 | `/stock/:symbol` | `StockDetailPage` | Single-asset detail with candlestick and probability charts |

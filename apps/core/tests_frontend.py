@@ -67,7 +67,7 @@ class SPAFallbackRoutingTests(TestCase):
         The SPA's react-router-dom handles ``/dashboard`` on the client, so the
         catch-all in ``config/urls.py`` must serve the shell rather than 404.
         """
-        for path in ("/dashboard",):
+        for path in ("/dashboard", "/stock/models", "/stock/detail/600519", "/macro", "/etf/models"):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
@@ -134,23 +134,74 @@ class PageLoadLatencyHarnessTests(SimpleTestCase):
         Path(__file__).resolve().parents[2] / "scripts" / "measure_browser_time_to_data.sh"
     )
 
-    # The fourteen routed pages, per the router in frontend/src/App.tsx.
+    # The fifteen routed pages, per the router in frontend/src/App.tsx.
     EXPECTED_GROUPS = {
         "Dashboard",
+        "Stock Screener",
         "Indicator Board",
         "Stock Detail",
         "Macro Context",
-        "Models",
-        "Backtest",
+        "Stock Models",
+        "Stock Backtest",
         "ETF Models",
         "ETF Universe",
-        "ETF Workbench",
+        "ETF Backtest",
         "Alert Center",
         "Settings",
         "Data Limits",
         "Backfill",
         "Processes",
     }
+
+    REDIRECTS = Path(__file__).resolve().parents[2] / "frontend" / "src" / "routes" / "redirects.tsx"
+
+    # The legacy paths that must keep resolving. Pinned so a redirect cannot be
+    # dropped silently; "/" is the index route, which has no path literal.
+    LEGACY_PATHS = {
+        "/",
+        "models",
+        "backtest",
+        "indicator-board",
+        "stock",
+        "stock/:rest",
+        "stock/:rest/*",
+        "etf",
+        "etf/:rest",
+        "etf/:rest/*",
+    }
+
+    def test_redirect_module_declares_no_pages(self):
+        """Redirects are not pages, and the harness must not count them.
+
+        Moving every path-bearing redirect out of App.tsx is what keeps the
+        measured-prefix derivation satisfiable (a legacy `path: 'models'` derives
+        `/models`, which no `/stock/models` ROUTES entry can start with). This
+        keeps the module from becoming a hiding place for a real page.
+        """
+        source = self.REDIRECTS.read_text()
+        self.assertNotIn("withSuspense(", source)
+        self.assertNotIn("lazy(", source)
+
+    def test_every_redirect_target_is_a_routed_page(self):
+        """Every redirect lands on a page the router really declares."""
+        app_source = (self.FRONTEND / "App.tsx").read_text()
+        app_paths = {"/" + path for path in re.findall(r"path: '([^']*)'", app_source)}
+        redirect_source = self.REDIRECTS.read_text()
+        targets = re.findall(r'<Navigate to="([^"]+)"', redirect_source)
+        self.assertTrue(targets, "the redirect module declares no Navigate targets")
+        for target in targets:
+            self.assertTrue(
+                any(p == target or p.startswith(target.rstrip("/") + "/") for p in app_paths),
+                f"redirect target {target} is not a routed page in App.tsx",
+            )
+        self.assertIn("redirectRoutes", app_source, "App.tsx no longer spreads the redirect module")
+        declared = set(re.findall(r"path: '([^']*)'", redirect_source))
+        declared.add("/")
+        self.assertEqual(
+            declared,
+            self.LEGACY_PATHS,
+            "the legacy redirect map changed; update LEGACY_PATHS deliberately",
+        )
 
     def _page_files(self):
         return sorted((self.FRONTEND / "pages").glob("*Page.tsx"))

@@ -32,6 +32,11 @@ export interface MacroContextDto {
 export interface SignalEventDto {
   id: number
   signal_type: string
+  signal_type_display?: string
+  asset_symbol?: string
+  asset_name?: string
+  timestamp?: string
+  description?: string
 }
 
 export interface AlertEventDto {
@@ -1303,6 +1308,15 @@ export interface DataLimitsDto {
 
 export async function fetchDateContract(): Promise<DateContractDto> {
   return await apiGet<DateContractDto>('/system/date-contract/')
+}
+
+// The dashboard's stock summary lists today's signal events. `days=1` is the same
+// window the summary endpoint counts over, so the table and the KPI agree.
+type RecentSignalPage = Paginated<SignalEventDto>
+
+export async function fetchRecentSignals(days = 1): Promise<SignalEventDto[]> {
+  const page = await apiGet<RecentSignalPage>(`/signals/recent/?days=${days}&page_size=50`)
+  return page.results ?? []
 }
 
 export async function fetchDataLimits(): Promise<DataLimitsDto> {

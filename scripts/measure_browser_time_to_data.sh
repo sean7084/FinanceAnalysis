@@ -202,7 +202,7 @@ if [[ -z "$STOCK_SYMBOL" ]]; then
 	exit 1
 fi
 
-ROUTES=("/" "/indicator-board" "/stock/$STOCK_SYMBOL" "/macro" "/models" "/backtest" "/etf/models" "/etf/universe" "/etf/backtest" "/backfill" "/processes" "/alerts" "/settings" "/data-limits")
+ROUTES=("/dashboard" "/stock/screener" "/stock/indicator-board" "/stock/models" "/stock/backtest" "/stock/detail/$STOCK_SYMBOL" "/macro" "/etf/models" "/etf/universe" "/etf/backtest" "/backfill" "/processes" "/alerts" "/settings" "/data-limits")
 RAW="$OUT_DIR/raw.jsonl"
 : >"$RAW"
 ITERATIONS="${ITERATIONS:-$([[ "$COLD" == "1" ]] && echo 1 || echo 3)}"
@@ -219,6 +219,7 @@ for route in "${ROUTES[@]}"; do
 			reset_cold_state
 		fi
 		# Settings mounts no page-load resource, so it never stamps by design.
+		# (True only now: the date contract moved to /data-limits.)
 		expect=1
 		if [[ "$route" == "/settings" ]]; then
 			expect=0

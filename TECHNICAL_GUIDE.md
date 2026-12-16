@@ -867,7 +867,7 @@ are not committed source files.
 Raw-data retention, production training and walk-forward evaluation each start on
 a different date, on purpose. The boundaries live in `apps/core/date_contract.py`
 as immutable module constants -- no setting, no environment variable -- and are
-read by every pipeline and displayed at `/settings`.
+read by every pipeline and displayed at `/data-limits`.
 
 | Asset class | Raw data retained from | Production training starts | Walk-forward backtest starts |
 | :--- | :--- | :--- | :--- |

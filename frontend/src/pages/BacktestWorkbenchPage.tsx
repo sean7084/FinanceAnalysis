@@ -712,7 +712,7 @@ export function BacktestWorkbenchPage() {
     setExtraComparisonRunIds(nextIds)
   }
 
-  const openDashboardWithCurrentConfig = () => {
+  const openScreenerWithCurrentConfig = () => {
     const bundle = buildDashboardFilterBundleFromRunnerConfig(
       {
         predictionSource: runnerForm.predictionSource,
@@ -738,7 +738,7 @@ export function BacktestWorkbenchPage() {
       return
     }
 
-    navigate({ pathname: '/', search: `?${buildDashboardSearchParams(bundle).toString()}` })
+    navigate({ pathname: '/stock/screener', search: `?${buildDashboardSearchParams(bundle).toString()}` })
   }
 
   return (
@@ -1016,7 +1016,7 @@ export function BacktestWorkbenchPage() {
           <button type="button" className={"chip"} disabled={runnerBusy} onClick={() => { void loadRuns({ showLoading: true }) }}>
             {t('backtest.runnerRefresh')}
           </button>
-          <button type="button" className={"chip"} disabled={runnerBusy} onClick={openDashboardWithCurrentConfig}>
+          <button type="button" className={"chip"} disabled={runnerBusy} onClick={openScreenerWithCurrentConfig}>
             {t('backtest.runnerOpenDashboard')}
           </button>
         </div>
