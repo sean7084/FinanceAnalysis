@@ -2604,6 +2604,70 @@ class StaleBacktestSweepTests(TestCase):
             self.assertEqual(run.pending_control_action, 'NONE')
 
 
+    def _call(self, *args):
+        import io
+
+        from django.core.management import call_command
+
+        out = io.StringIO()
+        call_command('sweep_stale_backtest_runs', *args, stdout=out)
+        return out.getvalue()
+
+    def test_delete_removes_both_row_types(self):
+        from unittest.mock import patch
+
+        from apps.backtest.models import BacktestRun
+        from apps.etf_rotation.models import ETFRotationBacktest
+
+        stock, etf = self._stock(), self._etf()
+        with patch(
+            'apps.core.management.commands.sweep_stale_backtest_runs.'
+            'get_backtest_run_task_owner_state', return_value=self._stale(),
+        ):
+            self._call('--delete')
+
+        self.assertFalse(BacktestRun.objects.filter(pk=stock.pk).exists())
+        self.assertFalse(ETFRotationBacktest.objects.filter(pk=etf.pk).exists())
+
+    def test_the_delete_verb_is_mutually_exclusive_with_the_state_verbs(self):
+        with self.assertRaises(ValueError):
+            self._call('--delete', '--fail')
+
+    def test_delete_refuses_a_row_whose_progress_is_still_fresh(self):
+        from unittest.mock import patch
+
+        from apps.backtest.models import BacktestRun
+
+        run = self._stock()
+        fresh = {**self._stale(), 'progress_is_fresh': True}
+        with patch(
+            'apps.core.management.commands.sweep_stale_backtest_runs.'
+            'get_backtest_run_task_owner_state', return_value=fresh,
+        ):
+            self._call('--delete')
+
+        run.refresh_from_db()
+        self.assertEqual(run.status, 'RUNNING')
+        self.assertTrue(BacktestRun.objects.filter(pk=run.pk).exists())
+
+    def test_delete_rechecks_the_predicate_under_the_row_lock(self):
+        from unittest.mock import patch
+
+        from apps.backtest.models import BacktestRun
+
+        run = self._stock()
+        side_effect = [self._stale(), {**self._stale(), 'progress_is_fresh': True}]
+        with patch(
+            'apps.core.management.commands.sweep_stale_backtest_runs.'
+            'get_backtest_run_task_owner_state', side_effect=side_effect,
+        ):
+            self._call('--delete')
+
+        run.refresh_from_db()
+        self.assertEqual(run.status, 'RUNNING')
+        self.assertTrue(BacktestRun.objects.filter(pk=run.pk).exists())
+
+
 class SystemScheduleEndpointTests(TestCase):
     """``/system/schedule/`` answers from the beat table, folded to one row per entry.
 

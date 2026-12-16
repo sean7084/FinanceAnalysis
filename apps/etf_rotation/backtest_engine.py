@@ -2423,8 +2423,8 @@ def _runtime_payload(ctx: _Context, cursor: int) -> dict[str, Any]:
     }
 
 
-def _persist_progress(run: Any, ctx: _Context, cursor: int, total_sessions: int) -> None:
-    """Durably stage a chunk's output so a worker restart resumes instead of restarting.
+def _stage_progress(run: Any, ctx: _Context, cursor: int, total_sessions: int) -> None:
+    """Stage a chunk's output onto ``run``; pure, no database write.
 
     The curve, the ledger, the closed-trade list and the per-rebalance records live in
     their own columns; ``runtime_state`` holds only what cannot be re-derived from them
@@ -2449,9 +2449,23 @@ def _persist_progress(run: Any, ctx: _Context, cursor: int, total_sessions: int)
     # only. Slippage is a market-impact cost, not a fee, and is reported separately.
     run.total_fees = float(ctx.state.total_commission)
     run.status = ETFRotationBacktest.Status.RUNNING
-    run.save(update_fields=[
-        'report', 'equity_curve', 'trade_log', 'total_fees', 'status', 'updated_at',
-    ])
+
+
+def _persist_progress(run: Any, ctx: _Context, cursor: int, total_sessions: int) -> None:
+    """Durably stage a chunk's output so a worker restart resumes instead of restarting.
+
+    The write is a guarded UPDATE, not ``save()``: on a pk that no longer exists Django
+    falls through to INSERT and resurrects a deleted row under the same id. ``update()``
+    does not apply auto_now, so ``updated_at`` is written explicitly -- it is the
+    staleness clock ``task_health`` reads.
+    """
+    from apps.etf_rotation.models import ETFRotationBacktest
+
+    _stage_progress(run, ctx, cursor, total_sessions)
+    ETFRotationBacktest.objects.filter(pk=run.pk).update(
+        report=run.report, equity_curve=run.equity_curve, trade_log=run.trade_log,
+        total_fees=run.total_fees, status=run.status, updated_at=timezone.now(),
+    )
 
 
 def _chunk_boundary_control(run: Any, cursor: int, total_sessions: int) -> str | None:

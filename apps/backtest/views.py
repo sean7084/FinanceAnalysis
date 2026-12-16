@@ -105,7 +105,11 @@ class BacktestRunViewSet(viewsets.ModelViewSet):
         if strategy:
             qs = qs.filter(strategy_type=strategy.upper())
         if status_q:
-            qs = qs.filter(status=status_q.upper())
+            statuses = [part.strip().upper() for part in status_q.split(',') if part.strip()]
+            if len(statuses) == 1:
+                qs = qs.filter(status=statuses[0])
+            elif statuses:
+                qs = qs.filter(status__in=statuses)
         return qs
 
     def perform_create(self, serializer):

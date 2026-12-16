@@ -1613,7 +1613,9 @@ class BacktestExecutionPolicyTests(_BacktestReportHarness, SimpleTestCase):
         run.report = None
         run.equity_curve = []
         run.trade_log = []
-        backtest_engine._persist_progress(run, live, cursor=2, total_sessions=4)
+        # This test is a SimpleTestCase: it stages the state in memory and never
+        # touches the database, so it calls the pure staging half.
+        backtest_engine._stage_progress(run, live, cursor=2, total_sessions=4)
 
         resumed = seeded()
         resumed.state.cash = 0.0
@@ -1640,7 +1642,7 @@ class BacktestExecutionPolicyTests(_BacktestReportHarness, SimpleTestCase):
         after.report = None
         after.equity_curve = []
         after.trade_log = []
-        backtest_engine._persist_progress(after, live, cursor=2, total_sessions=4)
+        backtest_engine._stage_progress(after, live, cursor=2, total_sessions=4)
         restored = seeded()
         restored.state.cash = 0.0
         restored.state.positions.clear()
