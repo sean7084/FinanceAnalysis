@@ -101,6 +101,7 @@ INSTALLED_APPS = [
     'apps.prediction',
     'apps.backtest',
     'apps.etf_rotation',
+    'apps.stock_ledger',
     'apps.catchup',
     'apps.developer',
     'drf_spectacular',
@@ -784,6 +785,16 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'apps.core.tasks.sweep_stale_backtest_runs',
         'schedule': crontab(hour='5', minute='30'),
     },
+    # Stock simulated ledger: selection after the 02:30 LightGBM sweep, marking
+    # after the 04:15 ETF ledger.
+    'generate-stock-selection-signal-daily': {
+        'task': 'apps.stock_ledger.tasks.generate_stock_selection_signal_daily',
+        'schedule': crontab(hour='3', minute='0'),
+    },
+    'mark-stock-positions-daily': {
+        'task': 'apps.stock_ledger.tasks.mark_stock_positions_daily',
+        'schedule': crontab(hour='4', minute='30'),
+    },
 }
 
 
@@ -821,6 +832,7 @@ REST_FRAMEWORK = {
     # per hour -- the rate lives here so the operational knob is not in a view.
     'DEFAULT_THROTTLE_RATES': {
         'catchup-trigger': '6/hour',
+        'stock-ledger-config': '12/hour',
     },
 }
 

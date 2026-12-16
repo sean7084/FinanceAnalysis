@@ -58,6 +58,8 @@ PRE_UNIFICATION_UTC = {
     'sync-etf-fund-shares-weekly': {'hour': '18', 'minute': '10', 'day_of_week': '6'},
     # Added later than the rest: a genuinely new entry, recorded here so the
     # same-instants check still proves its +8 arithmetic.
+    'generate-stock-selection-signal-daily': {'hour': '19', 'minute': '0'},
+    'mark-stock-positions-daily': {'hour': '20', 'minute': '30'},
     'sweep-stale-backtest-runs-daily': {'hour': '21', 'minute': '30'},
 }
 
