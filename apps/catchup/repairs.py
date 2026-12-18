@@ -346,6 +346,56 @@ def repair_etf_signal(ctx, gap, budget):
                calls=0, dates=gap.missing_dates)
 
 
+def record_signal_history_gap(ctx, gap, budget):
+    """Record a coverage hole as an observation -- never replay the missed decisions.
+
+    The missed sessions are decisions the system never made; generating them now would
+    fabricate a trade history. This writes one ``HEALTH / FEED_STALE`` row naming the hole, so
+    it arrives on the existing feed-health ledger path, and stops.
+
+    Idempotent per unchanged hole: the hourly loop calls the repair again while the gap
+    stays open, and a second row for the same set of dates would be noise, not evidence.
+    """
+    from apps.etf_rotation.models import ETFRotationSignalRun
+    from apps.etf_rotation.signal_runs import record_attempt
+
+    missing = tuple(gap.missing_dates or ())
+    if not missing:
+        return _ok('no uncovered signal session', calls=0, dates=())
+    iso = [day.isoformat() for day in missing]
+    latest = (
+        ETFRotationSignalRun.objects
+        .filter(reason_code='signal_session_missing')
+        .order_by('-created_at').first()
+    )
+    if latest is not None and (latest.diagnostics or {}).get('missing') == iso:
+        return _ok(f'already recorded: {len(missing)} uncovered session(s)', calls=0, dates=())
+
+    cause = ''
+    try:
+        from apps.catchup import replay
+        cause = replay.classify_cause('generate-etf-rotation-signal-daily', ctx.as_of, 1, gap)
+    except Exception:  # pragma: no cover - the observation matters, the cause is a bonus
+        cause = ''
+    record_attempt(
+        day=missing[-1],
+        signal_type=ETFRotationSignalRun.SignalType.HEALTH,
+        outcome=ETFRotationSignalRun.Outcome.FEED_STALE,
+        reason_code='signal_session_missing',
+        message=(
+            f'{len(missing)} open session(s) in the sealed window have no signal row '
+            f'({iso[0]} .. {iso[-1]}). The forward-leg clock restarts after the last '
+            f'contiguous covered session.'
+        ),
+        diagnostics={
+            'missing': iso,
+            'cause': cause,
+            'contiguous_watermark': gap.detail,
+        },
+    )
+    return _ok(f'recorded {len(missing)} uncovered session(s)', calls=0, dates=missing)
+
+
 def delegate_predictions(ctx, gap, budget):
     """Hand the oldest hole to the reconcile task that already owns it.
 

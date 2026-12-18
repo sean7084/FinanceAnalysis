@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-16T14:49:38Z_
+_Generated: 2026-12-18T14:18:55Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -14,7 +14,7 @@ Every command also accepts the standard Django options (`--version`, `-v/--verbo
 
 `<dynamic-date>` marks a default computed from the current day rather than a fixed constant. Every dynamic default derives from `timezone.localdate()` -- the Beijing calendar date, taken from Django's active timezone and never from the host clock -- so all commands share one reference today. The exact offset from that reference is not published, because it is a property of the command rather than of this sheet. Read the `Help` column for the intended semantics, or the command source for the precise expression.
 
-**70** project commands across **10** apps.
+**72** project commands across **10** apps.
 
 
 ## `apps.analytics`
@@ -248,7 +248,7 @@ Catch up on the data holes an outage left behind. Beat never replays a missed oc
 | Option | Takes | Default | Required | Help |
 | --- | --- | --- | --- | --- |
 | `--dry-run` | flag | `False` |  | Detect and report gaps without repairing anything. |
-| `--series` | value | `""` |  | Comma-separated subset of: trading_calendar,suspensions,ohlcv,benchmark_index,index_membership,etf_daily,capital_flow,fundamentals,macro_core,macro_yields,technical_indicators,signal_events,model_data_rs_score,factor_scores,etf_features,predictions,etf_rotation_signal |
+| `--series` | value | `""` |  | Comma-separated subset of: trading_calendar,suspensions,ohlcv,benchmark_index,index_membership,etf_daily,capital_flow,fundamentals,macro_core,macro_yields,technical_indicators,signal_events,model_data_rs_score,factor_scores,etf_features,predictions,etf_rotation_signal,etf_rotation_signal_history |
 | `--max-calls` | value | &mdash; |  | TuShare call budget for this run. |
 | `--max-seconds` | value | &mdash; |  | Wall-clock budget for this run. |
 | `--trigger` | value | `manual` |  |  |
@@ -345,6 +345,19 @@ Validate historical data quality and write actionable reports under reports/ wit
 ## `apps.etf_rotation`
 
 
+### `backfill_etf_rotation_history`
+
+Reconstruct ETF rotation signals for open sessions with no signal row, marked backfilled and excluded from forward evidence.
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--start` | value | &mdash; | yes | First session (YYYY-MM-DD). |
+| `--end` | value | &mdash; | yes | Last session (YYYY-MM-DD). |
+| `--dry-run` | flag | `False` |  | Score and rank; write nothing. |
+| `--explain` | flag | `False` |  | List the sessions that would be reconstructed and exit. |
+| `--reconstruct-signals` | flag | `False` |  | Actually write the backfilled signal rows. Without it nothing is written: a reconstructed decision is not a made one. |
+
+
 ### `build_etf_index_mapping`
 
 Resolve ETF -> tracked index codes from fund_basic + index_basic.
@@ -388,6 +401,7 @@ Rank the point-in-time ETF pool and write the rotation signal for one date.
 | `--model-version` | value | &mdash; |  | Pin one READY ML artifact instead of resolving the active one. Needed to run a shadow arm without activating the model. |
 | `--dry-run` | flag | `False` |  | Score, rank, verify and report; write nothing. |
 | `--allow-stale-features` | flag | `False` |  | Rank the resolved cross-section even when it trails the newest ETFDaily bar. Only matters when --date is omitted (an explicit date is never guarded); needed once ETF_SIGNAL_REQUIRE_FRESH_FEATURES is on, a no-op while it is off. |
+| `--backfilled` | flag | `False` |  | Mark the signal and its legs as a reconstructed record of a session the job never ran. Excluded from every forward-evidence read (previous_book, the live track, the coverage watermark). Pair it with --date. |
 
 
 ### `mark_etf_rotation_positions_daily`
@@ -473,6 +487,17 @@ Write docs/reports/etf-share-flow-quality.md from ETFShareDaily + adj factors.
 | Option | Takes | Default | Required | Help |
 | --- | --- | --- | --- | --- |
 | `--out` | value | &mdash; |  | Report path (default docs/reports/etf-share-flow-quality.md). |
+
+
+### `report_etf_signal_coverage`
+
+Report which open sessions in the sealed ETF rotation window have no signal row, and which day the forward-leg clock restarts from.
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--as-of` | value | &mdash; |  | Coverage through this date (YYYY-MM-DD). |
+| `--window-start` | value | &mdash; |  | Window start (YYYY-MM-DD). Default: FORWARD_WINDOW_START. |
+| `--alert` | flag | `False` |  | Dispatch a DATA_STALE alert when any session is uncovered. |
 
 
 ### `run_etf_rotation_backtest`

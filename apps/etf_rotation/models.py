@@ -477,6 +477,12 @@ class ETFRotationSignal(models.Model):
     benchmark_return_20d = models.FloatField(_('Benchmark Return 20D'), null=True, blank=True)
     max_positions = models.PositiveIntegerField(_('Max Positions'), default=3)
     metadata = models.JSONField(_('Metadata'), default=dict, blank=True)
+    #: A row reconstructed after the fact for a session the job never produced. It is a
+    #: record of what the strategy *would* have said, never of a decision that was made,
+    #: so every forward-evidence read excludes it. An explicit column, not a metadata key:
+    #: exclusion has to be an indexable queryset filter, and a JSON lookup is the kind of
+    #: thing one read path forgets.
+    backfilled = models.BooleanField(_('Backfilled'), default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -528,6 +534,7 @@ class ETFRotationSignalRun(models.Model):
     diagnostics = models.JSONField(_('Diagnostics'), default=dict, blank=True)
     task_id = models.CharField(_('Task ID'), max_length=64, blank=True)
     duration_ms = models.PositiveIntegerField(_('Duration (ms)'), null=True, blank=True)
+    backfilled = models.BooleanField(_('Backfilled'), default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -574,6 +581,7 @@ class ETFRotationPosition(models.Model):
         help_text=_('Empty while OPEN; the ledger sets it when the leg is closed.'),
     )
     metadata = models.JSONField(_('Metadata'), default=dict, blank=True)
+    backfilled = models.BooleanField(_('Backfilled'), default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -590,6 +598,45 @@ class ETFRotationPosition(models.Model):
 
     def __str__(self):
         return f"{self.etf_id} {self.entry_date} {self.status}"
+
+
+class ETFRotationPositionMark(models.Model):
+    """One append-only mark of one leg on one session.
+
+    ``ETFRotationPosition.metadata['live_mark']`` is a single overwritten value, so the daily
+    ledger could only ever show its *latest* mark -- "was every session marked?" was not
+    answerable from the schema. This table is that history: the 04:15 job upserts a row per
+    open leg per session and the coverage of markings becomes a query.
+
+    ``backfilled`` mirrors ``ETFRotationSignal.backfilled``: a reconstructed leg's mark is
+    excluded from the forward-evidence reads the same way its signal is.
+    """
+    position = models.ForeignKey(
+        ETFRotationPosition, on_delete=models.CASCADE, related_name='marks',
+        verbose_name=_('Position'),
+    )
+    date = models.DateField(_('Date'), db_index=True)
+    price = models.DecimalField(_('Price'), max_digits=12, decimal_places=4, null=True, blank=True)
+    market_value = models.DecimalField(
+        _('Market Value'), max_digits=18, decimal_places=4, null=True, blank=True)
+    unrealized_pnl = models.DecimalField(
+        _('Unrealized PnL'), max_digits=18, decimal_places=4, null=True, blank=True)
+    backfilled = models.BooleanField(_('Backfilled'), default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _('ETF Rotation Position Mark')
+        verbose_name_plural = _('ETF Rotation Position Marks')
+        ordering = ['-date']
+        constraints = [
+            models.UniqueConstraint(fields=['position', 'date'], name='uniq_position_mark_date'),
+        ]
+        indexes = [
+            models.Index(fields=['date', 'backfilled']),
+        ]
+
+    def __str__(self):
+        return f'{self.position_id} @ {self.date}'
 
 
 class ETFRotationBacktest(models.Model):

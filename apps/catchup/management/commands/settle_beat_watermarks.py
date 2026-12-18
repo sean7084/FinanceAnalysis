@@ -143,12 +143,51 @@ class Command(BaseCommand):
         for row in plan:
             if row['status'] != SETTLE:
                 continue
+            self._record_outage(row, now)
             task = PeriodicTask.objects.get(name=row['beat_entry'])
             task.last_run_at = now
             # save(update_fields=...), not queryset.update: PeriodicTask.save bumps the
             # PeriodicTasks change row a running scheduler polls, so a beat that is already up
             # cannot keep the stale watermark in memory.
             task.save(update_fields=['last_run_at'])
+
+    @staticmethod
+    def _record_outage(row, now):
+        """Leave the outage in the ledger before the watermark that proves it is advanced.
+
+        ``last_run_at`` is the only thing ``replay.missed_window`` can read to name a beat
+        outage. Advancing it -- which class A settling legitimately does, to let cold-start
+        ordering proceed -- erases that evidence. So the previous value and the unsettled
+        window are written first, as a HEALTH/FEED_STALE row on the feed-health ledger path
+        the operator already reads.
+        """
+        if row.get('repaired_by') != 'etf_rotation_signal':
+            return
+        previous = row.get('previous_last_run_at')
+        if not previous:
+            return
+        from apps.etf_rotation.models import ETFRotationSignalRun
+        from apps.etf_rotation.signal_runs import record_attempt
+
+        try:
+            record_attempt(
+                day=timezone.localdate(now),
+                signal_type=ETFRotationSignalRun.SignalType.HEALTH,
+                outcome=ETFRotationSignalRun.Outcome.FEED_STALE,
+                reason_code='beat_outage',
+                message=(
+                    f"Settling {row['beat_entry']}: last_run_at advanced from {previous} "
+                    f'with the gap still open.'
+                ),
+                diagnostics={
+                    'series': row['repaired_by'],
+                    'beat_entry': row['beat_entry'],
+                    'previous_last_run_at': previous,
+                    'settled_at': now.isoformat(),
+                },
+            )
+        except Exception:  # pragma: no cover - a ledger write must not block settling
+            pass
 
     def _render(self, plan, *, dry_run):
         self.stdout.write(f'{"beat entry":<40}{"repaired by":<24}{"last_run_at":<34}status')

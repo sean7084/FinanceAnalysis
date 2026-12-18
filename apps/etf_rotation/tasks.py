@@ -635,14 +635,38 @@ def compute_etf_features_daily(self, lookback_days=320):
              soft_time_limit=900, time_limit=1000)
 def generate_etf_rotation_signal_daily(self, signal_type='MONTHLY', model_type='RULE'):
     """Beat entry point: write today's rotation signal."""
+    from celery.exceptions import SoftTimeLimitExceeded
     from django.core.management import call_command
 
-    return call_command(
-        'generate_etf_rotation_signal',
-        signal_type=signal_type,
-        model_type=model_type,
-        verbosity=0,
-    )
+    from apps.etf_rotation import signal_runs
+
+    try:
+        return call_command(
+            'generate_etf_rotation_signal',
+            signal_type=signal_type,
+            model_type=model_type,
+            verbosity=0,
+        )
+    except SoftTimeLimitExceeded:
+        # A worker-layer kill happens outside the command's own except, so it used to leave
+        # no run row at all -- "the job ran and died" read exactly like "the job never
+        # fired". A hard time_limit still cannot be recorded in-process (the process is
+        # killed); the out-of-band watchdog infers that case from total_run_count.
+        from django.utils import timezone
+
+        from apps.etf_rotation.models import ETFRotationSignalRun
+
+        try:
+            signal_runs.record_attempt(
+                day=signal_runs.latest_snapshot_date() or timezone.localdate(),
+                signal_type=signal_type,
+                outcome=ETFRotationSignalRun.Outcome.FAILED,
+                reason_code='worker_soft_timeout',
+                message='The signal task hit its soft time limit and was killed by the worker.',
+            )
+        except Exception:
+            pass
+        raise
 
 
 @shared_task(bind=True, name='apps.etf_rotation.tasks.generate_etf_rotation_shadow_signal',

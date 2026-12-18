@@ -178,6 +178,27 @@ def _mark_position(position: ETFRotationPosition, close: Any, price_date: date) 
     metadata['live_mark'] = mark
     position.metadata = metadata
     position.save(update_fields=['metadata'])
+    _write_mark_row(position, price_date, close, mark)
+
+
+def _write_mark_row(position: ETFRotationPosition, price_date: date, close: Any,
+                    mark: dict[str, Any]) -> None:
+    """Append the per-session mark row. ``metadata['live_mark']`` above is a single
+    overwritten value, so it can only ever show the newest mark; this table is the history
+    that makes "was every session marked?" a query. Backfilled legs carry the flag through
+    so a reconstructed leg's marks are excluded the same way its signal is.
+    """
+    from apps.etf_rotation.models import ETFRotationPositionMark
+
+    ETFRotationPositionMark.objects.update_or_create(
+        position=position, date=price_date,
+        defaults={
+            'price': close,
+            'market_value': mark.get('market_value'),
+            'unrealized_pnl': mark.get('unrealized_pnl'),
+            'backfilled': bool(getattr(position, 'backfilled', False)),
+        },
+    )
 
 
 @transaction.atomic
@@ -197,7 +218,7 @@ def mark_positions(trade_date=None) -> dict[str, Any]:
 
     open_positions = list(
         ETFRotationPosition.objects.select_related('etf', 'signal')
-        .filter(status=ETFRotationPosition.Status.OPEN)
+        .filter(status=ETFRotationPosition.Status.OPEN, backfilled=False)
     )
     closes = _latest_closes({position.etf_id for position in open_positions}, mark_date)
     groups = {
@@ -208,7 +229,7 @@ def mark_positions(trade_date=None) -> dict[str, Any]:
         # on the newest session, where this bound is a no-op, but ``--date`` replays a past
         # session and there the future signal is exactly the leak the price bound avoids.
         key: ETFRotationSignal.objects.filter(
-            signal_type=key[0], arm=key[1], date__lte=mark_date,
+            signal_type=key[0], arm=key[1], date__lte=mark_date, backfilled=False,
         ).order_by('-date', '-created_at').first()
         for key in sorted(groups) if key[0]
     }
@@ -238,7 +259,9 @@ def mark_positions(trade_date=None) -> dict[str, Any]:
             marked += 1
 
     realised = (
-        ETFRotationPosition.objects.filter(status=ETFRotationPosition.Status.CLOSED)
+        ETFRotationPosition.objects.filter(
+            status=ETFRotationPosition.Status.CLOSED, backfilled=False,
+        )
         .aggregate(total=Sum('pnl'))['total']
     )
     return {

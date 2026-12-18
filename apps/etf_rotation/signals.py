@@ -27,6 +27,7 @@ import pandas as pd
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from apps.etf_rotation import rotation_engine as engine
 from apps.etf_rotation import signal_runs
@@ -319,7 +320,9 @@ def previous_book(signal_type: str, trade_date, arm: str = '') -> dict[str, floa
     """
     day = _as_date(trade_date)
     prior = (
-        ETFRotationSignal.objects.filter(signal_type=signal_type, arm=arm, date__lt=day)
+        ETFRotationSignal.objects.filter(
+            signal_type=signal_type, arm=arm, date__lt=day, backfilled=False,
+        )
         .order_by('-date').first()
     )
     if prior is None:
@@ -395,7 +398,8 @@ def _sized_shares(capital_base: float, weight: float, entry_price: float) -> int
 @transaction.atomic
 def persist_signal(*, trade_date, signal_type: str, model_type: str, config, plan,
                    selected: list[dict], metadata: dict, model_version: str,
-                   benchmark_return: float | None, arm: str = '') -> dict:
+                   benchmark_return: float | None, arm: str = '',
+                   backfilled: bool = False) -> dict:
     """Upsert the ``(date, signal_type, arm)`` signal and rebuild the legs hanging off it.
 
     ``update_or_create`` on the model's unique key is what makes a re-run overwrite instead of
@@ -422,14 +426,20 @@ def persist_signal(*, trade_date, signal_type: str, model_type: str, config, pla
             'benchmark_return_20d': benchmark_return,
             'max_positions': config.max_positions,
             'metadata': metadata,
+            'backfilled': bool(backfilled),
         },
     )
     # Only OPEN legs are rebuilt. A leg the ledger closed is realised history: deleting it
     # on a same-day regeneration would erase the only record of a completed trade and make
     # the live track record depend on how often the signal job was rerun.
-    replaced = ETFRotationPosition.objects.filter(
+    replaced_qs = ETFRotationPosition.objects.filter(
         signal=signal, status=ETFRotationPosition.Status.OPEN,
-    ).delete()[0]
+        backfilled=bool(backfilled),
+    )
+    # Count first: delete() reports cascaded rows too, and the per-session marks hang off the
+    # leg now, so .delete()[0] would count legs + marks and read as twice the replaced legs.
+    replaced = replaced_qs.count()
+    replaced_qs.delete()
 
     codes = [leg.ts_code for leg in plan.legs]
     prices = _entry_prices(trade_date, codes)
@@ -448,7 +458,8 @@ def persist_signal(*, trade_date, signal_type: str, model_type: str, config, pla
     held: dict[str, ETFRotationPosition] = {}
     existing_legs = (
         ETFRotationPosition.objects
-        .filter(status=ETFRotationPosition.Status.OPEN, etf__ts_code__in=codes)
+        .filter(status=ETFRotationPosition.Status.OPEN, etf__ts_code__in=codes,
+                backfilled=bool(backfilled))
         .filter(Q(signal__signal_type=signal_type) | Q(metadata__signal_type=signal_type))
         .order_by('entry_date', 'id')
     )
@@ -487,6 +498,7 @@ def persist_signal(*, trade_date, signal_type: str, model_type: str, config, pla
             weight=leg.weight,
             shares=_sized_shares(capital_base, leg.weight, price),
             status=ETFRotationPosition.Status.OPEN,
+            backfilled=bool(backfilled),
             metadata={
                 'rank': leg.rank,
                 'score': leg.score,
@@ -552,7 +564,8 @@ def _whole_pool_unscorable(snapshots, scored, model_type: str, day) -> str:
 def generate_rotation_signal(*, signal_type: str = 'MONTHLY', model_type: str = 'RULE',
                              trade_date=None, max_positions=None, momentum_lookback=None,
                              dry_run: bool = False, model_version: str | None = None,
-                             arm: str = '', allow_stale_features: bool = False) -> dict:
+                             arm: str = '', allow_stale_features: bool = False,
+                             backfilled: bool = False) -> dict:
     """Rank one session's pool, persist the plan, and return a summary dict.
 
     The one date's pipeline: resolve the date -> read the point-in-time cross-section ->
@@ -631,6 +644,11 @@ def generate_rotation_signal(*, signal_type: str = 'MONTHLY', model_type: str = 
         'benchmark_return_20d': benchmark_return,
         'benchmark_code': str(getattr(settings, 'ETF_BENCHMARK_CODE', '') or ''),
     })
+    if backfilled:
+        # What the strategy *would* have said for a session it never ran. Excluded from every
+        # forward-evidence read; the provenance is for a human reading the row later.
+        metadata['backfilled'] = True
+        metadata['backfilled_at'] = timezone.now().isoformat()
 
     summary = {
         'date': day.isoformat(),
@@ -668,7 +686,7 @@ def generate_rotation_signal(*, signal_type: str = 'MONTHLY', model_type: str = 
     written = persist_signal(
         trade_date=day, signal_type=signal_type, model_type=model_type, config=config,
         plan=plan, selected=selected, metadata=metadata, model_version=model_version,
-        benchmark_return=benchmark_return, arm=arm,
+        benchmark_return=benchmark_return, arm=arm, backfilled=backfilled,
     )
     summary.update({
         'signal_pk': written['signal'].pk,

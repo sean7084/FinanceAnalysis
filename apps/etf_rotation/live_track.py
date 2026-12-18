@@ -31,7 +31,14 @@ from apps.etf_rotation.models import (
 )
 from apps.etf_rotation.position_ledger import arm_of, signal_type_of
 
-__all__ = ['build_live_track', 'dispatch_drift_alert']
+__all__ = ['build_live_track', 'dispatch_drift_alert', 'rebalance_counts']
+
+#: Forward-evidence floor for the selected-book change count. Deliberately NOT the backtest
+#: fold floor (``run_etf_rotation_backtest.WALK_FORWARD_MIN_FOLD_REBALANCES`` / ``regime.py``
+#: ``decidable``): that one counts backtest evaluation sessions inside a fold. This one
+#: counts actual selection changes in the live book -- a separate domain, not to be imported
+#: or mixed.
+LIVE_DECIDABLE_MIN_BOOK_CHANGES = 20
 
 #: Independent readings are required before a drift verdict means anything; a handful of
 #: closed trades in one regime is noise, not evidence.
@@ -187,7 +194,8 @@ def build_live_track(*, reference_backtest_id: int | None = None,
 
     reference = _reference_expectation(reference_backtest_id)
     grouped: dict[str, list] = {}
-    for position in ETFRotationPosition.objects.select_related('etf', 'signal').all():
+    for position in (ETFRotationPosition.objects.select_related('etf', 'signal')
+                     .filter(backfilled=False)):
         kind = signal_type_of(position) or 'UNKNOWN'
         arm = arm_of(position)
         # ``SHADOW:lgb-veto`` reads as one book; a production leg keeps the bare signal type so
@@ -268,3 +276,50 @@ def dispatch_drift_alert(summary: dict[str, Any]) -> int | None:
     rule.save(update_fields=['last_triggered_at'])
     send_alert_notifications.delay(event.id)
     return event.pk
+
+
+def rebalance_counts(signal_type: str = 'MONTHLY', arm: str = '') -> dict[str, Any]:
+    """Three counting conventions side by side, so a number can name its unit.
+
+    - ``selection_changes``: adjacent non-backfilled signal dates whose ``selected_etfs`` code
+      set differs. **The primary definition** for the forward-leg floor -- re-reading a
+      no-change day carries no new information about selection skill.
+    - ``signal_sessions``: non-backfilled signal rows (the "evaluation session" analogue the
+      backtest engine counts).
+    - ``closed_trades``: closed non-backfilled legs with a realised return -- the unit
+      ``live_track`` already reports as ``closed_count``.
+
+    Backfilled rows are excluded: a reconstructed decision is not a decision that was made.
+    """
+    from apps.etf_rotation.models import ETFRotationSignal
+
+    rows = (
+        ETFRotationSignal.objects
+        .filter(signal_type=signal_type, arm=arm, backfilled=False)
+        .order_by('date')
+        .values_list('date', 'selected_etfs')
+    )
+    changes = 0
+    sessions = 0
+    previous = None
+    for _day, selected in rows:
+        sessions += 1
+        codes = tuple(sorted(
+            str(item.get('ts_code')) for item in (selected or []) if isinstance(item, dict)
+        ))
+        if previous is not None and codes != previous:
+            changes += 1
+        previous = codes
+    closed = (
+        ETFRotationPosition.objects
+        .filter(status=ETFRotationPosition.Status.CLOSED, backfilled=False,
+                return_pct__isnull=False)
+        .count()
+    )
+    return {
+        'selection_changes': changes,
+        'signal_sessions': sessions,
+        'closed_trades': closed,
+        'min_book_changes': LIVE_DECIDABLE_MIN_BOOK_CHANGES,
+        'decidable': changes >= LIVE_DECIDABLE_MIN_BOOK_CHANGES,
+    }
