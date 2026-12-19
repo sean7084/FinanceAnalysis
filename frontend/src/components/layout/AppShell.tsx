@@ -33,6 +33,18 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
+    key: 'nav.group.etf',
+    items: [
+      // `/etf/models`, `/etf/universe` and `/etf/backtest` are siblings under a
+      // prefix that is itself only a redirect (`/etf` -> the global overview), so
+      // each still needs `end`.
+      { to: '/etf/dashboard', key: 'nav.etfDashboard', exact: true },
+      { to: '/etf/models', key: 'nav.etfModels', exact: true },
+      { to: '/etf/universe', key: 'nav.etfUniverse', exact: true },
+      { to: '/etf/backtest', key: 'nav.etfBacktest', exact: true },
+    ],
+  },
+  {
     key: 'nav.group.macro',
     items: [
       // Flat siblings: the overview is a sibling page, not a parent layout,
@@ -43,18 +55,6 @@ const navGroups: NavGroup[] = [
       { to: '/macro/rates', key: 'nav.macroRates', exact: true },
       { to: '/macro/fx', key: 'nav.macroFx', exact: true },
       { to: '/macro/regime', key: 'nav.macroRegime', exact: true },
-    ],
-  },
-  {
-    key: 'nav.group.etf',
-    items: [
-      // `/etf/models`, `/etf/universe` and `/etf/backtest` are siblings under a
-      // prefix that is itself only a redirect (`/etf` -> the global overview), so
-      // each still needs `end`.
-      { to: '/etf/dashboard', key: 'nav.etfDashboard', exact: true },
-      { to: '/etf/models', key: 'nav.etfModels', exact: true },
-      { to: '/etf/universe', key: 'nav.etfUniverse', exact: true },
-      { to: '/etf/backtest', key: 'nav.etfBacktest', exact: true },
     ],
   },
   {
