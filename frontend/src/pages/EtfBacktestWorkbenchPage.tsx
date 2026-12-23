@@ -21,6 +21,7 @@ import {
 import { BacktestComparisonChart } from '../components/charts/BacktestComparisonChart'
 import { TableSkeleton } from '../components/layout/TableSkeleton'
 import { useApiResource } from '../hooks/useApiResource'
+import { useRunPolling } from '../hooks/useRunPolling'
 import { useI18n } from '../useI18n'
 
 type EtfPendingControlAction = 'NONE' | 'PAUSE' | 'RESTART' | 'DELETE'
@@ -252,16 +253,7 @@ function DetailPanel({ runId, actionBusyId, onControl, refreshSinkRef }: DetailP
   }, [detail.refresh, refreshSinkRef])
 
   const status = run?.status ?? ''
-  const pollActive = status === '' || !ETF_TERMINAL_STATUSES.has(status)
-
-  useEffect(() => {
-    if (!pollActive) return
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return
-      refreshSinkRef.current?.()
-    }, ETF_DETAIL_REFRESH_INTERVAL_MS)
-    return () => window.clearInterval(timer)
-  }, [pollActive, refreshSinkRef])
+  useRunPolling(detail.refresh, status, ETF_DETAIL_REFRESH_INTERVAL_MS, ETF_TERMINAL_STATUSES)
 
   const curve = useApiResource<EtfComparisonPayloadDto>(
     `etf/backtests/${runId}/curve?extra=${overlayIds.join(',')}`,

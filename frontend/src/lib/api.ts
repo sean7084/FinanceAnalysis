@@ -1121,6 +1121,8 @@ export interface EtfBacktestCreatePayload {
   momentum_lookback: number
   absolute_momentum_filter: boolean
   weighting: 'equal' | 'score'
+  dedup_track_index?: boolean
+  max_per_category?: number
   // Omitted rather than blanked: the column defaults on the server are the tuned
   // numbers, and restating them here would silently unfollow a settings change.
   defensive_asset?: string
@@ -1746,4 +1748,118 @@ export async function fetchEtfPositionsByCode(tsCode: string, limit = 20): Promi
     `/etf/positions/?ts_code=${encodeURIComponent(tsCode)}&page_size=${limit}`,
   )
   return payload.results
+}
+
+// --- 模拟持仓: replay + live ledger -----------------------------------------
+
+export interface YearlyReturnRowDto {
+  year: number
+  start_date: string
+  end_date: string
+  book_return: number | null
+  benchmark_return: number | null
+  excess: number | null
+  partial: boolean
+}
+
+export interface YearlyReturnsPayloadDto {
+  run_id: number
+  window?: { start: string; end: string }
+  benchmark_code?: string | null
+  yearly: YearlyReturnRowDto[]
+  message: string | null
+}
+
+export interface LiveEquityBookDto {
+  asset: string
+  scope: string
+  inception: string | null
+  end_date: string | null
+  capital_base: number
+  unpriced_legs: number
+}
+
+export interface LiveEquityStatsDto {
+  closed_count: number
+  open_count: number
+  win_rate: number | null
+  mean_return: number | null
+  realised_pnl: number | null
+  open_market_value: number | null
+  open_unrealised_pnl: number | null
+  equity_end: number | null
+  total_return: number | null
+  annualized_return: number | null
+  max_drawdown: number | null
+  sharpe_ratio: number | null
+  alpha_annualized: number | null
+  beta: number | null
+  benchmark_return: number | null
+  excess_return: number | null
+  total_fees: number | null
+  cash_end: number | null
+  deployed_pct: number | null
+  unpriced_legs: number
+}
+
+export interface LiveEquityPayloadDto {
+  book: LiveEquityBookDto
+  series: BacktestComparisonSeriesDto[]
+  available_series_keys: string[]
+  compare_target: BacktestComparisonTargetDto | null
+  message: string | null
+  yearly: YearlyReturnRowDto[]
+  stats: LiveEquityStatsDto
+  open_positions: Array<Record<string, unknown>>
+}
+
+export interface ReplayPresetSourceDto {
+  kind: string
+  run_id?: number
+  signal_id?: number
+  date?: string
+  name?: string
+  status?: string
+  signal_type?: string
+  model_type?: string
+}
+
+export interface ReplayConfigDto {
+  asset: string
+  preset_source: ReplayPresetSourceDto | null
+  preset_parameters: Record<string, unknown> | null
+  defaults: { initial_capital: number; start_date: string; end_date: string }
+  benchmark_code: string
+  default_run_id: number | null
+  date_contract_floor: string
+  live_capital_base: number
+  message: string | null
+}
+
+export async function fetchBacktestRun(runId: number): Promise<BacktestRunDto> {
+  return await apiGet<BacktestRunDto>(`/backtest/${runId}/`)
+}
+
+export async function fetchBacktestYearlyReturns(runId: number): Promise<YearlyReturnsPayloadDto> {
+  return await apiGet<YearlyReturnsPayloadDto>(`/backtest/${runId}/yearly_returns/`)
+}
+
+export async function fetchEtfYearlyReturns(runId: number): Promise<YearlyReturnsPayloadDto> {
+  return await apiGet<YearlyReturnsPayloadDto>(`/etf/backtests/${runId}/yearly_returns/`)
+}
+
+export async function fetchEtfLiveEquityCurve(): Promise<LiveEquityPayloadDto> {
+  return await apiGet<LiveEquityPayloadDto>('/etf/positions/equity_curve/')
+}
+
+export async function fetchStockLiveEquityCurve(): Promise<LiveEquityPayloadDto> {
+  return await apiGet<LiveEquityPayloadDto>('/stock/positions/equity_curve/')
+}
+
+export async function fetchEtfReplayConfig(): Promise<ReplayConfigDto> {
+  return await apiGet<ReplayConfigDto>('/etf/backtests/replay_config/')
+}
+
+export async function fetchStockReplayConfig(): Promise<ReplayConfigDto> {
+  return await apiGet<ReplayConfigDto>('/backtest/replay_config/')
 }
