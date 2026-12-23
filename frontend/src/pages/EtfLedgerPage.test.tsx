@@ -209,7 +209,8 @@ describe('EtfLedgerPage', () => {
     renderPage()
 
     expect(await screen.findByText('ETF A')).toBeInTheDocument()
-    expect(screen.getByText('YTD · partial year')).toBeInTheDocument()
+    // Both the replay table and the live table can show a partial-year chip.
+    expect(screen.getAllByText('YTD · partial year').length).toBeGreaterThan(0)
     expect(screen.getAllByText('12.00%').length).toBeGreaterThan(0)
     expect(await screen.findByText('1200.00')).toBeInTheDocument()
     await waitFor(() => expect(apiMocks.fetchEtfComparisonCurve).toHaveBeenCalledWith(55))

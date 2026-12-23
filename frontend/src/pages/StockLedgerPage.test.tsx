@@ -214,7 +214,8 @@ describe('StockLedgerPage', () => {
     renderPage()
 
     expect(await screen.findByText('Asset One')).toBeInTheDocument()
-    expect(screen.getByText('YTD · partial year')).toBeInTheDocument()
+    // Both the replay table and the live table can show a partial-year chip.
+    expect(screen.getAllByText('YTD · partial year').length).toBeGreaterThan(0)
     expect(screen.getAllByText('12.00%').length).toBeGreaterThan(0)
     await waitFor(() => expect(apiMocks.fetchBacktestTrades).toHaveBeenCalledWith(88))
     expect(apiMocks.fetchBacktestYearlyReturns).toHaveBeenCalledWith(88)
