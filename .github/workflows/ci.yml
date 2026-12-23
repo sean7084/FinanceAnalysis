@@ -290,7 +290,14 @@ jobs:
       # split (refactor/post-sync-chain) each raised this floor from their own branch.
       # Re-measured on the merged tree; the convention is measured-minus-four, and to
       # re-measure after a merge rather than add the two deltas.
-      MIN_TEST_COUNT: "2005"
+      #
+      # 模拟持仓 ledger pages (feat/sim-positions-ledger). Local --noinput suite measured
+      # `Ran 2042 tests` (2009 + 33 in apps/core/tests_ledger.py: the calendar-year
+      # helpers incl. the current-year-must-be-partial rule, both yearly_returns
+      # endpoints, both live-equity reconstructions incl. cash conservation / no future
+      # leak / read-only, replay_config presets and the seed command guards). Set to
+      # measured-minus-four (2038). Frontend floor 149 -> 164 (measured 168).
+      MIN_TEST_COUNT: "2038"
 
     steps:
       - uses: actions/checkout@v4
@@ -521,7 +528,12 @@ jobs:
       # and evidence order, the two unavailable labels, the idle 60 s cadence, the
       # in-flight 10 s cadence, and a hidden tab that does not poll). Measured by
       # `npm test`: 125 across 16 files. Set to measured-minus-four (121).
-      MIN_TEST_COUNT: "149"
+      # 149 -> 164: the 模拟持仓 pages (feat/sim-positions-ledger): EtfLedgerPage and
+      # StockLedgerPage suites (form defaults, recompute payload, completed-run render,
+      # live panel / empty state, migrated ledger-config tests), useRunPolling, and the
+      # three migrated page suites updated to assert the links. Measured by `npm test`:
+      # 168 across 30 files. Set to measured-minus-four (164).
+      MIN_TEST_COUNT: "164"
 
     steps:
       - uses: actions/checkout@v4

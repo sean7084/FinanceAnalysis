@@ -10,8 +10,16 @@ once the index history exists. ``build_backtest_comparison_payload`` is the entr
 point used by the API and by the export commands.
 """
 
+from datetime import date as date_cls
 from decimal import Decimal
 
+from django.utils import timezone
+
+from apps.core.finance_metrics import (
+    calendar_year_bounds,
+    forward_fill_to_sessions,
+    yearly_comparison_rows,
+)
 from apps.markets.models import BenchmarkIndexDaily, ExchangeTradingCalendar, OHLCV
 
 from .models import BacktestRun
@@ -270,4 +278,86 @@ def build_backtest_comparison_payload(run, extra_compare_run_ids=None):
             payload['series'].append(benchmark_series)
 
     payload['available_series_keys'] = [series['key'] for series in payload['series']]
+    return payload
+
+
+def _stock_yearly_book_curve(run):
+    """The stored equity curve paired with its session dates, or a message on mismatch.
+
+    The engine marks equity on OHLCV distinct sessions while ``_run_trading_dates``
+    prefers the exchange calendar; when their lengths disagree the OHLCV grid is tried
+    before giving up. A curve is never silently zip-truncated.
+    """
+    raw_curve = (run.report or {}).get('equity_curve') or []
+    if not isinstance(raw_curve, list) or not raw_curve:
+        return None, None, 'No equity curve is stored for this run yet.'
+    dates = list(_run_trading_dates(run))
+    if len(dates) != len(raw_curve):
+        fallback = list(
+            OHLCV.objects.filter(date__gte=run.start_date, date__lte=run.end_date)
+            .values_list('date', flat=True).distinct().order_by('date')
+        )
+        if len(fallback) == len(raw_curve):
+            dates = fallback
+        else:
+            return None, None, (
+                f'equity curve / trading-date length mismatch: {len(raw_curve)} curve '
+                f'points vs {len(dates)} calendar dates ({len(fallback)} OHLCV dates).'
+            )
+    values = []
+    for raw_value in raw_curve:
+        try:
+            values.append(float(raw_value))
+        except (TypeError, ValueError):
+            values.append(None)
+    return dates, values, None
+
+
+def build_backtest_yearly_returns(run):
+    """Calendar-year book returns against CSI 500 (the 模拟持仓 YoY table)."""
+    benchmark_code = BENCHMARK_SERIES_SPECS[0]['code']
+    payload = {
+        'run_id': run.id,
+        'window': {'start': run.start_date.isoformat(), 'end': run.end_date.isoformat()},
+        'benchmark_code': benchmark_code,
+        'yearly': [],
+        'message': None,
+    }
+    if run.status != BacktestRun.Status.COMPLETED:
+        payload['message'] = 'Yearly returns are available after the run completes.'
+        return payload
+    dates, values, message = _stock_yearly_book_curve(run)
+    if message:
+        payload['message'] = message
+        return payload
+
+    bench_start = date_cls(dates[0].year, 1, 1)
+    bench_end = date_cls(dates[-1].year, 12, 31)
+    bench_dates = []
+    bench_closes = []
+    for trade_date, close in (
+        BenchmarkIndexDaily.objects.filter(
+            index_code=benchmark_code,
+            trade_date__gte=bench_start,
+            trade_date__lte=bench_end,
+        )
+        .order_by('trade_date')
+        .values_list('trade_date', 'close')
+    ):
+        try:
+            value = _to_decimal(close)
+        except Exception:
+            continue
+        if value <= 0:
+            continue
+        bench_dates.append(trade_date)
+        bench_closes.append(value)
+    if not bench_dates:
+        payload['message'] = f'No rows in markets.BenchmarkIndexDaily for: {benchmark_code}.'
+        return payload
+    bounds = calendar_year_bounds(bench_dates)
+    ff_dates, ff_values = forward_fill_to_sessions(dates, bench_dates, bench_closes)
+    payload['yearly'] = yearly_comparison_rows(
+        dates, values, ff_dates, ff_values, year_bounds=bounds, as_of=timezone.localdate(),
+    )
     return payload

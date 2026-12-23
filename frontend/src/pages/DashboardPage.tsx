@@ -4,14 +4,12 @@ import {
   fetchEtfOpenPositions,
   fetchEtfSignalFreshness,
   fetchRecentSignals,
-  fetchStockPositions,
   fetchSystemFreshness,
   type EtfPositionDto,
   type EtfSignalDto,
   type EtfSignalFreshnessDto,
   type FreshnessReportDto,
   type SignalEventDto,
-  type StockPositionDto,
 } from '../lib/api'
 import { EtfSummary } from '../components/etf/EtfSummary'
 import { FreshnessPanel } from '../components/freshness/FreshnessPanel'
@@ -24,7 +22,6 @@ type DashboardSummaryPayload = Awaited<ReturnType<typeof fetchDashboardData>>
 
 // Module scope, so the "no rows yet" value keeps one identity.
 const EMPTY_SIGNALS: SignalEventDto[] = []
-const EMPTY_STOCK_POSITIONS: StockPositionDto[] = []
 
 /**
  * The global overview: data freshness, the ETF model summary and the stock model
@@ -62,10 +59,6 @@ export function DashboardPage() {
   const signalsResource = useApiResource<SignalEventDto[]>(
     'signals/recent?days=1',
     () => fetchRecentSignals(1),
-  )
-  const stockPositionsResource = useApiResource<StockPositionDto[]>(
-    'stock/positions/open',
-    () => fetchStockPositions('OPEN', 50),
   )
 
   const etfLoading = etfSignalResource.loading || etfPositionsResource.loading
@@ -108,8 +101,7 @@ export function DashboardPage() {
       <StockSummary
         summary={dashboard}
         signals={signalsResource.data ?? EMPTY_SIGNALS}
-        positions={stockPositionsResource.data ?? EMPTY_STOCK_POSITIONS}
-        loading={signalsResource.loading || stockPositionsResource.loading}
+        loading={signalsResource.loading}
         pending={summaryPending}
       />
 

@@ -241,11 +241,26 @@ ENDPOINTS=(
 	'Processes|running ETF backtests|/etf/backtests/?status=RUNNING,FAILED,PAUSED,PENDING&page_size=50'
 	'Processes|beat forecast|/system/schedule/'
 	'Processes|celery active tasks|/system/celery-active/'
+	# Stock Ledger (模拟持仓): replay config with the preset form, the read-only live
+	# equity reconstruction, the closed-legs table and the named replay-run list.
+	'Stock Ledger|replay config|/backtest/replay_config/'
+	'Stock Ledger|live equity curve|/stock/positions/equity_curve/'
+	'Stock Ledger|closed positions|/stock/positions/?status=CLOSED&page_size=50'
+	'Stock Ledger|replay runs|/backtest/?page_size=100'
+	# ETF Ledger (模拟持仓): the same reads on the ETF side.
+	'ETF Ledger|replay config|/etf/backtests/replay_config/'
+	'ETF Ledger|live equity curve|/etf/positions/equity_curve/'
+	'ETF Ledger|closed positions|/etf/positions/?status=CLOSED&page_size=20'
+	'ETF Ledger|replay runs|/etf/backtests/?page_size=20&name=sim-replay-etf-'
 )
 
 if [[ -n "$BACKTEST_ID" ]]; then
 	ENDPOINTS+=("Stock Backtest|trades|/backtest/$BACKTEST_ID/trades/")
 	ENDPOINTS+=("Stock Backtest|comparison curve|/backtest/$BACKTEST_ID/comparison_curve/")
+	ENDPOINTS+=("Stock Ledger|replay detail (polled every 10s)|/backtest/$BACKTEST_ID/")
+	ENDPOINTS+=("Stock Ledger|replay yearly|/backtest/$BACKTEST_ID/yearly_returns/")
+	ENDPOINTS+=("Stock Ledger|replay comparison curve|/backtest/$BACKTEST_ID/comparison_curve/")
+	ENDPOINTS+=("Stock Ledger|replay trades|/backtest/$BACKTEST_ID/trades/")
 else
 	echo "note: no backtest runs found; skipping trades/comparison_curve" >&2
 fi
@@ -255,6 +270,8 @@ fi
 if [[ -n "$ETF_BACKTEST_ID" ]]; then
 	ENDPOINTS+=("ETF Models|comparison curve|/etf/backtests/$ETF_BACKTEST_ID/comparison_curve/")
 	ENDPOINTS+=("ETF Backtest|run detail (polled every 5s)|/etf/backtests/$ETF_BACKTEST_ID/")
+	ENDPOINTS+=("ETF Ledger|replay yearly|/etf/backtests/$ETF_BACKTEST_ID/yearly_returns/")
+	ENDPOINTS+=("ETF Ledger|replay detail (polled every 5s)|/etf/backtests/$ETF_BACKTEST_ID/")
 else
 	echo "note: no ETF backtest rows found; skipping etf comparison_curve" >&2
 fi
@@ -411,7 +428,7 @@ lines += [
 BUDGETS = {page: 3.0 for page in (
     'Dashboard', 'Stock Dashboard', 'Stock Screener', 'Indicator Board', 'Stock Detail',
     'Macro Overview', 'Macro Growth', 'Macro Inflation', 'Macro Rates', 'Macro FX', 'Macro Regime',
-    'Stock Models', 'Stock Backtest', 'ETF Dashboard', 'ETF Detail', 'ETF Models', 'ETF Universe', 'ETF Backtest',
+    'Stock Models', 'Stock Backtest', 'Stock Ledger', 'ETF Dashboard', 'ETF Detail', 'ETF Models', 'ETF Universe', 'ETF Backtest', 'ETF Ledger',
     'Alert Center', 'Settings', 'Data Limits', 'Backfill', 'Processes',
 )}
 

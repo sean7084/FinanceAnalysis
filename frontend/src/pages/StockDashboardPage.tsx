@@ -3,9 +3,7 @@ import {
   fetchDashboardData,
   fetchRecentSignals,
   fetchStockLatestSignal,
-  fetchStockPositions,
   type SignalEventDto,
-  type StockPositionDto,
   type StockSelectionSignalDto,
 } from '../lib/api'
 import { StockSummary } from '../components/stock/StockSummary'
@@ -15,7 +13,6 @@ import { useI18n } from '../useI18n'
 type DashboardSummaryPayload = Awaited<ReturnType<typeof fetchDashboardData>>
 
 const EMPTY_SIGNALS: SignalEventDto[] = []
-const EMPTY_POSITIONS: StockPositionDto[] = []
 
 export function StockDashboardPage() {
   const { t } = useI18n()
@@ -27,10 +24,6 @@ export function StockDashboardPage() {
   const signalsResource = useApiResource<SignalEventDto[]>(
     'signals/recent?days=1',
     () => fetchRecentSignals(1),
-  )
-  const positionsResource = useApiResource<StockPositionDto[]>(
-    'stock/positions/open',
-    () => fetchStockPositions('OPEN', 50),
   )
   const stockSignalResource = useApiResource<StockSelectionSignalDto | null>(
     'stock/signals/latest',
@@ -75,14 +68,14 @@ export function StockDashboardPage() {
       <StockSummary
         summary={dashboard}
         signals={signalsResource.data ?? EMPTY_SIGNALS}
-        positions={positionsResource.data ?? EMPTY_POSITIONS}
-        loading={signalsResource.loading || positionsResource.loading}
+        loading={signalsResource.loading}
         pending={summaryPending}
       />
 
       <div className="runner-actions">
         <Link className="chip" to="/stock/screener">{t('nav.stockScreener')}</Link>
         <Link className="chip" to="/stock/models">{t('nav.stockModels')}</Link>
+        <Link className="chip" to="/stock/ledger">{t('nav.stockLedger')}</Link>
         <Link className="chip" to="/stock/backtest">{t('nav.stockBacktest')}</Link>
       </div>
     </section>

@@ -29,6 +29,7 @@ const navGroups: NavGroup[] = [
       { to: '/stock/screener', key: 'nav.stockScreener', exact: true },
       { to: '/stock/indicator-board', key: 'nav.stockIndicatorBoard', exact: true },
       { to: '/stock/models', key: 'nav.stockModels', exact: true },
+      { to: '/stock/ledger', key: 'nav.stockLedger', exact: true },
       { to: '/stock/backtest', key: 'nav.stockBacktest', exact: true },
     ],
   },
@@ -53,6 +54,7 @@ const navGroups: NavGroup[] = [
       // each still needs `end`.
       { to: '/etf/dashboard', key: 'nav.etfDashboard', exact: true },
       { to: '/etf/models', key: 'nav.etfModels', exact: true },
+      { to: '/etf/ledger', key: 'nav.etfLedger', exact: true },
       { to: '/etf/universe', key: 'nav.etfUniverse', exact: true },
       { to: '/etf/backtest', key: 'nav.etfBacktest', exact: true },
     ],
