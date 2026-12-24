@@ -618,3 +618,33 @@ class SeedSimReplayRunsCommandTests(TestCase):
         )
         with self.assertRaises(CommandError):
             call_command('seed_sim_replay_runs', '--asset', 'stock', stdout=StringIO())
+
+
+class PersistProgressTimezoneTests(TestCase):
+    def test_persist_progress_writes_updated_at_without_a_name_error(self):
+        """Regression: _persist_progress used ``timezone.now()`` without an import.
+
+        Commit 839e5cf moved the UPDATE into a function whose module only imports
+        ``timezone`` inside ``_now()``; every queued (persist_to) ETF backtest then
+        died with NameError at its first chunk boundary.
+        """
+        from apps.etf_rotation import backtest_engine
+
+        run = ETFRotationBacktest.objects.create(
+            name='persist-progress-fixture',
+            status=ETFRotationBacktest.Status.RUNNING,
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 10, 23),
+        )
+        # Mutate in memory only: _persist_progress writes run.status back through the
+        # guarded UPDATE, so the DB value proves the write ran.
+        run.status = ETFRotationBacktest.Status.PAUSED
+
+        def fake_stage(target, ctx, cursor, total_sessions):
+            target.status = ETFRotationBacktest.Status.RUNNING
+
+        with mock.patch.object(backtest_engine, '_stage_progress', side_effect=fake_stage):
+            backtest_engine._persist_progress(run, None, 1, 2)
+        run.refresh_from_db()
+        self.assertEqual(run.status, ETFRotationBacktest.Status.RUNNING)
+        self.assertIsNotNone(run.updated_at)
