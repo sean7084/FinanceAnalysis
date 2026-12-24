@@ -19,30 +19,37 @@ live WebSocket alert stream.
 
 This README is orientation only. Everything else is split by purpose.
 
-| I want to… | Read |
-| --- | --- |
-| Understand *why* the system works the way it does | [`TECHNICAL_GUIDE.md`](TECHNICAL_GUIDE.md) |
-| Set up a machine | [`docs/how-to/local-setup.md`](docs/how-to/local-setup.md) |
-| Run the services in WSL2 | [`docs/how-to/wsl-services.md`](docs/how-to/wsl-services.md) |
-| Populate or repair the database | [`docs/how-to/backfill.md`](docs/how-to/backfill.md) |
-| Run the one-time CSI 500 universe migration | [`docs/how-to/csi500-migration-runbook.md`](docs/how-to/csi500-migration-runbook.md) |
-| Retrain, promote, or roll back a model | [`docs/how-to/retrain.md`](docs/how-to/retrain.md) |
-| Configure the model artifact store (MinIO/S3) | [`docs/how-to/artifact-store.md`](docs/how-to/artifact-store.md) |
-| Run the tests | [`docs/how-to/testing.md`](docs/how-to/testing.md) |
-| Call the API | [`docs/reference/api.md`](docs/reference/api.md) |
-| Look up a command's options | [`docs/reference/commands.md`](docs/reference/commands.md) *(generated)* |
-| Look up a Celery task or queue | [`docs/reference/celery.md`](docs/reference/celery.md) *(generated)* |
-| Look up an environment variable | [`docs/reference/env.md`](docs/reference/env.md) *(generated)* |
-| Look up current data coverage | [`docs/reference/metrics.md`](docs/reference/metrics.md) *(generated)* |
-| Look up the deployed model registry | [`docs/reference/models.md`](docs/reference/models.md) *(generated)* |
-| Understand a historical data correction that is no longer in the code | [`docs/reference/sentiment-data-corrections.md`](docs/reference/sentiment-data-corrections.md) |
-| Diagnose a failed sync or stuck task | [`docs/how-to/runbook-sync-failure.md`](docs/how-to/runbook-sync-failure.md) |
-| Diagnose missing provider data | [`docs/how-to/runbook-provider-blackout.md`](docs/how-to/runbook-provider-blackout.md) |
-| Diagnose stale derived data | [`docs/how-to/runbook-stale-data.md`](docs/how-to/runbook-stale-data.md) |
-| Work on the frontend | [`frontend/README.md`](frontend/README.md) |
-| Contribute | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
-| See what shipped | [`CHANGELOG.md`](CHANGELOG.md) |
-| See what is open | [`BACKLOG.md`](BACKLOG.md) — index of issues, then [`BACKLOG_ARCHIVE.md`](BACKLOG_ARCHIVE.md) for the evidence |
+**Documentation authority is split (2026-12-25).** Generated sheets, preregistrations and
+evidence ledgers stay in this repo — CI and import-time tests depend on them. Hand-written
+reference and runbooks now live in the owner's investment knowledge base
+(`investment-kb/xuanji/`); the paths below are kept as compatibility stubs so existing
+pointers in generated sheets, docstrings and `BACKLOG.md` still resolve. **Edit the KB copy,
+not the stub.** The `Authority` column says which is which.
+
+| I want to… | Read | Authority |
+| --- | --- | --- |
+| Understand *why* the system works the way it does | [`TECHNICAL_GUIDE.md`](TECHNICAL_GUIDE.md) | this repo |
+| Set up a machine | [`docs/how-to/local-setup.md`](docs/how-to/local-setup.md) | investment-kb `xuanji/runbooks/local-setup.md` (stub) |
+| Run the services in WSL2 | [`docs/how-to/wsl-services.md`](docs/how-to/wsl-services.md) | investment-kb `xuanji/runbooks/wsl-services.md` (stub) |
+| Populate or repair the database | [`docs/how-to/backfill.md`](docs/how-to/backfill.md) | investment-kb `xuanji/runbooks/backfill.md` (stub) |
+| Run the one-time CSI 500 universe migration | [`docs/how-to/csi500-migration-runbook.md`](docs/how-to/csi500-migration-runbook.md) | investment-kb `xuanji/runbooks/csi500-migration-runbook.md` (stub) |
+| Retrain, promote, or roll back a model | [`docs/how-to/retrain.md`](docs/how-to/retrain.md) | investment-kb `xuanji/runbooks/retrain.md` (stub) |
+| Configure the model artifact store (MinIO/S3) | [`docs/how-to/artifact-store.md`](docs/how-to/artifact-store.md) | investment-kb `xuanji/runbooks/artifact-store.md` (stub) |
+| Run the tests | [`docs/how-to/testing.md`](docs/how-to/testing.md) | investment-kb `xuanji/runbooks/testing.md` (stub) |
+| Call the API | [`docs/reference/api.md`](docs/reference/api.md) | investment-kb `xuanji/reference/api.md` (stub) |
+| Look up a command's options | [`docs/reference/commands.md`](docs/reference/commands.md) *(generated)* | this repo (generated) |
+| Look up a Celery task or queue | [`docs/reference/celery.md`](docs/reference/celery.md) *(generated)* | this repo (generated) |
+| Look up an environment variable | [`docs/reference/env.md`](docs/reference/env.md) *(generated)* | this repo (generated) |
+| Look up current data coverage | [`docs/reference/metrics.md`](docs/reference/metrics.md) *(generated)* | this repo (generated) |
+| Look up the deployed model registry | [`docs/reference/models.md`](docs/reference/models.md) *(generated)* | this repo (generated) |
+| Understand a historical data correction that is no longer in the code | [`docs/reference/sentiment-data-corrections.md`](docs/reference/sentiment-data-corrections.md) | this repo |
+| Diagnose a failed sync or stuck task | [`docs/how-to/runbook-sync-failure.md`](docs/how-to/runbook-sync-failure.md) | investment-kb `xuanji/runbooks/runbook-sync-failure.md` (stub) |
+| Diagnose missing provider data | [`docs/how-to/runbook-provider-blackout.md`](docs/how-to/runbook-provider-blackout.md) | investment-kb `xuanji/runbooks/runbook-provider-blackout.md` (stub) |
+| Diagnose stale derived data | [`docs/how-to/runbook-stale-data.md`](docs/how-to/runbook-stale-data.md) | investment-kb `xuanji/runbooks/runbook-stale-data.md` (stub) |
+| Work on the frontend | [`frontend/README.md`](frontend/README.md) | this repo |
+| Contribute | [`CONTRIBUTING.md`](CONTRIBUTING.md) | this repo |
+| See what shipped | [`CHANGELOG.md`](CHANGELOG.md) | this repo |
+| See what is open | [`BACKLOG.md`](BACKLOG.md) — index of issues, then [`BACKLOG_ARCHIVE.md`](BACKLOG_ARCHIVE.md) for the evidence | this repo |
 
 The five *generated* sheets are produced from the live database and repository
 configuration, never hand-edited:
