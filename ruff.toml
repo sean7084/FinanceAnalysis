@@ -1,5 +1,5 @@
 line-length = 119
-target-version = "py312"
+target-version = "py315"
 
 # Only the timezone rules are enabled. The rest of the codebase has never been
 # linted, so turning anything else on would be a separate, much larger change.

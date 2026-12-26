@@ -16,6 +16,11 @@ FUNDAMENTAL_DAILY_BASIC_COLUMNS = (
 )
 FUNDAMENTAL_SNAPSHOT_COLUMNS = FUNDAMENTAL_DAILY_BASIC_COLUMNS + ('roe', 'roe_qoq')
 
+# pandas 3 infers datetime64 resolution from the input (date objects -> s, format-parsed
+# strings -> us) and merge_asof refuses mismatched units. Pin every frame key to the ns
+# unit pandas 2 produced for all of them.
+MERGE_DATE_DTYPE = 'datetime64[ns]'
+
 
 def safe_decimal(value):
     if value in (None, '', 'nan'):
@@ -64,13 +69,13 @@ def normalize_daily_basic_frame(daily_df):
 
     normalized = daily_df.copy()
     if 'date' not in normalized.columns:
-        normalized['date'] = pd.to_datetime(normalized.get('trade_date'), format='%Y%m%d', errors='coerce')
+        normalized['date'] = pd.to_datetime(normalized.get('trade_date'), format='%Y%m%d', errors='coerce').astype(MERGE_DATE_DTYPE)
     else:
-        normalized['date'] = pd.to_datetime(normalized['date'], errors='coerce')
+        normalized['date'] = pd.to_datetime(normalized['date'], errors='coerce').astype(MERGE_DATE_DTYPE)
     if 'daily_basic_trade_date' not in normalized.columns:
         normalized['daily_basic_trade_date'] = normalized['date']
     else:
-        normalized['daily_basic_trade_date'] = pd.to_datetime(normalized['daily_basic_trade_date'], errors='coerce')
+        normalized['daily_basic_trade_date'] = pd.to_datetime(normalized['daily_basic_trade_date'], errors='coerce').astype(MERGE_DATE_DTYPE)
 
     for column in FUNDAMENTAL_DAILY_BASIC_COLUMNS:
         if column not in normalized.columns:
@@ -86,14 +91,14 @@ def normalize_fina_indicator_frame(fina_df):
 
     normalized = fina_df.copy()
     if 'ann_date' in normalized.columns:
-        normalized['ann_date'] = pd.to_datetime(normalized['ann_date'], format='%Y%m%d', errors='coerce')
+        normalized['ann_date'] = pd.to_datetime(normalized['ann_date'], format='%Y%m%d', errors='coerce').astype(MERGE_DATE_DTYPE)
     else:
-        normalized['ann_date'] = pd.to_datetime(normalized.get('available_date'), errors='coerce')
+        normalized['ann_date'] = pd.to_datetime(normalized.get('available_date'), errors='coerce').astype(MERGE_DATE_DTYPE)
 
     if 'report_end_date' in normalized.columns:
-        normalized['report_end_date'] = pd.to_datetime(normalized['report_end_date'], errors='coerce')
+        normalized['report_end_date'] = pd.to_datetime(normalized['report_end_date'], errors='coerce').astype(MERGE_DATE_DTYPE)
     else:
-        normalized['report_end_date'] = pd.to_datetime(normalized.get('end_date'), format='%Y%m%d', errors='coerce')
+        normalized['report_end_date'] = pd.to_datetime(normalized.get('end_date'), format='%Y%m%d', errors='coerce').astype(MERGE_DATE_DTYPE)
 
     normalized = normalized.dropna(subset=['ann_date', 'report_end_date']).sort_values(['report_end_date', 'ann_date'])
     normalized = normalized.drop_duplicates(subset=['report_end_date'], keep='last').copy()
@@ -136,7 +141,7 @@ def materialize_fundamental_snapshot_frame(trading_dates, daily_df, fina_df):
             ]
         )
 
-    merged = pd.DataFrame({'date': pd.to_datetime(trading_dates)}).sort_values('date')
+    merged = pd.DataFrame({'date': pd.to_datetime(trading_dates).astype(MERGE_DATE_DTYPE)}).sort_values('date')
     normalized_daily = normalize_daily_basic_frame(daily_df)
     normalized_fina = normalize_fina_indicator_frame(fina_df)
 

@@ -53,6 +53,8 @@ desktop.ini
 
 # --- Python virtual environment -------------------------------------------
 .venv/
+.venv315/
+.venv312-old/
 
 
 # --- Python bytecode, caches & coverage artifacts --------------------------

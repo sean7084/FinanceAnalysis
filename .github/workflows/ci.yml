@@ -297,7 +297,12 @@ jobs:
       # endpoints, both live-equity reconstructions incl. cash conservation / no future
       # leak / read-only, replay_config presets and the seed command guards). Set to
       # measured-minus-four (2038). Frontend floor 149 -> 164 (measured 168).
-      MIN_TEST_COUNT: "2038"
+      #
+      # Python 3.15.3 runtime migration. Local --noinput suite under the new interpreter
+      # measured `Ran 2060 tests` (2043 + 17 in apps/prediction/tests_stack_equivalence.py:
+      # the stack-equivalence comparator's negative controls, tolerance boundaries and
+      # self-test). Set to measured-minus-four (2056). Frontend floor unchanged (164).
+      MIN_TEST_COUNT: "2056"
 
     steps:
       - uses: actions/checkout@v4
@@ -310,9 +315,9 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          # Matches the verified local interpreter. TA-Lib >= 0.6 ships manylinux
+          # Matches the verified local interpreter (3.15.3). TA-Lib >= 0.6 ships manylinux
           # wheels that bundle the C library, so no apt build step is needed.
-          python-version: "3.14"
+          python-version: "3.15"
           cache: pip
           cache-dependency-path: |
             requirements/base.txt

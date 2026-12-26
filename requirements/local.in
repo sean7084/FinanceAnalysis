@@ -3,23 +3,23 @@
 # if the two disagree, and the lockfile check runs before anything is installed.
 #
 # The .txt exists because a transitive dependency cannot be allowed to float between CI
-# runs: celery only constrains kombu to <6.0, and kombu 5.7.0's redis extra rejects the
-# redis==5.0.4 pinned below, so a fresh resolve on 2026-11-03 turned every branch red
-# without a code change. The lockfile pins the whole closure and carries a hash per wheel.
+# runs: a fresh resolve on 2026-11-03 turned every branch red when kombu 5.7.0's redis extra
+# rejected the then-pinned redis 5.0.4, with no code change involved. That incident is why
+# the lockfile pins the whole closure and carries a hash per wheel.
 #
 # Regenerate (needs the network). Full procedure and the pin-drift gate:
 # docs/how-to/recompile-requirements.md
-#   uv pip compile --generate-hashes --python-version 3.14 -o requirements/<name>.txt requirements/<name>.in
+#   uv pip compile --generate-hashes --python-version 3.15 -o requirements/<name>.txt requirements/<name>.in
 # uv is the generator of record: a pip-compile run for this graph wedged on a stalled TLS read
 # (0.09s of CPU in 70 minutes). pip-compile still works; the runbook carries its flags.
 #
 -r base.in
 
 # Development and testing tools
-coverage==7.6.4
-django-extensions==3.2.3
-ipython==8.29.0
-werkzeug==3.1.3
+coverage==7.18.0
+django-extensions==4.1
+ipython==9.19.1
+werkzeug==3.1.9
 # Timezone guardrail. Only the DTZ rules in ruff.toml are enabled; see that file
 # for why the others are left off.
-ruff==0.17.3
+ruff==0.17.8
