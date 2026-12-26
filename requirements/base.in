@@ -3,50 +3,52 @@
 # if the two disagree, and the lockfile check runs before anything is installed.
 #
 # The .txt exists because a transitive dependency cannot be allowed to float between CI
-# runs: celery only constrains kombu to <6.0, and kombu 5.7.0's redis extra rejects the
-# redis==5.0.4 pinned below, so a fresh resolve on 2026-11-03 turned every branch red
-# without a code change. The lockfile pins the whole closure and carries a hash per wheel.
+# runs: a fresh resolve on 2026-11-03 turned every branch red when kombu 5.7.0's redis extra
+# rejected the then-pinned redis 5.0.4, with no code change involved. That incident is why
+# the lockfile pins the whole closure and carries a hash per wheel.
 #
 # Regenerate (needs the network). Full procedure and the pin-drift gate:
 # docs/how-to/recompile-requirements.md
-#   uv pip compile --generate-hashes --python-version 3.14 -o requirements/<name>.txt requirements/<name>.in
+#   uv pip compile --generate-hashes --python-version 3.15 -o requirements/<name>.txt requirements/<name>.in
+# For a full refresh to latest transitive pins, add --upgrade: uv prefers the versions already
+# written in an existing output file, so an in-place recompile otherwise keeps old transitives
+# (2026-12-26: that kept pyarrow 23.0.1, which ships no cp315 wheel, and CI's hashed install
+# fell back to building it from source and failed).
 # uv is the generator of record: a pip-compile run for this graph wedged on a stalled TLS read
 # (0.09s of CPU in 70 minutes). pip-compile still works; the runbook carries its flags.
 #
-django-environ==0.12.0
-psycopg2-binary==2.9.12
-django==6.0.1
-djangorestframework==3.15.1
-channels==4.1.0
-channels-redis==4.2.0
-django-filter==24.2
-celery==5.4.0
-redis==5.0.4
-# Pinned because celery==5.4.0 only constrains kombu to <6.0,>=5.3.4, so a fresh resolve floats
-# to whatever kombu has released. 5.7.0 (2026-11-03) tightened its redis extra to >=6.4.0 and
-# its transport raises VersionMismatch against the redis==5.0.4 pinned above, which broke CI on
-# every branch from that date -- not on any code change. 5.6.2 declares redis>=4.5.2,<6.5, so it
-# is the newest kombu that still accepts this redis client. Move this pin only together with the
-# redis one.
-kombu==5.6.2
-django-modeltranslation==0.18.12
-akshare==1.18.63
-tushare==1.4.29
-pandas==2.3.3
+django-environ==0.14.0
+psycopg2-binary==2.9.13
+# Django stays on 6.0.x: django-celery-beat 2.9.0 (latest on PyPI) constrains django<6.1,
+# so 6.1.x cannot resolve. Move this pin only together with django-celery-beat.
+django==6.0.11
+djangorestframework==3.18.3
+channels==4.3.2
+channels-redis==4.3.0
+django-filter==26.2
+celery==5.7.0
+redis==8.2.1
+# celery 5.7.0 requires kombu>=5.7.0, and kombu 5.7.0's redis extra accepts redis>=6.4.0,<9.0.0
+# (satisfied by redis 8.2.1 above). Move this pin only together with the celery and redis ones.
+kombu==5.7.0
+django-modeltranslation==0.20.6
+akshare==1.20.95
+tushare==1.4.30
+pandas==3.1.2
 django-celery-beat==2.9.0
-numpy==2.4.6
-TA-Lib==0.6.8
-lightgbm==4.6.0
-torch==2.12.0
-scikit-learn==1.8.0
-mlflow==3.12.0
-drf-spectacular==0.27.2
-django-vite==3.1.0
-whitenoise==6.8.2
+numpy==2.5.5
+TA-Lib==0.8.4
+lightgbm==4.7.0
+torch==2.16.0
+scikit-learn==1.10.0
+mlflow==3.19.0
+drf-spectacular==0.30.0
+django-vite==3.2.0
+whitenoise==6.12.0
 # S3-compatible object-store client for the model artifact backend (MinIO on the NAS).
 # Imported lazily by apps/prediction/artifact_store.py; only exercised when ARTIFACT_STORE_BACKEND=s3.
-boto3==1.43.110
+boto3==1.45.8
 # IANA timezone database for zoneinfo. Debian and the CI runner ship it as a
 # system package, but a Windows-native checkout has no source for it and
 # ZoneInfo('Asia/Shanghai') raises there.
-tzdata==2025.3
+tzdata==2026.6

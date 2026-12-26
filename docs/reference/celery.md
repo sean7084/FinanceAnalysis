@@ -6,7 +6,7 @@
 
 # Celery Task and Queue Reference
 
-_Generated: 2026-12-23T15:33:07Z_
+_Generated: 2026-12-26T04:45:54Z_
 
 Operational guidance -- which worker to start, how to scale backtests, what to do when a task times out -- lives in `docs/how-to/local-setup.md` and `docs/how-to/runbook-sync-failure.md`.
 
@@ -68,31 +68,31 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 
 | Task | Queue | Routing | Soft limit | Hard limit | Beat entries |
 | --- | --- | --- | --- | --- | --- |
-| `apps.analytics.tasks.calculate_adx_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_bollinger_bands_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_bollinger_signals_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_ema_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_fibonacci_retracement_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_indicators_for_all_assets` | `ops` | default | global | global | &mdash; |
+| `apps.analytics.tasks.calculate_adx_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_bollinger_bands_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_bollinger_signals_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_ema_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_fibonacci_retracement_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_indicators_for_all_assets` | `ops` | default | 60 | 300 | &mdash; |
 | `apps.analytics.tasks.calculate_indicators_step` | `ops` | default | **600** | **660** | &mdash; |
-| `apps.analytics.tasks.calculate_ma_signals_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_macd_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_momentum_signals_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_obv_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_reversal_signals_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_rs_scores_for_all_assets` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_rsi_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_signals_for_all_assets` | `ops` | default | global | global | &mdash; |
+| `apps.analytics.tasks.calculate_ma_signals_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_macd_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_momentum_signals_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_obv_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_reversal_signals_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_rs_scores_for_all_assets` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_rsi_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_signals_for_all_assets` | `ops` | default | 60 | 300 | &mdash; |
 | `apps.analytics.tasks.calculate_signals_step` | `ops` | default | **600** | **660** | &mdash; |
-| `apps.analytics.tasks.calculate_sma_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_stochastic_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.calculate_volume_signals_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.analytics.tasks.check_alert_rules` | `ops` | default | global | global | `check-alert-rules-every-5-min` |
+| `apps.analytics.tasks.calculate_sma_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_stochastic_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.calculate_volume_signals_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.analytics.tasks.check_alert_rules` | `ops` | default | 60 | 300 | `check-alert-rules-every-5-min` |
 | `apps.analytics.tasks.prewarm_dashboard_stocks_cache` | `ops` | default | **300** | **330** | `prewarm-dashboard-stocks-cache` |
-| `apps.analytics.tasks.send_alert_notifications` | `ops` | default | global | global | &mdash; |
+| `apps.analytics.tasks.send_alert_notifications` | `ops` | default | 60 | 300 | &mdash; |
 | `apps.backtest.tasks.run_backtest` | `backtest` | explicit | **1800** | **2100** | &mdash; |
 | `apps.catchup.tasks.catch_up_missed_runs` | `ops` | default | **1200** | **1500** | `catch-up-missed-series-hourly` |
-| `apps.core.tasks.sweep_stale_backtest_runs` | `ops` | default | global | global | `sweep-stale-backtest-runs-daily` |
+| `apps.core.tasks.sweep_stale_backtest_runs` | `ops` | default | 60 | 300 | `sweep-stale-backtest-runs-daily` |
 | `apps.etf_rotation.tasks.check_etf_rotation_feed_health` | `ops` | default | **120** | **180** | `check-etf-rotation-feed-health-daily` |
 | `apps.etf_rotation.tasks.compute_etf_features_daily` | `etf-rotation` | explicit | **1800** | **2000** | `compute-etf-features-daily` |
 | `apps.etf_rotation.tasks.generate_etf_rotation_shadow_signal` | `etf-rotation` | explicit | **900** | **1000** | `generate-etf-rotation-shadow-signal-daily` |
@@ -108,30 +108,30 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.etf_rotation.tasks.sync_etf_universe` | `etf-rotation` | explicit | **900** | **1000** | &mdash; |
 | `apps.etf_rotation.tasks.train_etf_rotation_lightgbm` | `train-lightgbm` | explicit | **3600** | **3900** | &mdash; |
 | `apps.etf_rotation.tasks.train_etf_rotation_lstm` | `train-lstm` | explicit | **5400** | **5700** | &mdash; |
-| `apps.factors.tasks.calculate_factor_scores_for_date` | `ops` | default | global | global | &mdash; |
+| `apps.factors.tasks.calculate_factor_scores_for_date` | `ops` | default | 60 | 300 | &mdash; |
 | `apps.factors.tasks.calculate_factor_scores_step` | `ops` | default | **600** | **660** | &mdash; |
 | `apps.factors.tasks.sync_capital_flow_step` | `ops` | default | **3000** | **3300** | &mdash; |
-| `apps.factors.tasks.sync_daily_capital_flow_snapshots` | `ops` | default | global | global | &mdash; |
-| `apps.macro.tasks.refresh_current_market_context` | `ops` | default | global | global | &mdash; |
-| `apps.macro.tasks.sync_macro_data_monthly` | `ops` | default | global | global | `sync-macro-data-monthly` |
+| `apps.factors.tasks.sync_daily_capital_flow_snapshots` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.macro.tasks.refresh_current_market_context` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.macro.tasks.sync_macro_data_monthly` | `ops` | default | 60 | 300 | `sync-macro-data-monthly` |
 | `apps.markets.tasks.refresh_pit_benchmarks_step` | `ops` | default | **600** | **660** | &mdash; |
 | `apps.markets.tasks.sync_asset_history` | `ops` | default | **120** | **150** | &mdash; |
-| `apps.markets.tasks.sync_asset_suspensions_weekly` | `ops` | default | global | global | `sync-asset-suspensions-weekly` |
-| `apps.markets.tasks.sync_daily_a_shares` | `ops` | default | global | global | `sync-a-shares-daily-from-tushare` |
-| `apps.markets.tasks.sync_monthly_index_memberships` | `ops` | default | global | global | `sync-index-memberships-monthly` |
-| `apps.markets.tasks.sync_official_benchmark_index_history` | `ops` | default | global | global | &mdash; |
-| `apps.prediction.tasks.generate_prediction_for_asset` | `ops` | default | global | global | &mdash; |
+| `apps.markets.tasks.sync_asset_suspensions_weekly` | `ops` | default | 60 | 300 | `sync-asset-suspensions-weekly` |
+| `apps.markets.tasks.sync_daily_a_shares` | `ops` | default | 60 | 300 | `sync-a-shares-daily-from-tushare` |
+| `apps.markets.tasks.sync_monthly_index_memberships` | `ops` | default | 60 | 300 | `sync-index-memberships-monthly` |
+| `apps.markets.tasks.sync_official_benchmark_index_history` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.prediction.tasks.generate_prediction_for_asset` | `ops` | default | 60 | 300 | &mdash; |
 | `apps.prediction.tasks.generate_predictions_for_date` | `ops` | default | **3600** | **3900** | `generate-predictions-daily` |
 | `apps.prediction.tasks.reconcile_prediction_coverage` | `ops` | default | **1500** | **1800** | `reconcile-prediction-coverage-hourly` |
-| `apps.prediction.tasks.train_prediction_models` | `ops` | default | global | global | &mdash; |
-| `apps.prediction.tasks_lightgbm.generate_lightgbm_prediction_for_asset` | `ops` | default | global | global | &mdash; |
+| `apps.prediction.tasks.train_prediction_models` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.prediction.tasks_lightgbm.generate_lightgbm_prediction_for_asset` | `ops` | default | 60 | 300 | &mdash; |
 | `apps.prediction.tasks_lightgbm.generate_lightgbm_predictions_for_date` | `ops` | default | **3600** | **3900** | `generate-lightgbm-predictions-daily` |
-| `apps.prediction.tasks_lightgbm.train_lightgbm_models` | `train-lightgbm` | explicit | global | global | &mdash; |
-| `apps.prediction.tasks_lstm.generate_lstm_prediction_for_asset` | `ops` | default | global | global | &mdash; |
-| `apps.prediction.tasks_lstm.generate_lstm_predictions_for_date` | `ops` | default | global | global | &mdash; |
-| `apps.prediction.tasks_lstm.train_lstm_models` | `train-lstm` | explicit | global | global | &mdash; |
-| `apps.stock_ledger.tasks.generate_stock_selection_signal_daily` | `ops` | default | global | global | `generate-stock-selection-signal-daily` |
-| `apps.stock_ledger.tasks.mark_stock_positions_daily` | `ops` | default | global | global | `mark-stock-positions-daily` |
+| `apps.prediction.tasks_lightgbm.train_lightgbm_models` | `train-lightgbm` | explicit | 60 | 300 | &mdash; |
+| `apps.prediction.tasks_lstm.generate_lstm_prediction_for_asset` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.prediction.tasks_lstm.generate_lstm_predictions_for_date` | `ops` | default | 60 | 300 | &mdash; |
+| `apps.prediction.tasks_lstm.train_lstm_models` | `train-lstm` | explicit | 60 | 300 | &mdash; |
+| `apps.stock_ledger.tasks.generate_stock_selection_signal_daily` | `ops` | default | 60 | 300 | `generate-stock-selection-signal-daily` |
+| `apps.stock_ledger.tasks.mark_stock_positions_daily` | `ops` | default | 60 | 300 | `mark-stock-positions-daily` |
 
 ### Tasks overriding the global time limits
 

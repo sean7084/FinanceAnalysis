@@ -110,7 +110,7 @@ def main():
             print(f'::error::{problem}' if on_actions else problem, file=sys.stderr)
         print(
             '\nRecompile: pip-compile --generate-hashes --allow-unsafe --no-emit-index-url '
-            '--no-emit-trusted-host --python-version 3.14 requirements/<name>.in'
+            '--no-emit-trusted-host --python-version 3.15 requirements/<name>.in'
             '\nSee docs/how-to/recompile-requirements.md',
             file=sys.stderr,
         )
