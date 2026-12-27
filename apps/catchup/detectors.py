@@ -520,6 +520,7 @@ def detect_etf_signal_gap(ctx):
         newest=Max('date'))['newest']
     current = (ETFRotationSignal.objects
                .exclude(signal_type=ETFRotationSignal.SignalType.SHADOW)
+               .exclude(backfilled=True)
                .aggregate(newest=Max('date'))['newest'])
     if target is None:
         return SeriesGap('etf_rotation_signal', KIND_DATES, detail='no eligible snapshot to rank')
@@ -530,4 +531,56 @@ def detect_etf_signal_gap(ctx):
     return SeriesGap(
         'etf_rotation_signal', KIND_DATES, missing_dates=(target,), estimated_calls=0,
         detail=f'newest eligible snapshot {target} has no signal',
+    )
+
+
+def detect_etf_signal_session_gap(ctx):
+    """A hole *inside* the signal history, not only at its newest date.
+
+    ``detect_etf_signal_gap`` compares two MAX dates, so as soon as a newer signal exists the
+    hole disappears from view for good. This walks the calendar from the last **contiguous**
+    covered session and reports every open session after it, so a 18-of-40 hole stays
+    visible instead of reading as "current through <newest>".
+
+    ``backfilled`` rows are excluded on purpose: a reconstructed row says what the strategy
+    would have said, not what it decided. Counting it as covered would let a backfill close
+    the very hole it documents.
+
+    A session whose eligible cross-section has not landed is ``etf_features``' hole (its
+    ``depends_on`` edge), not this series'.
+    """
+    open_dates = list(ctx.open_dates)
+    if not open_dates:
+        return SeriesGap('etf_rotation_signal_history', KIND_DATES,
+                         detail='no open sessions in the window')
+
+    covered = set(
+        ETFRotationSignal.objects
+        .exclude(signal_type=ETFRotationSignal.SignalType.SHADOW)
+        .exclude(backfilled=True)
+        .filter(date__gte=open_dates[0], date__lte=open_dates[-1])
+        .values_list('date', flat=True)
+    )
+    watermark = None
+    for day in open_dates:
+        if day in covered:
+            watermark = day
+        else:
+            break
+    if watermark is None:
+        return SeriesGap('etf_rotation_signal_history', KIND_DATES,
+                         detail='no contiguously covered session in the window')
+
+    feature_dates = set(
+        ETFFeatureSnapshot.objects.filter(
+            is_eligible=True, date__gte=open_dates[0], date__lte=open_dates[-1],
+        ).values_list('date', flat=True)
+    )
+    missing = tuple(
+        day for day in open_dates if day > watermark and day in feature_dates
+    )
+    return SeriesGap(
+        'etf_rotation_signal_history', KIND_DATES, missing_dates=missing, estimated_calls=0,
+        detail=f'signal contiguous only through {watermark}; '
+               f'{len(missing)} session(s) uncovered after it',
     )

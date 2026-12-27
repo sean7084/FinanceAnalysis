@@ -214,6 +214,18 @@ SERIES = (
         cost_shape=COST_LOCAL, calls_per_unit=0,
         beat_task_name='generate-etf-rotation-signal-daily', detector_class='A',
     ),
+    # The history hole behind the newest date. Its repair only *records* the hole: the
+    # missed sessions are decisions that were never made, and generating them would write a
+    # trade history that never happened -- which is what detect_etf_signal_gap's single-unit
+    # design exists to prevent. Reporting it is what was missing.
+    SeriesDescriptor(
+        name='etf_rotation_signal_history', priority=98, layer=LAYER_DERIVED,
+        depends_on=('etf_rotation_signal',),
+        detector=detectors.detect_etf_signal_session_gap,
+        repair=repairs.record_signal_history_gap,
+        cost_shape=COST_LOCAL, calls_per_unit=0,
+        beat_task_name=None, detector_class='A',
+    ),
 )
 
 BY_NAME = {descriptor.name: descriptor for descriptor in SERIES}

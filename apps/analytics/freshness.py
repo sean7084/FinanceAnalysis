@@ -640,6 +640,7 @@ def _probe_etf_signal():
     newest = (
         ETFRotationSignal.objects
         .exclude(signal_type=ETFRotationSignal.SignalType.SHADOW)
+        .exclude(backfilled=True)
         .order_by('-date', '-created_at')
         .values('date', 'model_version')
         .first()

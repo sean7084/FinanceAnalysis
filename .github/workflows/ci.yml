@@ -302,7 +302,11 @@ jobs:
       # measured `Ran 2060 tests` (2043 + 17 in apps/prediction/tests_stack_equivalence.py:
       # the stack-equivalence comparator's negative controls, tolerance boundaries and
       # self-test). Set to measured-minus-four (2056). Frontend floor unchanged (164).
-      MIN_TEST_COUNT: "2056"
+      #
+      # Merge of feat/etf-forward-evidence (0022 backfilled exclusion + coverage tooling;
+      # 8 new tests in apps/etf_rotation/tests_coverage.py). Local --noinput suite measured
+      # `Ran 2068 tests`; set to measured-minus-four (2064). Frontend floor unchanged (164).
+      MIN_TEST_COUNT: "2064"
 
     steps:
       - uses: actions/checkout@v4

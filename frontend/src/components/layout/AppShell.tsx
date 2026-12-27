@@ -34,19 +34,6 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
-    key: 'nav.group.macro',
-    items: [
-      // Flat siblings: the overview is a sibling page, not a parent layout,
-      // so each item keeps `end`.
-      { to: '/macro', key: 'nav.macroOverview', exact: true },
-      { to: '/macro/growth', key: 'nav.macroGrowth', exact: true },
-      { to: '/macro/inflation', key: 'nav.macroInflation', exact: true },
-      { to: '/macro/rates', key: 'nav.macroRates', exact: true },
-      { to: '/macro/fx', key: 'nav.macroFx', exact: true },
-      { to: '/macro/regime', key: 'nav.macroRegime', exact: true },
-    ],
-  },
-  {
     key: 'nav.group.etf',
     items: [
       // `/etf/models`, `/etf/universe` and `/etf/backtest` are siblings under a
@@ -57,6 +44,19 @@ const navGroups: NavGroup[] = [
       { to: '/etf/ledger', key: 'nav.etfLedger', exact: true },
       { to: '/etf/universe', key: 'nav.etfUniverse', exact: true },
       { to: '/etf/backtest', key: 'nav.etfBacktest', exact: true },
+    ],
+  },
+  {
+    key: 'nav.group.macro',
+    items: [
+      // Flat siblings: the overview is a sibling page, not a parent layout,
+      // so each item keeps `end`.
+      { to: '/macro', key: 'nav.macroOverview', exact: true },
+      { to: '/macro/growth', key: 'nav.macroGrowth', exact: true },
+      { to: '/macro/inflation', key: 'nav.macroInflation', exact: true },
+      { to: '/macro/rates', key: 'nav.macroRates', exact: true },
+      { to: '/macro/fx', key: 'nav.macroFx', exact: true },
+      { to: '/macro/regime', key: 'nav.macroRegime', exact: true },
     ],
   },
   {

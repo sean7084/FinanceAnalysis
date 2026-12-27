@@ -102,6 +102,12 @@ class Command(BaseCommand):
                  'Only matters when --date is omitted (an explicit date is never guarded); '
                  'needed once ETF_SIGNAL_REQUIRE_FRESH_FEATURES is on, a no-op while it is off.',
         )
+        parser.add_argument(
+            '--backfilled', action='store_true',
+            help='Mark the signal and its legs as a reconstructed record of a session the job '
+                 'never ran. Excluded from every forward-evidence read (previous_book, the '
+                 'live track, the coverage watermark). Pair it with --date.',
+        )
 
     def handle(self, *args, **options) -> dict:
         started = time.monotonic()
@@ -116,6 +122,7 @@ class Command(BaseCommand):
                 model_version=options['model_version'],
                 arm=options['arm'],
                 allow_stale_features=options['allow_stale_features'],
+                backfilled=options['backfilled'],
             )
         except signals.SignalGenerationError as error:
             self._record(options, ETFRotationSignalRun.Outcome.REFUSED, started, error=error)
