@@ -2464,7 +2464,7 @@ def _persist_progress(run: Any, ctx: _Context, cursor: int, total_sessions: int)
     _stage_progress(run, ctx, cursor, total_sessions)
     ETFRotationBacktest.objects.filter(pk=run.pk).update(
         report=run.report, equity_curve=run.equity_curve, trade_log=run.trade_log,
-        total_fees=run.total_fees, status=run.status, updated_at=timezone.now(),
+        total_fees=run.total_fees, status=run.status, updated_at=_now(),
     )
 
 

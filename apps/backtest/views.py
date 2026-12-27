@@ -26,10 +26,11 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
-from .comparison import build_backtest_comparison_payload
+from .comparison import build_backtest_comparison_payload, build_backtest_yearly_returns
 from .models import BacktestRun, BacktestTrade
 from .serializers import BacktestRunSerializer, BacktestTradeSerializer
 from apps.core.task_health import get_backtest_run_task_owner_state
+from apps.stock_ledger.replay_config import build_stock_replay_config
 from .tasks import reset_backtest_run_for_restart, revoke_backtest_task, run_backtest
 
 
@@ -251,6 +252,26 @@ class BacktestRunViewSet(viewsets.ModelViewSet):
         if cache_key is not None:
             cache.set(cache_key, payload, settings.BACKTEST_PAYLOAD_CACHE_SECONDS)
         return Response(payload)
+
+    @action(detail=True, methods=['get'])
+    def yearly_returns(self, request, pk=None):
+        """Calendar-year book vs benchmark returns for the 模拟持仓 YoY table."""
+        run = self.get_object()
+        cache_key = _backtest_payload_cache_key(run, 'yearly_returns')
+        if cache_key is not None:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                return Response(cached)
+
+        payload = build_backtest_yearly_returns(run)
+        if cache_key is not None:
+            cache.set(cache_key, payload, settings.BACKTEST_PAYLOAD_CACHE_SECONDS)
+        return Response(payload)
+
+    @action(detail=False, methods=['get'])
+    def replay_config(self, request):
+        """Read-only replay defaults for the 模拟持仓 replay panel."""
+        return Response(build_stock_replay_config())
 
 
 class BacktestTradeViewSet(viewsets.ReadOnlyModelViewSet):

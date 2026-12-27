@@ -9,7 +9,6 @@ import { StockDashboardPage } from './StockDashboardPage'
 const apiMocks = vi.hoisted(() => ({
   fetchDashboardData: vi.fn(),
   fetchRecentSignals: vi.fn(),
-  fetchStockPositions: vi.fn(),
   fetchStockLatestSignal: vi.fn(),
 }))
 
@@ -19,30 +18,9 @@ vi.mock('../lib/api', async () => {
     ...actual,
     fetchDashboardData: apiMocks.fetchDashboardData,
     fetchRecentSignals: apiMocks.fetchRecentSignals,
-    fetchStockPositions: apiMocks.fetchStockPositions,
     fetchStockLatestSignal: apiMocks.fetchStockLatestSignal,
   }
 })
-
-const positionRow = {
-  id: 7,
-  signal: 3,
-  asset: 1,
-  asset_symbol: '600519',
-  asset_name: 'Asset One',
-  entry_date: '2026-09-01',
-  exit_date: null,
-  entry_price: '20.0000',
-  exit_price: null,
-  weight: 1.0,
-  shares: 5000,
-  pnl: null,
-  return_pct: null,
-  status: 'OPEN',
-  exit_reason: '',
-  metadata: { live_mark: { date: '2026-09-02', price: 22.0, unrealized_return_pct: 0.1 } },
-  created_at: '2026-09-01T09:00:00Z',
-}
 
 function renderPage() {
   return render(
@@ -66,7 +44,6 @@ beforeEach(() => {
     avgBottomProbability: 0.22,
   })
   apiMocks.fetchRecentSignals.mockResolvedValue([])
-  apiMocks.fetchStockPositions.mockResolvedValue([positionRow])
   apiMocks.fetchStockLatestSignal.mockResolvedValue({
     id: 3, date: '2026-09-01', driver: 'LIGHTGBM', horizon_days: 7,
     rankings: [], selected_assets: [{ asset_id: 1, symbol: '600519', name: 'Asset One' }],
@@ -75,19 +52,18 @@ beforeEach(() => {
 })
 
 describe('StockDashboardPage', () => {
-  it('renders the latest signal and the open simulated positions', async () => {
+  it('renders the latest selection signal', async () => {
     renderPage()
 
     expect(await screen.findByText('Latest selection signal')).toBeInTheDocument()
     expect(screen.getByText(/LIGHTGBM/)).toBeInTheDocument()
-    expect(await screen.findByText('Asset One')).toBeInTheDocument()
-    expect(screen.getByText('22.0000')).toBeInTheDocument()
   })
 
-  it('shows the empty positions state when the ledger has no open leg', async () => {
-    apiMocks.fetchStockPositions.mockResolvedValue([])
+  it('links to the simulated ledger page instead of carrying the positions table', async () => {
     renderPage()
 
-    expect(await screen.findByText('No open positions.')).toBeInTheDocument()
+    const link = await screen.findByRole('link', { name: 'Simulated Ledger' })
+    expect(link).toHaveAttribute('href', '/stock/ledger')
+    expect(screen.queryByText('Current Positions')).not.toBeInTheDocument()
   })
 })

@@ -49,7 +49,8 @@ from rest_framework.response import Response
 
 from apps.core.task_health import get_backtest_run_task_owner_state
 
-from .comparison import build_etf_comparison_payload
+from .comparison import build_etf_comparison_payload, build_etf_yearly_returns
+from .replay_config import build_etf_replay_config
 from .models import (
     ETFCategory,
     ETFDaily,
@@ -604,6 +605,12 @@ class ETFRotationPositionViewSet(viewsets.ReadOnlyModelViewSet):
             qs = qs.filter(entry_date__lte=end)
         return qs.order_by('-entry_date', 'id')
 
+    @action(detail=False, methods=['get'])
+    def equity_curve(self, request):
+        """Read-only reconstruction of the live book's daily equity vs benchmark."""
+        from .live_equity import build_etf_live_equity
+        return Response(build_etf_live_equity())
+
 
 class ETFRotationBacktestPagination(PageNumberPagination):
     page_size = 20
@@ -866,3 +873,23 @@ class ETFRotationBacktestViewSet(viewsets.ModelViewSet):
         if cache_key is not None:
             cache.set(cache_key, payload, settings.BACKTEST_PAYLOAD_CACHE_SECONDS)
         return Response(payload)
+
+    @action(detail=True, methods=['get'])
+    def yearly_returns(self, request, pk=None):
+        """Calendar-year book vs benchmark returns for the 模拟持仓 YoY table."""
+        run = self.get_object()
+        cache_key = _etf_payload_cache_key(run, 'yearly_returns')
+        if cache_key is not None:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                return Response(cached)
+
+        payload = build_etf_yearly_returns(run)
+        if cache_key is not None:
+            cache.set(cache_key, payload, settings.BACKTEST_PAYLOAD_CACHE_SECONDS)
+        return Response(payload)
+
+    @action(detail=False, methods=['get'])
+    def replay_config(self, request):
+        """Read-only replay defaults for the 模拟持仓 replay panel."""
+        return Response(build_etf_replay_config())

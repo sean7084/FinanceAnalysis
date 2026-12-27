@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-18T14:24:48Z_
+_Generated: 2026-12-27T05:41:14Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -14,7 +14,7 @@ Every command also accepts the standard Django options (`--version`, `-v/--verbo
 
 `<dynamic-date>` marks a default computed from the current day rather than a fixed constant. Every dynamic default derives from `timezone.localdate()` -- the Beijing calendar date, taken from Django's active timezone and never from the host clock -- so all commands share one reference today. The exact offset from that reference is not published, because it is a property of the command rather than of this sheet. Read the `Help` column for the intended semantics, or the command source for the precise expression.
 
-**72** project commands across **10** apps.
+**74** project commands across **10** apps.
 
 
 ## `apps.analytics`
@@ -301,6 +301,20 @@ Dry-run or delete historical database rows dated before the configured floor dat
 | --- | --- | --- | --- | --- |
 | `--before-date` | value | `2010-01-01` |  |  |
 | `--execute` | flag | `False` |  | Actually delete rows. Without this flag, the command only reports candidate counts. |
+
+
+### `seed_sim_replay_runs`
+
+Create the first-round 模拟持仓 replay backtest runs from the replay presets.
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--asset` | value | `both` |  |  |
+| `--capital` | value | &mdash; |  | Replay capital (default: SIM_REPLAY_CAPITAL_DEFAULT). |
+| `--start` | value | &mdash; |  | YYYY-MM-DD (default: SIM_REPLAY_START_DEFAULT). |
+| `--end` | value | &mdash; |  | YYYY-MM-DD (default: SIM_REPLAY_END_DEFAULT). |
+| `--force` | flag | `False` |  | Create a new run even when a same-named run already exists. |
+| `--dry-run` | flag | `False` |  | Validate and print the payloads without creating or queueing. |
 
 
 ### `sweep_stale_backtest_runs`
@@ -1089,6 +1103,17 @@ Verify registered model artifacts resolve in the configured artifact store.
 | Option | Takes | Default | Required | Help |
 | --- | --- | --- | --- | --- |
 | `--json` | flag | `False` |  | Emit a machine-readable JSON report instead of prose. |
+
+
+### `verify_stack_equivalence`
+
+Produce a stack-equivalence JSON report (or compare two reports / run the comparator self-test). Exit 0 equivalent, 2 tolerance drift, 3 load failure.
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--output` | value | &mdash; |  | Write the JSON report to this path (stdout when omitted). |
+| `--compare` | value | &mdash; |  | Compare two reports produced by old and new stacks. |
+| `--self-test` | flag | `False` |  | Exercise the comparator with injected failures; no DB or GPU is touched. |
 
 
 ## `apps.stock_ledger`

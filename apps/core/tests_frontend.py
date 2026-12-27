@@ -134,7 +134,7 @@ class PageLoadLatencyHarnessTests(SimpleTestCase):
         Path(__file__).resolve().parents[2] / "scripts" / "measure_browser_time_to_data.sh"
     )
 
-    # The twenty-three routed pages, per the router in frontend/src/App.tsx.
+    # The twenty-five routed pages, per the router in frontend/src/App.tsx.
     EXPECTED_GROUPS = {
         "Dashboard",
         "Stock Dashboard",
@@ -149,11 +149,13 @@ class PageLoadLatencyHarnessTests(SimpleTestCase):
         "Macro Regime",
         "Stock Models",
         "Stock Backtest",
+        "Stock Ledger",
         "ETF Dashboard",
         "ETF Detail",
         "ETF Models",
         "ETF Universe",
         "ETF Backtest",
+        "ETF Ledger",
         "Alert Center",
         "Settings",
         "Data Limits",

@@ -485,6 +485,16 @@ ETF_LIVE_REFERENCE_BACKTEST_ID = env.int('ETF_LIVE_REFERENCE_BACKTEST_ID', defau
 ETF_LIVE_DRIFT_WIN_RATE_TOLERANCE = env.float('ETF_LIVE_DRIFT_WIN_RATE_TOLERANCE', default=0.20)
 ETF_LIVE_DRIFT_MEAN_RETURN_TOLERANCE = env.float('ETF_LIVE_DRIFT_MEAN_RETURN_TOLERANCE', default=0.03)
 ETF_LIVE_DRIFT_MIN_CLOSED_TRADES = env.int('ETF_LIVE_DRIFT_MIN_CLOSED_TRADES', default=10)
+# The 模拟持仓 page's replay book is a fresh backtest run re-created from the live
+# production parameters. These constants point the page at a designated default run
+# (0 means none yet -- the page offers the replay form instead) and hold the
+# first-round defaults the form opens with. The capital and window stay editable on
+# the page: a changed value creates a new run; the id here is only the landing default.
+ETF_SIM_REPLAY_BACKTEST_ID = env.int('ETF_SIM_REPLAY_BACKTEST_ID', default=0)
+STOCK_SIM_REPLAY_BACKTEST_ID = env.int('STOCK_SIM_REPLAY_BACKTEST_ID', default=0)
+SIM_REPLAY_CAPITAL_DEFAULT = env.int('SIM_REPLAY_CAPITAL_DEFAULT', default=400_000)
+SIM_REPLAY_START_DEFAULT = env('SIM_REPLAY_START_DEFAULT', default='2026-01-01')
+SIM_REPLAY_END_DEFAULT = env('SIM_REPLAY_END_DEFAULT', default='2026-10-23')
 # Index the rotation signal and backtest are scored against.
 ETF_BENCHMARK_CODE = env('ETF_BENCHMARK_CODE', default='H00905.CSI')
 # Price-index comparables shown next to the alpha benchmark. These are also refreshed by

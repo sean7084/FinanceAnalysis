@@ -25,7 +25,7 @@ RUN npm run build
 # Django runtime stage
 # ===========================================================================
 # set base image
-FROM python:3.12-slim-bullseye
+FROM python:3.15-slim
 
 # set environment variables
 ENV PYTHONDONTWRITEBYTECODE 1

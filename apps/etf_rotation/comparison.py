@@ -23,6 +23,13 @@ that ran on a chart hover could not, so the proxy stays out of this payload.
 from datetime import date as date_cls
 from decimal import Decimal
 
+from django.utils import timezone
+
+from apps.core.finance_metrics import (
+    calendar_year_bounds,
+    forward_fill_to_sessions,
+    yearly_comparison_rows,
+)
 from apps.markets.models import BenchmarkIndexDaily
 
 from .models import ETFRotationBacktest
@@ -305,4 +312,47 @@ def build_etf_comparison_payload(run, extra_compare_run_ids=None):
         )
 
     payload['available_series_keys'] = [series['key'] for series in payload['series']]
+    return payload
+
+
+def build_etf_yearly_returns(run):
+    """Calendar-year book returns against the primary benchmark (the 模拟持仓 YoY table).
+
+    Reads the stored curve only; the benchmark is fetched over the full calendar years
+    the book touches so "is this a whole year or a YTD fragment" is answered against
+    the index's own trading calendar, while the return series itself is still cut on
+    the book's sessions (forward-filled, never interpolated).
+    """
+    primary = str(run.benchmark_code or '').strip() or None
+    payload = {
+        'run_id': run.id,
+        'window': {'start': run.start_date.isoformat(), 'end': run.end_date.isoformat()},
+        'benchmark_code': primary,
+        'yearly': [],
+        'message': None,
+    }
+    if run.status != ETFRotationBacktest.Status.COMPLETED:
+        payload['message'] = 'Yearly returns are available after the run completes.'
+        return payload
+    dates, values = _strategy_pair(run)
+    if not values:
+        payload['message'] = 'No equity curve is stored for this run yet.'
+        return payload
+    if not primary:
+        payload['message'] = 'No benchmark code is configured for this run.'
+        return payload
+    bench_start = date_cls(dates[0].year, 1, 1)
+    bench_end = date_cls(dates[-1].year, 12, 31)
+    close_dates, close_values = _benchmark_pair(primary, bench_start, bench_end)
+    if not close_dates:
+        payload['message'] = (
+            f'No rows in markets.BenchmarkIndexDaily for: {primary}. '
+            'Sync the index history to plot it.'
+        )
+        return payload
+    bounds = calendar_year_bounds(close_dates)
+    ff_dates, ff_values = forward_fill_to_sessions(dates, close_dates, close_values)
+    payload['yearly'] = yearly_comparison_rows(
+        dates, values, ff_dates, ff_values, year_bounds=bounds, as_of=timezone.localdate(),
+    )
     return payload

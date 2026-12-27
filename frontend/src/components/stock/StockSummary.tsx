@@ -1,8 +1,7 @@
 import { Link } from 'react-router-dom'
-import type { SignalEventDto, StockPositionDto } from '../../lib/api'
-import { fmtDateTime, fmtNumber, readPath } from '../../lib/format'
+import type { SignalEventDto } from '../../lib/api'
+import { fmtDateTime } from '../../lib/format'
 import { useI18n } from '../../useI18n'
-import { TableSkeleton } from '../layout/TableSkeleton'
 
 export interface StockSummaryData {
   macroPhase: string
@@ -16,19 +15,18 @@ export interface StockSummaryData {
 interface StockSummaryProps {
   summary: StockSummaryData
   signals: SignalEventDto[]
-  positions: StockPositionDto[]
   loading: boolean
   pending: boolean
 }
 
 /**
- * The stock side of the dashboard summary: model KPIs, today's signal events and
- * the open simulated ledger legs.
+ * The stock side of the dashboard summary: model KPIs and today's signal events.
+ * The open simulated ledger legs live on the 模拟持仓 page (`/stock/ledger`).
  *
  * Props-only, like EtfSummary: the page owns every fetch so the latency harness
  * can see the route from `pages/*Page.tsx`.
  */
-export function StockSummary({ summary, signals, positions, loading, pending }: StockSummaryProps) {
+export function StockSummary({ summary, signals, loading, pending }: StockSummaryProps) {
   const { t } = useI18n()
   const summaryValue = (value: string) => (summary.degraded ? t('common.na') : value)
 
@@ -102,58 +100,6 @@ export function StockSummary({ summary, signals, positions, loading, pending }: 
               )}
             </tbody>
           </table>
-        </div>
-      </div>
-
-      <div className="card">
-        <h3>{t('stock.summary.positionsTitle')}</h3>
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>{t('stock.summary.colSymbol')}</th>
-                <th>{t('stock.summary.colName')}</th>
-                <th>{t('stock.summary.colEntryDate')}</th>
-                <th>{t('stock.summary.colEntryPrice')}</th>
-                <th>{t('stock.summary.colWeight')}</th>
-                <th>{t('stock.summary.colLivePrice')}</th>
-                <th>{t('stock.summary.colLiveReturn')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading && positions.length === 0 && (
-                <tr>
-                  <td colSpan={7}>
-                    <TableSkeleton columns={7} rows={2} />
-                  </td>
-                </tr>
-              )}
-              {positions.map((row) => {
-                const liveMark = readPath(row.metadata, ['live_mark'])
-                return (
-                  <tr key={row.id}>
-                    <td>
-                      <Link to={`/stock/detail/${row.asset_symbol}`}>{row.asset_symbol}</Link>
-                    </td>
-                    <td>{row.asset_name}</td>
-                    <td>{row.entry_date}</td>
-                    <td>{fmtNumber(row.entry_price, 3)}</td>
-                    <td>{fmtNumber(row.weight ? row.weight * 100 : null, 1)}%</td>
-                    <td>{fmtNumber(readPath(liveMark, ['price']), 4)}</td>
-                    <td>{fmtNumber(readPath(liveMark, ['unrealized_return_pct']), 4)}</td>
-                  </tr>
-                )
-              })}
-              {positions.length === 0 && !loading && (
-                <tr>
-                  <td colSpan={7}>{t('stock.summary.positionsEmpty')}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="runner-actions">
-          <Link className="chip" to="/stock/models">{t('stock.summary.ledgerLink')}</Link>
         </div>
       </div>
     </>

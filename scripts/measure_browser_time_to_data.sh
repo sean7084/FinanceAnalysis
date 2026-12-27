@@ -217,7 +217,7 @@ if [[ -z "$ETF_CODE" ]]; then
 	exit 1
 fi
 
-ROUTES=("/dashboard" "/stock/dashboard" "/stock/screener" "/stock/indicator-board" "/stock/models" "/stock/backtest" "/stock/detail/$STOCK_SYMBOL" "/macro" "/macro/growth" "/macro/inflation" "/macro/rates" "/macro/fx" "/macro/regime" "/etf/dashboard" "/etf/detail/$ETF_CODE" "/etf/models" "/etf/universe" "/etf/backtest" "/backfill" "/processes" "/alerts" "/settings" "/data-limits")
+ROUTES=("/dashboard" "/stock/dashboard" "/stock/screener" "/stock/indicator-board" "/stock/models" "/stock/ledger" "/stock/backtest" "/stock/detail/$STOCK_SYMBOL" "/macro" "/macro/growth" "/macro/inflation" "/macro/rates" "/macro/fx" "/macro/regime" "/etf/dashboard" "/etf/detail/$ETF_CODE" "/etf/models" "/etf/ledger" "/etf/universe" "/etf/backtest" "/backfill" "/processes" "/alerts" "/settings" "/data-limits")
 RAW="$OUT_DIR/raw.jsonl"
 : >"$RAW"
 ITERATIONS="${ITERATIONS:-$([[ "$COLD" == "1" ]] && echo 1 || echo 3)}"

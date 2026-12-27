@@ -11,6 +11,7 @@ const StockScreenerPage = lazy(() => import('./pages/StockScreenerPage').then((m
 const IndicatorBoardPage = lazy(() => import('./pages/IndicatorBoardPage').then((m) => ({ default: m.IndicatorBoardPage })))
 const StockDetailPage = lazy(() => import('./pages/StockDetailPage').then((m) => ({ default: m.StockDetailPage })))
 const StockModelsPage = lazy(() => import('./pages/StockModelsPage').then((m) => ({ default: m.StockModelsPage })))
+const StockLedgerPage = lazy(() => import('./pages/StockLedgerPage').then((m) => ({ default: m.StockLedgerPage })))
 const BacktestWorkbenchPage = lazy(() => import('./pages/BacktestWorkbenchPage').then((m) => ({ default: m.BacktestWorkbenchPage })))
 const MacroOverviewPage = lazy(() => import('./pages/MacroOverviewPage').then((m) => ({ default: m.MacroOverviewPage })))
 const MacroGrowthPage = lazy(() => import('./pages/MacroGrowthPage').then((m) => ({ default: m.MacroGrowthPage })))
@@ -19,6 +20,7 @@ const MacroRatesPage = lazy(() => import('./pages/MacroRatesPage').then((m) => (
 const MacroFxPage = lazy(() => import('./pages/MacroFxPage').then((m) => ({ default: m.MacroFxPage })))
 const MacroRegimePage = lazy(() => import('./pages/MacroRegimePage').then((m) => ({ default: m.MacroRegimePage })))
 const EtfModelsPage = lazy(() => import('./pages/EtfModelsPage').then((m) => ({ default: m.EtfModelsPage })))
+const EtfLedgerPage = lazy(() => import('./pages/EtfLedgerPage').then((m) => ({ default: m.EtfLedgerPage })))
 const EtfDashboardPage = lazy(() => import('./pages/EtfDashboardPage').then((m) => ({ default: m.EtfDashboardPage })))
 const EtfDetailPage = lazy(() => import('./pages/EtfDetailPage').then((m) => ({ default: m.EtfDetailPage })))
 const EtfUniversePage = lazy(() => import('./pages/EtfUniversePage').then((m) => ({ default: m.EtfUniversePage })))
@@ -56,6 +58,7 @@ const router = createBrowserRouter([
       { path: 'stock/screener', element: withSuspense(<StockScreenerPage />) },
       { path: 'stock/indicator-board', element: withSuspense(<IndicatorBoardPage />) },
       { path: 'stock/models', element: withSuspense(<StockModelsPage />) },
+      { path: 'stock/ledger', element: withSuspense(<StockLedgerPage />) },
       { path: 'stock/backtest', element: withSuspense(<BacktestWorkbenchPage />) },
       { path: 'stock/detail/:symbol', element: withSuspense(<StockDetailPage />) },
       { path: 'macro', element: withSuspense(<MacroOverviewPage />) },
@@ -67,6 +70,7 @@ const router = createBrowserRouter([
       { path: 'etf/dashboard', element: withSuspense(<EtfDashboardPage />) },
       { path: 'etf/detail/:code', element: withSuspense(<EtfDetailPage />) },
       { path: 'etf/models', element: withSuspense(<EtfModelsPage />) },
+      { path: 'etf/ledger', element: withSuspense(<EtfLedgerPage />) },
       { path: 'etf/universe', element: withSuspense(<EtfUniversePage />) },
       { path: 'etf/backtest', element: withSuspense(<EtfBacktestWorkbenchPage />) },
       { path: 'alerts', element: withSuspense(<AlertCenterPage />) },

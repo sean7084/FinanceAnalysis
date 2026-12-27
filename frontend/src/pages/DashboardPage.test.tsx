@@ -14,7 +14,6 @@ const apiMocks = vi.hoisted(() => ({
   fetchEtfSignalFreshness: vi.fn(),
   fetchEtfOpenPositions: vi.fn(),
   fetchRecentSignals: vi.fn(),
-  fetchStockPositions: vi.fn(),
 }))
 
 vi.mock('../lib/api', async () => {
@@ -27,7 +26,6 @@ vi.mock('../lib/api', async () => {
     fetchEtfSignalFreshness: apiMocks.fetchEtfSignalFreshness,
     fetchEtfOpenPositions: apiMocks.fetchEtfOpenPositions,
     fetchRecentSignals: apiMocks.fetchRecentSignals,
-    fetchStockPositions: apiMocks.fetchStockPositions,
   }
 })
 
@@ -188,19 +186,10 @@ beforeEach(() => {
   apiMocks.fetchEtfSignalFreshness.mockResolvedValue(freshEtfFreshness)
   apiMocks.fetchEtfOpenPositions.mockResolvedValue([positionRow])
   apiMocks.fetchRecentSignals.mockResolvedValue([signalEvent])
-  apiMocks.fetchStockPositions.mockResolvedValue([
-    {
-      id: 7, signal: 3, asset: 1, asset_symbol: "600519", asset_name: "Asset One",
-      entry_date: "2026-09-01", exit_date: null, entry_price: "20.0000", exit_price: null,
-      weight: 1, shares: 5000, pnl: null, return_pct: null, status: "OPEN", exit_reason: "",
-      metadata: { live_mark: { date: "2026-09-02", price: 22, unrealized_return_pct: 0.1 } },
-      created_at: "2026-09-01T09:00:00Z",
-    },
-  ])
 })
 
 describe('DashboardPage', () => {
-  it('renders the stock model summary with today signals and an honest empty book', async () => {
+  it('renders the stock model summary with today signals', async () => {
     renderDashboard()
 
     const summary = await screen.findByText('Stock Model Summary')
@@ -211,9 +200,8 @@ describe('DashboardPage', () => {
     expect(await screen.findByText("Today's Signals")).toBeInTheDocument()
     expect(screen.getByText('600061')).toBeInTheDocument()
     expect(screen.getByText('Golden cross')).toBeInTheDocument()
-
-    // The simulated ledger open legs render in the positions card.
-    expect(screen.getByText('600519')).toBeInTheDocument()
+    // The stock ledger's open positions now live on /stock/ledger.
+    expect(screen.queryByText('Current Positions')).not.toBeInTheDocument()
   })
 
   it('renders the KPI cards as soon as the summary lands, without waiting for signals', async () => {

@@ -32,6 +32,8 @@ Conventions that must not drift:
 
 from __future__ import annotations
 
+import math
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Iterable
 
@@ -397,3 +399,186 @@ def summarize_performance(
         'rf': float(rf),
         'periods': int(periods),
     }
+
+
+def forward_fill_to_sessions(
+    sessions: Any,
+    source_dates: Any,
+    source_values: Any,
+) -> tuple[list[Any], list[float]]:
+    """Attach a sparse ``date -> value`` source onto a session grid, as-of.
+
+    For each session the latest source observation at or before that session is used.
+    A session before the first observation is dropped rather than invented, and a hole
+    in the source is carried forward instead of being interpolated or turned into a
+    fake 0% day. Returns ``(kept_dates, kept_values)`` in the given session order.
+    """
+    pairs: list[tuple[Any, float]] = []
+    depth = min(len(source_dates) if source_dates is not None else 0,
+                len(source_values) if source_values is not None else 0)
+    for dt, raw in zip(list(source_dates)[:depth], list(source_values)[:depth]):
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(number):
+            continue
+        pairs.append((dt, number))
+    pairs.sort(key=lambda item: item[0])
+
+    kept_dates: list[Any] = []
+    kept_values: list[float] = []
+    pointer = -1
+    for session in sorted(sessions or []):
+        while pointer + 1 < len(pairs) and pairs[pointer + 1][0] <= session:
+            pointer += 1
+        if pointer < 0:
+            continue
+        kept_dates.append(session)
+        kept_values.append(pairs[pointer][1])
+    return kept_dates, kept_values
+
+
+def _as_calendar_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def calendar_year_returns(dates: Any, values: Any) -> list[dict[str, Any]]:
+    """Chain calendar-year returns from an oldest-first daily series.
+
+    Each year's return is ``last_value(year) / baseline - 1`` where the baseline is the
+    previous year's last observation (chained even across a gap year); the first year
+    uses its own first observation. A missing or non-positive baseline yields ``None``
+    -- never a fabricated 0. Dates and values are parallel; non-finite values (and their
+    dates) drop out. Returns oldest-first rows shaped
+    ``{year, start_date, end_date, start_value, end_value, book_return}``; empty input
+    yields ``[]``.
+    """
+    if dates is None or values is None:
+        return []
+    depth = min(len(dates), len(values))
+    points: list[tuple[date, float]] = []
+    for dt, raw in zip(list(dates)[:depth], list(values)[:depth]):
+        day = _as_calendar_date(dt)
+        if day is None:
+            continue
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(number):
+            continue
+        points.append((day, number))
+    if not points:
+        return []
+    points.sort(key=lambda item: item[0])
+
+    def _row(year: int, first_day: date, last_day: date,
+             baseline: float | None, last_value: float) -> dict[str, Any]:
+        book_return = None
+        if baseline is not None and baseline > 0 and last_value > 0:
+            book_return = float(last_value / baseline - 1.0)
+        return {
+            'year': int(year),
+            'start_date': first_day.isoformat(),
+            'end_date': last_day.isoformat(),
+            'start_value': float(baseline) if baseline is not None else None,
+            'end_value': float(last_value),
+            'book_return': book_return,
+        }
+
+    rows: list[dict[str, Any]] = []
+    year = points[0][0].year
+    first_day = points[0][0]
+    last_day = points[0][0]
+    baseline: float | None = points[0][1]
+    last_value = points[0][1]
+    for day, number in points[1:]:
+        if day.year != year:
+            rows.append(_row(year, first_day, last_day, baseline, last_value))
+            baseline = last_value
+            year = day.year
+            first_day = day
+        last_day = day
+        last_value = number
+    rows.append(_row(year, first_day, last_day, baseline, last_value))
+    return rows
+
+
+def calendar_year_bounds(dates: Any) -> dict[int, tuple[date, date]]:
+    """First and last observation date per calendar year (the full-year trading bounds)."""
+    bounds: dict[int, list[date]] = {}
+    for value in dates or []:
+        day = _as_calendar_date(value)
+        if day is None:
+            continue
+        pair = bounds.setdefault(day.year, [day, day])
+        if day < pair[0]:
+            pair[0] = day
+        if day > pair[1]:
+            pair[1] = day
+    return {year: (pair[0], pair[1]) for year, pair in bounds.items()}
+
+
+def yearly_comparison_rows(
+    book_dates: Any,
+    book_values: Any,
+    benchmark_dates: Any,
+    benchmark_values: Any,
+    year_bounds: dict[int, tuple[date, date]] | None = None,
+    as_of: date | None = None,
+) -> list[dict[str, Any]]:
+    """Merge a book curve and its benchmark into calendar-year YoY rows.
+
+    ``benchmark_dates``/``benchmark_values`` must already sit on the book's session
+    grid (see :func:`forward_fill_to_sessions`). ``year_bounds`` maps a year to the
+    first and last trading day of that year on the benchmark's own calendar. A row
+    is flagged ``partial`` (a YTD fragment) when the book's sessions do not exactly
+    span those bounds -- shorter OR longer, since either way the two returns cover
+    unequal windows -- when the calendar year is still running as of ``as_of``
+    (``row['year'] >= as_of.year``), or when no ``year_bounds`` are supplied at all
+    (without the benchmark's own calendar a whole year cannot be proven and the flag
+    is set conservatively). Rows are oldest-first:
+    ``{year, start_date, end_date, book_return, benchmark_return, excess, partial}``.
+    """
+    book_rows = calendar_year_returns(book_dates, book_values)
+    benchmark_rows = {
+        row['year']: row for row in calendar_year_returns(benchmark_dates, benchmark_values)
+    }
+    rows: list[dict[str, Any]] = []
+    for row in book_rows:
+        benchmark_row = benchmark_rows.get(row['year'])
+        benchmark_return = benchmark_row['book_return'] if benchmark_row else None
+        book_return = row['book_return']
+        excess = None
+        if book_return is not None and benchmark_return is not None:
+            excess = float(book_return - benchmark_return)
+        rows.append({
+            'year': row['year'],
+            'start_date': row['start_date'],
+            'end_date': row['end_date'],
+            'book_return': book_return,
+            'benchmark_return': benchmark_return,
+            'excess': excess,
+        })
+    for row in rows:
+        first = date.fromisoformat(row['start_date'])
+        last = date.fromisoformat(row['end_date'])
+        bounds = (year_bounds or {}).get(row['year'])
+        if bounds is None:
+            partial = True
+        elif first != bounds[0] or last != bounds[1]:
+            partial = True
+        elif as_of is not None and row['year'] >= as_of.year:
+            partial = True
+        else:
+            partial = False
+        row['partial'] = bool(partial)
+    return rows

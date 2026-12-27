@@ -47,6 +47,12 @@ class StockPositionViewSet(viewsets.ReadOnlyModelViewSet):
             qs = qs.filter(asset__symbol=symbol.upper())
         return qs
 
+    @action(detail=False, methods=['get'])
+    def equity_curve(self, request):
+        """Read-only reconstruction of the live book's daily equity vs benchmark."""
+        from .live_equity import build_stock_live_equity
+        return Response(build_stock_live_equity())
+
 
 class StockLedgerConfigViewSet(viewsets.ViewSet):
     """The singleton ledger config. GET creates-on-read; POST replaces it.

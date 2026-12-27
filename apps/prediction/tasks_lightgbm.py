@@ -1283,6 +1283,9 @@ def _query_frame(queryset, columns):
     return frame
 
 
+MERGE_DATE_DTYPE = 'datetime64[ns]'
+
+
 def _indicator_frame_from_queryset(
     queryset,
     value_column,
@@ -1353,7 +1356,8 @@ def _indicator_frame_from_queryset(
 
     frame['date'] = (pd.to_datetime(frame['timestamp'], utc=True)
          .dt.tz_convert(SESSION_TZ)
-         .dt.tz_localize(None).dt.normalize())
+         .dt.tz_localize(None).dt.normalize()
+         .astype(MERGE_DATE_DTYPE))
     frame[value_column] = frame['value'].astype(float)
     return frame[['asset_id', 'date', value_column]].sort_values(['asset_id', 'date'])
 
@@ -1414,7 +1418,7 @@ def _prepare_macro_dataframe(end_date, missing_value_strategy=MISSING_VALUE_STRA
     if macro_df.empty:
         macro_df = pd.DataFrame({'date': [], 'pmi_manufacturing': [], 'pmi_non_manufacturing': [], 'yield_curve': []})
     else:
-        macro_df['date'] = pd.to_datetime(macro_df['date'])
+        macro_df['date'] = pd.to_datetime(macro_df['date']).astype(MERGE_DATE_DTYPE)
         macro_df['cn10y_yield'] = pd.to_numeric(macro_df['cn10y_yield'], errors='coerce')
         macro_df['cn3y_yield'] = pd.to_numeric(macro_df['cn3y_yield'], errors='coerce')
         macro_df['pmi_manufacturing'] = pd.to_numeric(macro_df['pmi_manufacturing'], errors='coerce')
@@ -1437,7 +1441,7 @@ def _prepare_macro_dataframe(end_date, missing_value_strategy=MISSING_VALUE_STRA
     if context_df.empty:
         context_df = pd.DataFrame({'date': [], 'macro_phase': []})
     else:
-        context_df['date'] = pd.to_datetime(context_df['starts_at']).dt.normalize()
+        context_df['date'] = pd.to_datetime(context_df['starts_at']).dt.normalize().astype(MERGE_DATE_DTYPE)
         context_df['macro_phase'] = context_df['macro_phase'].map(phase_map)
         if not _preserves_true_missing(missing_value_strategy):
             context_df['macro_phase'] = context_df['macro_phase'].fillna(1.0)
@@ -1581,7 +1585,7 @@ def _create_feature_matrix(
         df.attrs['feature_names'] = []
         return df
 
-    ohlcv_df['date'] = pd.to_datetime(ohlcv_df['date'])
+    ohlcv_df['date'] = pd.to_datetime(ohlcv_df['date']).astype(MERGE_DATE_DTYPE)
     ohlcv_df['close'] = ohlcv_df['close'].astype(float)
     ohlcv_df['volume'] = ohlcv_df['volume'].astype(float)
 
@@ -1614,7 +1618,7 @@ def _create_feature_matrix(
     )
     timer.tick(f'factor_score rows={len(factor_df)}')
     if not factor_df.empty:
-        factor_df['date'] = pd.to_datetime(factor_df['date'])
+        factor_df['date'] = pd.to_datetime(factor_df['date']).astype(MERGE_DATE_DTYPE)
         for column in [
             'pe_ttm_percentile_score', 'pb_percentile_score', 'roe_trend_score',
             'main_force_flow_score', 'margin_flow_score', 'composite_score',
