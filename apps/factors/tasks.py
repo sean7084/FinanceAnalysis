@@ -15,6 +15,7 @@ from apps.analytics.models import SignalEvent
 from apps.markets.benchmarking import ensure_pit_membership_coverage, point_in_time_union_asset_ids
 from apps.markets.models import Asset, OHLCV
 from apps.prediction.historical_features import latest_bbands, latest_ohlcv, latest_rsi
+from .capital_flow_io import derive_capital_flow_for_date
 from .models import FundamentalFactorSnapshot, CapitalFlowSnapshot, FactorScore
 
 
@@ -250,30 +251,24 @@ def sync_daily_capital_flow_snapshots(target_date=None, lookback_days=None):
 
 @shared_task(soft_time_limit=3000, time_limit=3300)
 def sync_capital_flow_step(previous=None, target_date=None):
-    """Post-sync chain link 5, and the only step allowed to die.
+    """Per-asset capital-flow backfill, kept for manual/back-compat use.
 
-    3000 s / 3300 s, raised from the old monolith's 1800/2100 after two canary rounds
-    measured the truth: a full-universe pass over the wrapper's 20-day lookback died at
-    exactly its soft limit both times (1800 s on 2026-12-03 23:54-00:24, 3000 s on
-    2026-12-04 00:32-01:22). The window, not the limit, was the problem: measured at
-    300 assets over a single session the backfill costs 314 s (~1.05 s per asset, two
-    TuShare calls at a 0.35 s pause plus latency), so the whole 1,886-asset universe
-    fits in ~2,000 s once the window is one session.
+    No longer the nightly chain's link 5: the post-sync chain now runs the
+    by-date head (which fetches and writes ``moneyflow`` / ``margin_detail`` for
+    the whole market in two calls), lets ``calculate_factor_scores_step`` read the
+    previous session's ``CapitalFlowSnapshot`` exactly as before, and finishes
+    with the provider-free ``derive_capital_flow_step``. This task is still
+    defined and routed so existing operator invocations keep working.
 
-    Hence the single-session window below instead of ``sync_daily_capital_flow_snapshots``
-    and its ``CAPITAL_FLOW_DAILY_SYNC_LOOKBACK_DAYS``: the nightly job is "today's rows",
-    while healing missing history is the catch-up ``capital_flow`` series' job -- its
-    class-C detector flags collapsed dates and its repair passes the full gap window.
-    Bounding with --limit-assets instead was considered and rejected: once the universe
-    is covered the uncovered-first ordering ties on ts_code, so a capped pass would
-    re-process the same slice every night for no gain. Being last is what makes the
-    budget acceptable -- the 2026-11-20 nights were lost because this leg sat second and
-    starved the three steps behind it, so a timeout here now costs today's snapshot and
-    nothing else.
+    It remains the per-asset wrapper around ``backfill_capital_flow_snapshots``:
+    two calls per asset per date, which is why the nightly chain must not use it
+    (the by-date head spends five calls per date for the whole market instead).
+    The 3000 s / 3300 s limits are retained for the manual path: a full per-asset
+    pass over one session was measured at ~1.05 s per asset, while the 20-day
+    lookback window is what two canary passes died on.
 
     ``previous`` is the predecessor's return value, arriving positionally; the merged
-    summary it returns is the chain's final result, which is the one thing an operator
-    inspecting the last link can read to see what the whole night did.
+    summary it returns was the chain's final result while this was link 5.
     """
     as_of = _resolve_target_date(target_date)
     iso = as_of.isoformat()
@@ -484,4 +479,28 @@ def calculate_factor_scores_step(previous=None, target_date=None):
     """
     summary = dict(previous) if isinstance(previous, dict) else {}
     summary['factor_scores'] = calculate_factor_scores_for_date(target_date=target_date)
+    return summary
+
+
+@shared_task(soft_time_limit=600, time_limit=660)
+def derive_capital_flow_step(previous=None, target_date=None):
+    """Post-sync chain link 5: derive the session's ``CapitalFlowSnapshot`` locally.
+
+    Provider-free: the by-date chain head already fetched and wrote the raw
+    ``AssetMoneyFlowSnapshot`` / ``AssetMarginDetailSnapshot`` rows for the date
+    (with ``derive_capital_flow=False``), so this link only runs the vectorized
+    local derivation ``derive_capital_flow_for_date``.
+
+    It stays LAST for the same reason the old per-asset link did: the link-
+    ordering test pinned that ``calculate_factor_scores_step`` reads the previous
+    session's derived rows rather than waiting on this one, and the capital-flow
+    derivation was moved off the critical path after two canary passes showed a
+    slow capital-flow leg starving indicators/signals/factors (2026-11-20,
+    2026-12-03). 600 s / 660 s covers the vectorized local upsert for one session.
+    """
+    as_of = _resolve_target_date(target_date)
+    iso = as_of.isoformat()
+    rows = derive_capital_flow_for_date(as_of)
+    summary = dict(previous) if isinstance(previous, dict) else {}
+    summary['capital_flow'] = f'Derived {rows} capital-flow row(s) for {iso}'
     return summary

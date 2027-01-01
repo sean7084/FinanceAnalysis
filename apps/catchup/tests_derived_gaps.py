@@ -216,7 +216,8 @@ class DerivedLayerCatchUpTests(EtfSeedMixin, TestCase):
         kwargs.setdefault('max_calls', 200)
         kwargs.setdefault('max_seconds', 600)
         with patch('apps.catchup.repairs.call_command', side_effect=self.record_command), \
-                patch('apps.markets.tasks.sync_daily_a_shares', return_value='synced'), \
+                patch('apps.markets.full_market_sync.backfill_dates',
+                      return_value={'failures': [], 'family_rows': {}, 'capital_flow_rows': 0}), \
                 patch('apps.etf_rotation.tasks.compute_etf_features_daily'), \
                 patch('apps.prediction.tasks.reconcile_prediction_coverage'), \
                 patch('apps.factors.tasks.calculate_factor_scores_for_date'), \
@@ -311,12 +312,13 @@ class DerivedLayerCatchUpTests(EtfSeedMixin, TestCase):
         seen = {row.series for row in rows}
         expected = {descriptor.name for descriptor in registry.SERIES
                     if descriptor.priority >= DERIVED_PRIORITY}
-        # Before the cap, capital_flow spent the whole 200-call budget, the loop
+        # Before the caps, capital_flow spent the whole 200-call budget, the loop
         # broke at fundamentals (priority 55) and none of these were visited.
         self.assertEqual(expected - seen, set())
         capital_flow = self.outcome_for(rows, 'capital_flow')
         fundamentals = self.outcome_for(rows, 'fundamentals')
-        self.assertEqual(capital_flow.estimated_calls, 40)
+        # By-date now: one missing session costs 2 calls, not a 40-call per-asset cap.
+        self.assertEqual(capital_flow.estimated_calls, 2)
         self.assertEqual(fundamentals.estimated_calls, 39)
 
     def test_capped_series_debit_the_parent_budget_exactly_once(self):
@@ -338,8 +340,9 @@ class DerivedLayerCatchUpTests(EtfSeedMixin, TestCase):
             rows = self.run_catch_up(series=['capital_flow', 'fundamentals'])
         capital_flow = self.outcome_for(rows, 'capital_flow')
         fundamentals = self.outcome_for(rows, 'fundamentals')
-        # Under their own caps, not the run budget: 40 calls then 39.
-        self.assertEqual(capital_flow.estimated_calls, 40)
+        # capital_flow is per-date now (1 missing date × 2 calls); fundamentals
+        # keeps its 40-call per-asset cap (40 // 3 = 13 assets × 3 = 39 calls).
+        self.assertEqual(capital_flow.estimated_calls, 2)
         self.assertEqual(fundamentals.estimated_calls, 39)
         spent = capital_flow.estimated_calls + fundamentals.estimated_calls
         budget = captured['budget']

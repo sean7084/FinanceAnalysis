@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2027-01-01T15:14:39Z_
+_Generated: 2027-01-01T16:25:18Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -14,7 +14,7 @@ Every command also accepts the standard Django options (`--version`, `-v/--verbo
 
 `<dynamic-date>` marks a default computed from the current day rather than a fixed constant. Every dynamic default derives from `timezone.localdate()` -- the Beijing calendar date, taken from Django's active timezone and never from the host clock -- so all commands share one reference today. The exact offset from that reference is not published, because it is a property of the command rather than of this sheet. Read the `Help` column for the intended semantics, or the command source for the precise expression.
 
-**75** project commands across **10** apps.
+**76** project commands across **10** apps.
 
 
 ## `apps.analytics`
@@ -812,6 +812,24 @@ Backfill daily asset suspension data from TuShare suspend_d.
 | `--start-date` | value | `2010-01-01` |  |  |
 | `--end-date` | value | `<dynamic-date>` |  |  |
 | `--symbols` | value | `""` |  |  |
+
+
+### `backfill_full_market_history`
+
+Backfill full-market daily cross-sections (daily, adj_factor, daily_basic, moneyflow, margin) over the exchange calendar, newest session first.
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--start-date` | value | `2010-01-01` |  |  |
+| `--end-date` | value | `<dynamic-date>` |  |  |
+| `--families` | value | `daily,adj_factor,daily_basic,moneyflow,margin` |  | Comma-separated families to sync. Default: all five. |
+| `--checkpoint-file` | value | `""` |  | JSON file recording {iso_date: {family: "ok"}}, rewritten atomically after each date. |
+| `--resume-from-checkpoint` | flag | `False` |  | Reuse --checkpoint-file and skip dates whose requested families are all ok. |
+| `--limit-dates` | value | `0` |  | Stop after this many synced dates. 0 means no cap. |
+| `--pause` | value | `0.35` |  | Seconds to sleep between synced dates. Default: FULL_MARKET_REQUEST_SLEEP_SECONDS. |
+| `--dry-run` | flag | `False` |  | List dates that would be synced; no provider calls, no writes, no checkpoint changes. |
+| `--derive-capital-flow` | flag | &mdash; |  | Force capital-flow snapshot derivation (default: on iff moneyflow and margin are requested). |
+| `--no-derive-capital-flow` | flag | &mdash; |  | Skip capital-flow snapshot derivation. |
 
 
 ### `backfill_ohlcv_history`

@@ -32,10 +32,25 @@ def pro(token: str | None = None):
     return ts.pro_api(resolved)
 
 
-def call_with_retry(fn, label: str, *, max_retries: int | None = None, sleep_seconds: float = 0.0):
-    """Call ``fn``, retrying only when TuShare reports a rate limit."""
+def call_with_retry(
+    fn,
+    label: str,
+    *,
+    max_retries: int | None = None,
+    sleep_seconds: float = 0.0,
+    retry_sleep_seconds: float | None = None,
+):
+    """Call ``fn``, retrying only when TuShare reports a rate limit.
+
+    ``sleep_seconds`` paces successful calls. When ``retry_sleep_seconds`` is
+    omitted the retry delay keeps the historical ``max(1.0, sleep_seconds)``
+    value; passing it lets a caller whose quota window is per-minute (e.g. the
+    full-market by-date sync) wait out the whole window instead of the short
+    inter-call pace.
+    """
     attempts = 0
     limit = int(max_retries if max_retries is not None else getattr(settings, 'ETF_SYNC_MAX_RETRIES', 5))
+    retry_delay = max(1.0, sleep_seconds if retry_sleep_seconds is None else retry_sleep_seconds)
     while True:
         try:
             result = fn()
@@ -46,4 +61,4 @@ def call_with_retry(fn, label: str, *, max_retries: int | None = None, sleep_sec
             attempts += 1
             if not is_throttle_error(exc) or attempts >= limit:
                 raise
-            time.sleep(max(1.0, sleep_seconds))
+            time.sleep(retry_delay)

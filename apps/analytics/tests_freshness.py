@@ -347,6 +347,37 @@ class FreshnessReportTests(FreshnessFixture):
         self.assertEqual(domain['status'], 'ok')
         self.assertEqual(domain['detail']['coverage_ratio'], 0.95)
 
+    def test_non_member_bars_do_not_move_the_prediction_coverage_denominator(self):
+        """After full-market onboarding every A-share has bars; coverage stays PIT."""
+        extra_assets = [
+            Asset.objects.create(
+                market=self.market,
+                symbol=f'688{index:03d}',
+                ts_code=f'688{index:03d}.SH',
+                name=f'Non-member {index}',
+            )
+            for index in range(1, 6)
+        ]
+        OHLCV.objects.bulk_create([
+            OHLCV(
+                asset=asset, date=D,
+                open=Decimal('20'), high=Decimal('21'), low=Decimal('19.5'),
+                close=Decimal('20.5'), adj_close=Decimal('20.5'),
+                volume=500_000, amount=Decimal('10_250_000'),
+            )
+            for asset in extra_assets
+        ])
+
+        report = self.report(_at(NEXT, 5))
+
+        for key in ('stock_predictions', 'stock_lightgbm_predictions'):
+            domain = _domain(report, key)
+            self.assertEqual(domain['status'], 'ok', key)
+            self.assertEqual(domain['detail']['universe_size'], UNIVERSE_SIZE, key)
+            self.assertEqual(domain['detail']['stored_assets'], UNIVERSE_SIZE, key)
+            self.assertEqual(domain['detail']['coverage_ratio'], 1.0, key)
+            self.assertEqual(domain['detail']['missing_assets'], 0, key)
+
     def test_an_unmapped_latest_date_is_unknown_not_fresh(self):
         # A bar written for a Saturday is not a session; pretending it is level with the
         # calendar would report green on a date no job should have produced.

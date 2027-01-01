@@ -1,5 +1,4 @@
 from datetime import date, timedelta
-from decimal import Decimal
 import time
 
 import pandas as pd
@@ -10,6 +9,14 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from apps.core.date_floor import get_historical_data_floor
+from apps.factors import capital_flow_io
+from apps.factors.capital_flow_io import (
+    MAIN_FORCE_LOOKBACK_ROWS,
+    MARGIN_DIFF_LOOKBACK_ROWS,
+    MARGIN_FIELDS,
+    MONEYFLOW_FIELDS,
+    safe_decimal,
+)
 from apps.factors.models import (
     AssetMarginDetailSnapshot,
     AssetMoneyFlowSnapshot,
@@ -18,13 +25,10 @@ from apps.factors.models import (
 from apps.markets.models import Asset, OHLCV
 
 
-MONEYFLOW_FIELDS = [
-    'buy_sm_amount', 'sell_sm_amount', 'buy_md_amount', 'sell_md_amount',
-    'buy_lg_amount', 'sell_lg_amount', 'buy_elg_amount', 'sell_elg_amount', 'net_mf_amount',
-]
-MARGIN_FIELDS = ['rzye', 'rqye', 'rzmre', 'rzche', 'rqyl', 'rqchl', 'rqmcl', 'rzrqye']
-MAIN_FORCE_LOOKBACK_ROWS = 4
-MARGIN_DIFF_LOOKBACK_ROWS = 5
+# Backward-compatible aliases: the builders/upserts moved to apps.factors.capital_flow_io
+# so the by-date full-market sync shares them; this command's per-asset path stays the
+# reference oracle for the equivalence gate.
+_safe_decimal = safe_decimal
 
 
 def _parse_date(value, name):
@@ -32,20 +36,6 @@ def _parse_date(value, name):
         return date.fromisoformat(str(value))
     except ValueError as exc:
         raise CommandError(f'Invalid {name}: {value}. Expected YYYY-MM-DD.') from exc
-
-
-def _safe_decimal(value):
-    if value in (None, '', 'nan'):
-        return None
-    try:
-        if pd.isna(value):
-            return None
-    except Exception:
-        pass
-    try:
-        return Decimal(str(value))
-    except Exception:
-        return None
 
 
 def _iter_date_windows(start_date, end_date, window_days=365 * 5):
@@ -174,39 +164,12 @@ class Command(BaseCommand):
         }
 
     def _load_existing_raw_lookback(self, model, asset, trade_start, lookback_rows, fields):
-        columns = ['date', *fields]
-        if lookback_rows <= 0:
-            return pd.DataFrame(columns=columns)
-
-        rows = list(
-            model.objects.filter(asset=asset, date__lt=trade_start)
-            .order_by('-date')
-            .values('date', *fields)[:lookback_rows]
+        return capital_flow_io.load_existing_raw_lookback(
+            model, asset, trade_start, lookback_rows, fields,
         )
-        if not rows:
-            return pd.DataFrame(columns=columns)
-
-        history_df = pd.DataFrame(rows)
-        history_df['date'] = pd.to_datetime(history_df['date'])
-        history_df = history_df.sort_values('date').copy()
-        return history_df[columns]
 
     def _merge_history_with_current(self, history_df, current_df, fields):
-        columns = ['date', *fields]
-        frames = []
-        if history_df is not None and not history_df.empty:
-            frames.append(history_df[columns])
-        if current_df is not None and not current_df.empty:
-            frames.append(current_df[columns])
-
-        if not frames:
-            return pd.DataFrame(columns=columns)
-
-        merged = pd.concat(frames, ignore_index=True)
-        merged['date'] = pd.to_datetime(merged['date'])
-        merged = merged.sort_values('date')
-        merged = merged.drop_duplicates(subset=['date'], keep='last').copy()
-        return merged[columns]
+        return capital_flow_io.merge_history_with_current(history_df, current_df, fields)
 
     def _fetch_moneyflow(self, pro, ts_code, start_date, end_date):
         frames = []
@@ -264,133 +227,13 @@ class Command(BaseCommand):
         return margin_df[['date', *MARGIN_FIELDS]]
 
     def _upsert_moneyflow_rows(self, asset, moneyflow_df):
-        rows = []
-        for row in moneyflow_df.itertuples(index=False):
-            rows.append(
-                AssetMoneyFlowSnapshot(
-                    asset=asset,
-                    date=pd.Timestamp(row.date).date(),
-                    buy_sm_amount=_safe_decimal(getattr(row, 'buy_sm_amount', None)),
-                    sell_sm_amount=_safe_decimal(getattr(row, 'sell_sm_amount', None)),
-                    buy_md_amount=_safe_decimal(getattr(row, 'buy_md_amount', None)),
-                    sell_md_amount=_safe_decimal(getattr(row, 'sell_md_amount', None)),
-                    buy_lg_amount=_safe_decimal(getattr(row, 'buy_lg_amount', None)),
-                    sell_lg_amount=_safe_decimal(getattr(row, 'sell_lg_amount', None)),
-                    buy_elg_amount=_safe_decimal(getattr(row, 'buy_elg_amount', None)),
-                    sell_elg_amount=_safe_decimal(getattr(row, 'sell_elg_amount', None)),
-                    net_mf_amount=_safe_decimal(getattr(row, 'net_mf_amount', None)),
-                    metadata={'source': 'tushare_moneyflow'},
-                )
-            )
-
-        if not rows:
-            return 0
-
-        AssetMoneyFlowSnapshot.objects.bulk_create(
-            rows,
-            batch_size=2000,
-            update_conflicts=True,
-            unique_fields=['asset', 'date'],
-            update_fields=[
-                'buy_sm_amount', 'sell_sm_amount', 'buy_md_amount', 'sell_md_amount',
-                'buy_lg_amount', 'sell_lg_amount', 'buy_elg_amount', 'sell_elg_amount',
-                'net_mf_amount', 'metadata',
-            ],
-        )
-        return len(rows)
+        return capital_flow_io.upsert_moneyflow_rows(asset, moneyflow_df)
 
     def _upsert_margin_rows(self, asset, margin_df):
-        rows = []
-        for row in margin_df.itertuples(index=False):
-            rows.append(
-                AssetMarginDetailSnapshot(
-                    asset=asset,
-                    date=pd.Timestamp(row.date).date(),
-                    rzye=_safe_decimal(getattr(row, 'rzye', None)),
-                    rqye=_safe_decimal(getattr(row, 'rqye', None)),
-                    rzmre=_safe_decimal(getattr(row, 'rzmre', None)),
-                    rzche=_safe_decimal(getattr(row, 'rzche', None)),
-                    rqyl=_safe_decimal(getattr(row, 'rqyl', None)),
-                    rqchl=_safe_decimal(getattr(row, 'rqchl', None)),
-                    rqmcl=_safe_decimal(getattr(row, 'rqmcl', None)),
-                    rzrqye=_safe_decimal(getattr(row, 'rzrqye', None)),
-                    metadata={'source': 'tushare_margin_detail'},
-                )
-            )
-
-        if not rows:
-            return 0
-
-        AssetMarginDetailSnapshot.objects.bulk_create(
-            rows,
-            batch_size=2000,
-            update_conflicts=True,
-            unique_fields=['asset', 'date'],
-            update_fields=['rzye', 'rqye', 'rzmre', 'rzche', 'rqyl', 'rqchl', 'rqmcl', 'rzrqye', 'metadata'],
-        )
-        return len(rows)
+        return capital_flow_io.upsert_margin_rows(asset, margin_df)
 
     def _upsert_capital_flow_rows(self, asset, trading_dates, moneyflow_df, margin_df):
-        merged = pd.DataFrame({'date': pd.to_datetime(trading_dates)}).sort_values('date')
-
-        if not moneyflow_df.empty:
-            moneyflow_derived = moneyflow_df.copy()
-            for column in ['buy_lg_amount', 'buy_elg_amount', 'sell_lg_amount', 'sell_elg_amount']:
-                moneyflow_derived[column] = pd.to_numeric(moneyflow_derived[column], errors='coerce')
-            moneyflow_derived['main_force_daily'] = (
-                moneyflow_derived['buy_lg_amount'].fillna(0) +
-                moneyflow_derived['buy_elg_amount'].fillna(0) -
-                moneyflow_derived['sell_lg_amount'].fillna(0) -
-                moneyflow_derived['sell_elg_amount'].fillna(0)
-            )
-            moneyflow_derived['main_force_net_5d'] = moneyflow_derived['main_force_daily'].rolling(window=5, min_periods=1).sum()
-            merged = merged.merge(
-                moneyflow_derived[['date', 'main_force_net_5d']],
-                on='date',
-                how='left',
-            )
-        else:
-            merged['main_force_net_5d'] = None
-
-        if not margin_df.empty:
-            margin_derived = margin_df.copy()
-            margin_derived['rzrqye'] = pd.to_numeric(margin_derived['rzrqye'], errors='coerce')
-            margin_derived['margin_balance_change_5d'] = margin_derived['rzrqye'].diff(periods=5)
-            merged = merged.merge(
-                margin_derived[['date', 'margin_balance_change_5d']],
-                on='date',
-                how='left',
-            )
-        else:
-            merged['margin_balance_change_5d'] = None
-
-        rows = []
-        for row in merged.itertuples(index=False):
-            rows.append(
-                CapitalFlowSnapshot(
-                    asset=asset,
-                    date=pd.Timestamp(row.date).date(),
-                    main_force_net_5d=_safe_decimal(getattr(row, 'main_force_net_5d', None)),
-                    margin_balance_change_5d=_safe_decimal(getattr(row, 'margin_balance_change_5d', None)),
-                    metadata={
-                        'source': 'tushare_moneyflow_margin_detail',
-                        'main_force_formula': 'rolling_sum_5d(buy_lg_amount + buy_elg_amount - sell_lg_amount - sell_elg_amount)',
-                        'margin_formula': 'diff_5d(rzrqye)',
-                    },
-                )
-            )
-
-        if not rows:
-            return 0
-
-        CapitalFlowSnapshot.objects.bulk_create(
-            rows,
-            batch_size=2000,
-            update_conflicts=True,
-            unique_fields=['asset', 'date'],
-            update_fields=['main_force_net_5d', 'margin_balance_change_5d', 'metadata'],
-        )
-        return len(rows)
+        return capital_flow_io.upsert_capital_flow_rows(asset, trading_dates, moneyflow_df, margin_df)
 
     def _call_tushare(self, fn, label):
         attempts = 0

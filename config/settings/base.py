@@ -302,6 +302,7 @@ CELERY_TASK_DEFAULT_QUEUE = "ops"
 CELERY_TASK_DEFAULT_ROUTING_KEY = "ops"
 CELERY_TASK_QUEUES = (
     Queue("ops", routing_key="ops"),
+    Queue("sync", routing_key="sync"),
     Queue("backtest", routing_key="backtest"),
     Queue("train-lightgbm", routing_key="train-lightgbm"),
     Queue("train-lstm", routing_key="train-lstm"),
@@ -317,39 +318,62 @@ CELERY_TASK_ROUTES = {
         "queue": "train-lstm",
         "routing_key": "train-lstm",
     },
+    # Provider-facing market and ETF syncs all live on `sync`, drained by the NAS
+    # fetch worker. Keeping them off `ops` stops a long full-market backfill or an
+    # exhausted provider throttle session from delaying indicators, signals and
+    # daily predictions, and keeping them off `etf-rotation` stops an hour-long
+    # backtest from delaying the bars/features path.
+    "apps.markets.tasks.sync_daily_a_shares": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_full_market_by_date": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_asset_history": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_monthly_index_memberships": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_asset_suspensions_weekly": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_official_benchmark_index_history": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
     "apps.etf_rotation.tasks.sync_etf_universe": {
-        "queue": "etf-rotation",
-        "routing_key": "etf-rotation",
+        "queue": "sync",
+        "routing_key": "sync",
     },
     "apps.etf_rotation.tasks.refresh_etf_first_trade_dates": {
-        "queue": "etf-rotation",
-        "routing_key": "etf-rotation",
+        "queue": "sync",
+        "routing_key": "sync",
     },
     "apps.etf_rotation.tasks.sync_etf_daily_by_date": {
-        "queue": "etf-rotation",
-        "routing_key": "etf-rotation",
+        "queue": "sync",
+        "routing_key": "sync",
     },
     "apps.etf_rotation.tasks.sync_etf_daily_recent": {
-        "queue": "etf-rotation",
-        "routing_key": "etf-rotation",
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.etf_rotation.tasks.sync_etf_fund_shares": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.etf_rotation.tasks.sync_etf_benchmark_index": {
+        "queue": "sync",
+        "routing_key": "sync",
     },
     "apps.etf_rotation.tasks.compute_etf_features_daily": {
         "queue": "etf-rotation",
         "routing_key": "etf-rotation",
-    },
-    # These two ETF ticks are on `ops` rather than `etf-rotation` on purpose. They are
-    # second-scale scheduled refreshes whose only job is to be current before the 17:20
-    # feature run; on the ETF queue they would sit behind a backtest that is allowed to run
-    # for an hour, and a benchmark close that arrives after the features were computed is
-    # worse than no tick at all -- the whole cross-section loses its relative-strength
-    # columns and the scorer goes blind.
-    "apps.etf_rotation.tasks.sync_etf_fund_shares": {
-        "queue": "ops",
-        "routing_key": "ops",
-    },
-    "apps.etf_rotation.tasks.sync_etf_benchmark_index": {
-        "queue": "ops",
-        "routing_key": "ops",
     },
     "apps.etf_rotation.tasks.generate_etf_rotation_signal_daily": {
         "queue": "etf-rotation",
@@ -423,6 +447,15 @@ MACRO_YIELD_BACKFILL_MAX_RETRIES = env.int('MACRO_YIELD_BACKFILL_MAX_RETRIES', d
 MACRO_YIELD_BACKFILL_RETRY_SLEEP_SECONDS = env.float('MACRO_YIELD_BACKFILL_RETRY_SLEEP_SECONDS', default=65.0)
 MACRO_YIELD_BACKFILL_CALL_SLEEP_SECONDS = env.float('MACRO_YIELD_BACKFILL_CALL_SLEEP_SECONDS', default=31.0)
 CAPITAL_FLOW_DAILY_SYNC_LOOKBACK_DAYS = env.int('CAPITAL_FLOW_DAILY_SYNC_LOOKBACK_DAYS', default=20)
+# Full-market by-date sync (apps/markets/full_market_sync.py): one trade date is five
+# TuShare calls (daily, adj_factor, daily_basic, moneyflow, margin_detail). A throttle
+# here is a per-minute quota breach, so the retry delay must outlast the whole window --
+# the markets 15 s sleep is too short. The page cap guards against silent truncation:
+# ~5,400 A-shares today against a 6,000-row cap, so a frame *at* the cap is partial.
+FULL_MARKET_REQUEST_SLEEP_SECONDS = env.float('FULL_MARKET_REQUEST_SLEEP_SECONDS', default=0.35)
+FULL_MARKET_RETRY_SLEEP_SECONDS = env.float('FULL_MARKET_RETRY_SLEEP_SECONDS', default=65.0)
+FULL_MARKET_MAX_RETRIES = env.int('FULL_MARKET_MAX_RETRIES', default=5)
+FULL_MARKET_PAGE_CAP = env.int('FULL_MARKET_PAGE_CAP', default=6000)
 
 # ETF rotation -- see apps/etf_rotation/tasks.py. Every name here is read with
 # getattr(settings, NAME, fallback), so the app stays importable without this block.

@@ -118,7 +118,7 @@ class OpenSessionRepairTests(TestCase):
         seed_periodic_task(DAILY_DISPATCHER, watermark_at(AS_OF, 0))
 
         with patch('apps.catchup.service.session_has_closed', return_value=False), \
-                patch('apps.markets.tasks.sync_daily_a_shares', return_value='synced') as sync, \
+                patch('apps.markets.full_market_sync.backfill_dates') as backfill, \
                 patch('apps.catchup.repairs.call_command') as command:
             rows = service.run_catch_up(as_of=AS_OF, series=['ohlcv'],
                                         max_calls=500, max_seconds=600)
@@ -133,7 +133,7 @@ class OpenSessionRepairTests(TestCase):
         row = next(r for r in rows if r.series == 'ohlcv')
         self.assertEqual(row.outcome, CatchUpRun.Outcome.SKIPPED)
         self.assertIn('has not closed trading', row.detail)
-        self.assertEqual(sync.call_count, 0)
+        self.assertEqual(backfill.call_count, 0)
         self.assertEqual(command.call_count, 0)
         self.assertEqual(first_count, 1)
         self.assertEqual(CatchUpRun.objects.filter(series='ohlcv').count(), 1)
@@ -154,14 +154,14 @@ class OpenSessionRepairTests(TestCase):
         seed_periodic_task(DAILY_DISPATCHER, watermark_at(AS_OF, 0))
 
         with patch('apps.catchup.service.session_has_closed', return_value=False), \
-                patch('apps.markets.tasks.sync_daily_a_shares') as sync:
+                patch('apps.markets.full_market_sync.backfill_dates') as backfill:
             rows = service.run_catch_up(as_of=AS_OF, series=['ohlcv'], dry_run=True,
                                         max_calls=500, max_seconds=600)
         row = next(r for r in rows if r.series == 'ohlcv')
         self.assertEqual(row.outcome, CatchUpRun.Outcome.SKIPPED)
         self.assertIn('dry run', row.detail)
         self.assertEqual(row.gap_end, TODAY)
-        self.assertEqual(sync.call_count, 0)
+        self.assertEqual(backfill.call_count, 0)
 
 
 @override_settings(CACHES=LOC_MEM_CACHE)

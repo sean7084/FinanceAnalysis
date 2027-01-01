@@ -42,6 +42,49 @@ BACKTEST_TASKS = {
     'apps.etf_rotation.tasks.run_etf_rotation_backtest',
 }
 
+#: Every provider-facing market/ETF sync task. They share the `sync` queue drained by
+#: the NAS fetch worker, so a throttle session or a long backfill cannot delay the
+#: derived steps and daily predictions on `ops` or the bars/features path.
+PROVIDER_SYNC_TASKS = {
+    'apps.markets.tasks.sync_daily_a_shares',
+    'apps.markets.tasks.sync_full_market_by_date',
+    'apps.markets.tasks.sync_asset_history',
+    'apps.markets.tasks.sync_monthly_index_memberships',
+    'apps.markets.tasks.sync_asset_suspensions_weekly',
+    'apps.markets.tasks.sync_official_benchmark_index_history',
+    'apps.etf_rotation.tasks.sync_etf_universe',
+    'apps.etf_rotation.tasks.refresh_etf_first_trade_dates',
+    'apps.etf_rotation.tasks.sync_etf_daily_by_date',
+    'apps.etf_rotation.tasks.sync_etf_daily_recent',
+    'apps.etf_rotation.tasks.sync_etf_fund_shares',
+    'apps.etf_rotation.tasks.sync_etf_benchmark_index',
+}
+
+#: Tasks that must NOT move to `sync`, with the queue each resolves to today.
+STAY_PUT_QUEUES = {
+    'apps.analytics.tasks.calculate_indicators_step': 'ops',
+    'apps.analytics.tasks.calculate_signals_step': 'ops',
+    'apps.factors.tasks.calculate_factor_scores_step': 'ops',
+    'apps.factors.tasks.derive_capital_flow_step': 'ops',
+    'apps.factors.tasks.sync_capital_flow_step': 'ops',
+    'apps.prediction.tasks.generate_predictions_for_date': 'ops',
+    'apps.catchup.tasks.catch_up_missed_runs': 'ops',
+    'apps.core.tasks.sweep_stale_backtest_runs': 'ops',
+    'apps.stock_ledger.tasks.generate_stock_selection_signal_daily': 'ops',
+    'apps.macro.tasks.sync_macro_data_monthly': 'ops',
+    'apps.backtest.tasks.run_backtest': 'backtest',
+    'apps.etf_rotation.tasks.run_etf_rotation_backtest': 'etf-rotation',
+    'apps.etf_rotation.tasks.compute_etf_features_daily': 'etf-rotation',
+    'apps.etf_rotation.tasks.generate_etf_rotation_signal_daily': 'etf-rotation',
+    'apps.etf_rotation.tasks.generate_etf_rotation_shadow_signal': 'etf-rotation',
+    'apps.etf_rotation.tasks.mark_etf_rotation_positions_daily': 'etf-rotation',
+    'apps.etf_rotation.tasks.report_etf_rotation_live_track': 'etf-rotation',
+    'apps.prediction.tasks_lightgbm.train_lightgbm_models': 'train-lightgbm',
+    'apps.prediction.tasks_lstm.train_lstm_models': 'train-lstm',
+    'apps.etf_rotation.tasks.train_etf_rotation_lightgbm': 'train-lightgbm',
+    'apps.etf_rotation.tasks.train_etf_rotation_lstm': 'train-lstm',
+}
+
 
 def _bare_backend(**overrides):
     """A backend built from an app with the resilience knobs explicitly unset."""
@@ -170,3 +213,49 @@ class RegistryCompletenessTests(TestCase):
                     'CELERY_REDIS_RETRY_ON_TIMEOUT', 'CELERY_REDIS_SOCKET_CONNECT_TIMEOUT',
                     'CELERY_RESULT_EXPIRES'):
             self.assertIn(key, text)
+
+
+class SyncQueueRoutingTests(TestCase):
+    """The provider-facing sync queue and the tasks that must stay off it."""
+
+    def test_sync_queue_is_declared_and_is_not_the_default(self):
+        queues = {queue.name: queue.routing_key for queue in settings.CELERY_TASK_QUEUES}
+        self.assertEqual(queues.get('sync'), 'sync')
+        self.assertEqual(settings.CELERY_TASK_DEFAULT_QUEUE, 'ops')
+
+    def test_every_provider_facing_task_routes_to_sync_and_is_registered(self):
+        project_app.loader.import_default_modules()
+        registered = set(project_app.tasks)
+        for name in sorted(PROVIDER_SYNC_TASKS):
+            with self.subTest(task=name):
+                self.assertIn(name, settings.CELERY_TASK_ROUTES)
+                self.assertEqual(
+                    settings.CELERY_TASK_ROUTES[name],
+                    {'queue': 'sync', 'routing_key': 'sync'},
+                )
+                self.assertIn(name, registered)
+
+    def test_stay_put_tasks_keep_their_queues(self):
+        project_app.loader.import_default_modules()
+        registered = set(project_app.tasks)
+        default_queue = settings.CELERY_TASK_DEFAULT_QUEUE
+        for name, expected_queue in sorted(STAY_PUT_QUEUES.items()):
+            with self.subTest(task=name):
+                route = settings.CELERY_TASK_ROUTES.get(name)
+                if expected_queue == default_queue:
+                    # Ops tasks are unrouted on purpose: ops is the default queue.
+                    self.assertTrue(route is None or route.get('queue') == 'ops', name)
+                else:
+                    self.assertEqual(route, {
+                        'queue': expected_queue, 'routing_key': expected_queue,
+                    })
+                self.assertIn(name, registered)
+
+    def test_every_routed_task_is_registered_after_the_routing_edit(self):
+        project_app.loader.import_default_modules()
+        registered = set(project_app.tasks)
+        routed = {
+            name for name in settings.CELERY_TASK_ROUTES
+            if isinstance(name, str) and name.startswith('apps.')
+        }
+        self.assertEqual(sorted(routed - registered), [])
