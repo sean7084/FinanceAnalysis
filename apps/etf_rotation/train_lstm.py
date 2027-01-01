@@ -69,15 +69,10 @@ from datetime import date, datetime, timedelta
 
 import numpy as np
 import pandas as pd
-import torch
 from celery import shared_task
 from django.conf import settings
 from django.db.models import Max, Min
 from django.utils import timezone
-from torch import nn
-from torch.nn.functional import binary_cross_entropy_with_logits, softplus
-from torch.nn.utils import clip_grad_norm_
-from torch.utils.data import DataLoader, Dataset
 
 from apps.core.date_contract import ETF_TRAINING_START, MIN_TRAIN_SESSIONS
 from apps.core.date_floor import get_historical_data_floor
@@ -210,84 +205,133 @@ def _fold_api_any():
 # Model
 # ---------------------------------------------------------------------------
 
-class ETFRotationLSTM(nn.Module):
-    """LSTM encoder over ``sequence_length`` bars -> one scalar rank score.
+_ETF_ROTATION_LSTM_CLS = None
 
-    Mirrors ``tasks_lstm.LSTMClassifier`` (L67-87) in the body; the head emits a
-    scalar rather than 3 class logits because the target is a per-date ordering.
+
+def _etf_rotation_lstm_cls():
+    """The ``ETFRotationLSTM`` ``nn.Module``, built and cached on first use.
+
+    ``torch`` is absent from the fetch-only worker image while Celery autodiscovery
+    imports this module in every worker, so the class is defined lazily inside this
+    factory. The result is cached in a module global so every caller shares one
+    class object -- ``isinstance`` checks and state_dict keys are unchanged from the
+    old module-level class.
     """
+    global _ETF_ROTATION_LSTM_CLS
+    if _ETF_ROTATION_LSTM_CLS is not None:
+        return _ETF_ROTATION_LSTM_CLS
 
-    def __init__(self, input_size, hidden_size=64, num_layers=2, dropout=0.2):
-        super().__init__()
-        self.input_size = int(input_size)
-        self.hidden_size = int(hidden_size)
-        self.num_layers = int(num_layers)
-        self.dropout = float(dropout)
-        self.lstm = nn.LSTM(
-            input_size=self.input_size,
-            hidden_size=self.hidden_size,
-            num_layers=self.num_layers,
-            # nn.LSTM ignores `dropout` below the last layer, so a single-layer stack
-            # must pass 0.0 explicitly rather than a value it will silently drop.
-            dropout=self.dropout if self.num_layers > 1 else 0.0,
-            batch_first=True,
-        )
-        self.head = nn.Sequential(
-            nn.Linear(self.hidden_size, self.hidden_size),
-            # Exact (erf) GELU, constructed with no kwargs: `F.gelu(..., approximate=...)`
-            # is absent from some torch builds and raises TypeError at the first forward,
-            # and the bare `nn.GELU()` is the spelling that exists in every build.
-            nn.GELU(),
-            nn.Dropout(self.dropout),
-            nn.Linear(self.hidden_size, 1),
-        )
+    from torch import nn
 
-    def forward(self, x):
-        encoded, _ = self.lstm(x)
-        return self.head(encoded[:, -1, :]).squeeze(-1)
+    class ETFRotationLSTM(nn.Module):
+        """LSTM encoder over ``sequence_length`` bars -> one scalar rank score.
 
+        Mirrors ``tasks_lstm.LSTMClassifier`` in the body; the head emits a
+        scalar rather than 3 class logits because the target is a per-date ordering.
+        """
 
-class _WindowDataset(Dataset):
-    """Index view over one shared ``(rows, features)`` matrix.
-
-    The panel matrix is never copied per fold: a walk-forward run over a 10-year
-    eligible pool would otherwise hold ``n_folds`` float32 cubes of
-    ``(samples, sequence_length, features)`` at once. Standardisation is applied per
-    item from the fold's train-fitted statistics, which is what makes it impossible
-    for a holdout row to be scaled by constants fit on itself.
-    """
-
-    def __init__(self, matrix, starts, ends, targets, ranks, date_ids, mean, scale, sequence_length):
-        self._matrix = matrix
-        self._starts = starts
-        self._ends = ends
-        self._targets = targets
-        self._ranks = ranks
-        self._date_ids = date_ids
-        self._mean = torch.from_numpy(np.ascontiguousarray(mean, dtype=np.float32))
-        self._scale = torch.from_numpy(np.ascontiguousarray(scale, dtype=np.float32))
-        self.sequence_length = int(sequence_length)
-
-    def __len__(self):
-        return int(len(self._starts))
-
-    def __getitem__(self, index):
-        start = int(self._starts[index])
-        end = int(self._ends[index])
-        window = torch.from_numpy(self._matrix[start:end + 1])
-        window = (window - self._mean) / self._scale
-        window = torch.nan_to_num(window, nan=0.0, posinf=0.0, neginf=0.0)
-        if window.shape[0] != self.sequence_length:
-            raise RuntimeError(
-                f'window length {window.shape[0]} != sequence_length {self.sequence_length}; '
-                'the panel window index arrays are inconsistent.'
+        def __init__(self, input_size, hidden_size=64, num_layers=2, dropout=0.2):
+            super().__init__()
+            self.input_size = int(input_size)
+            self.hidden_size = int(hidden_size)
+            self.num_layers = int(num_layers)
+            self.dropout = float(dropout)
+            self.lstm = nn.LSTM(
+                input_size=self.input_size,
+                hidden_size=self.hidden_size,
+                num_layers=self.num_layers,
+                # nn.LSTM ignores `dropout` below the last layer, so a single-layer stack
+                # must pass 0.0 explicitly rather than a value it will silently drop.
+                dropout=self.dropout if self.num_layers > 1 else 0.0,
+                batch_first=True,
             )
-        return (
-            window,
-            torch.tensor(float(self._targets[index]), dtype=torch.float32),
-            torch.tensor(float(self._ranks[index]), dtype=torch.float32),
-            torch.tensor(int(self._date_ids[index]), dtype=torch.long),
-        )
+            self.head = nn.Sequential(
+                nn.Linear(self.hidden_size, self.hidden_size),
+                # Exact (erf) GELU, constructed with no kwargs: `F.gelu(..., approximate=...)`
+                # is absent from some torch builds and raises TypeError at the first forward,
+                # and the bare `nn.GELU()` is the spelling that exists in every build.
+                nn.GELU(),
+                nn.Dropout(self.dropout),
+                nn.Linear(self.hidden_size, 1),
+            )
+
+        def forward(self, x):
+            encoded, _ = self.lstm(x)
+            return self.head(encoded[:, -1, :]).squeeze(-1)
+
+    ETFRotationLSTM.__qualname__ = 'ETFRotationLSTM'
+    ETFRotationLSTM.__module__ = __name__
+    _ETF_ROTATION_LSTM_CLS = ETFRotationLSTM
+    return _ETF_ROTATION_LSTM_CLS
+
+
+_WINDOW_DATASET_CLS = None
+
+
+def _window_dataset_cls():
+    """The ``_WindowDataset`` ``Dataset``, built and cached on first use (see above)."""
+    global _WINDOW_DATASET_CLS
+    if _WINDOW_DATASET_CLS is not None:
+        return _WINDOW_DATASET_CLS
+
+    import torch
+    from torch.utils.data import Dataset
+
+    class _WindowDataset(Dataset):
+        """Index view over one shared ``(rows, features)`` matrix.
+
+        The panel matrix is never copied per fold: a walk-forward run over a 10-year
+        eligible pool would otherwise hold ``n_folds`` float32 cubes of
+        ``(samples, sequence_length, features)`` at once. Standardisation is applied per
+        item from the fold's train-fitted statistics, which is what makes it impossible
+        for a holdout row to be scaled by constants fit on itself.
+        """
+
+        def __init__(self, matrix, starts, ends, targets, ranks, date_ids, mean, scale, sequence_length):
+            self._matrix = matrix
+            self._starts = starts
+            self._ends = ends
+            self._targets = targets
+            self._ranks = ranks
+            self._date_ids = date_ids
+            self._mean = torch.from_numpy(np.ascontiguousarray(mean, dtype=np.float32))
+            self._scale = torch.from_numpy(np.ascontiguousarray(scale, dtype=np.float32))
+            self.sequence_length = int(sequence_length)
+
+        def __len__(self):
+            return int(len(self._starts))
+
+        def __getitem__(self, index):
+            start = int(self._starts[index])
+            end = int(self._ends[index])
+            window = torch.from_numpy(self._matrix[start:end + 1])
+            window = (window - self._mean) / self._scale
+            window = torch.nan_to_num(window, nan=0.0, posinf=0.0, neginf=0.0)
+            if window.shape[0] != self.sequence_length:
+                raise RuntimeError(
+                    f'window length {window.shape[0]} != sequence_length {self.sequence_length}; '
+                    'the panel window index arrays are inconsistent.'
+                )
+            return (
+                window,
+                torch.tensor(float(self._targets[index]), dtype=torch.float32),
+                torch.tensor(float(self._ranks[index]), dtype=torch.float32),
+                torch.tensor(int(self._date_ids[index]), dtype=torch.long),
+            )
+
+    _WindowDataset.__qualname__ = '_WindowDataset'
+    _WindowDataset.__module__ = __name__
+    _WINDOW_DATASET_CLS = _WindowDataset
+    return _WINDOW_DATASET_CLS
+
+
+def __getattr__(name):
+    """Resolve the torch-backed classes lazily so importing this module never needs torch."""
+    if name == 'ETFRotationLSTM':
+        return _etf_rotation_lstm_cls()
+    if name == '_WindowDataset':
+        return _window_dataset_cls()
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 # ---------------------------------------------------------------------------
@@ -536,6 +580,9 @@ def _pairwise_ranking_loss(scores, ranks, date_ids):
     same date whose forward ranks differ, so no cross-date comparison -- and therefore
     no implicit market-timing bet -- enters the objective.
     """
+    import torch
+    from torch.nn.functional import softplus
+
     same_date = date_ids.unsqueeze(1) == date_ids.unsqueeze(0)
     higher_rank = ranks.unsqueeze(1) > ranks.unsqueeze(0)
     mask = same_date & higher_rank
@@ -548,6 +595,8 @@ def _pairwise_ranking_loss(scores, ranks, date_ids):
 
 
 def _batch_loss(model, batch, device, config):
+    from torch.nn.functional import binary_cross_entropy_with_logits
+
     windows, targets, ranks, date_ids = (tensor.to(device) for tensor in batch)
     scores = model(windows)
     if config['loss'] == LOSS_PAIRWISE:
@@ -564,6 +613,9 @@ def _forward_pass(model, loader, device, config, optimizer=None):
     the sample index array the loader was built from -- that alignment is what lets a
     holdout score be attributed back to its (ETF, date) for the rank IC.
     """
+    import torch
+    from torch.nn.utils import clip_grad_norm_
+
     training = optimizer is not None
     model.train(training)
     total_loss = 0.0
@@ -713,7 +765,7 @@ def _fold_valid_dates(fold, calendar_dates):
 
 
 def _build_fold_dataset(panel, sample_positions, mean, scale):
-    return _WindowDataset(
+    return _window_dataset_cls()(
         panel['X'],
         panel['starts'][sample_positions],
         panel['ends'][sample_positions],
@@ -875,6 +927,9 @@ def _train_fold(*, fold, panel, config, device, purge):
         # dates reach back into the block (the guard in _validate_temporal_split catches it).
         raise ETFRotationLSTMTrainingError('a training target date is not before the holdout start.')
 
+    import torch
+    from torch.utils.data import DataLoader
+
     train_loader = DataLoader(
         _build_fold_dataset(panel, train_positions, mean, scale),
         batch_size=int(config['batch_size']), shuffle=True, num_workers=0, drop_last=False,
@@ -886,7 +941,7 @@ def _train_fold(*, fold, panel, config, device, purge):
     )
 
     torch.manual_seed(int(config['seed']) + int(report['fold_index']))
-    model = ETFRotationLSTM(
+    model = _etf_rotation_lstm_cls()(
         input_size=panel['X'].shape[1], hidden_size=config['hidden_size'],
         num_layers=config['num_layers'], dropout=config['dropout'],
     ).to(device)
@@ -969,6 +1024,8 @@ def _threshold_accuracy(scores, targets):
 
 def _resolve_device(device=None):
     """CUDA when the host has it (WSL2-native venv), CPU otherwise (Docker)."""
+    import torch
+
     if device:
         return torch.device(str(device))
     return torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -1026,6 +1083,8 @@ def _save_artifact(*, model, mean, scale, panel, config, version, fold_reports, 
         'headline_metrics': headline,
     }
     artifact_path = os.path.join(model_dir, SERVING_ARTIFACT_NAME)
+    import torch
+
     torch.save(payload, artifact_path)
     with open(os.path.join(model_dir, METRICS_ARTIFACT_NAME), 'w', encoding='utf-8') as handle:
         json.dump(fold_reports, handle, indent=2, sort_keys=True, allow_nan=False, default=str)
@@ -1062,13 +1121,15 @@ def _load_artifact(version_row, device):
     if file_path is None:
         return None
 
+    import torch
+
     payload = torch.load(file_path, map_location=device)
     feature_names = list(payload.get('feature_names') or [])
     base_feature_names = list(payload.get('base_feature_names') or [])
     if not feature_names or not base_feature_names:
         return None
 
-    model = ETFRotationLSTM(
+    model = _etf_rotation_lstm_cls()(
         input_size=len(feature_names),
         hidden_size=int(payload.get('hidden_size') or 64),
         num_layers=int(payload.get('num_layers') or 2),
@@ -1433,6 +1494,8 @@ def train_walk_forward(*, model_type_label=MODEL_TYPE_LABEL, start_date=None, en
     after Phase D's gate is a legitimate later step that must not silently start exporting
     pooled holdout numbers.
     """
+    import torch
+
     hyper = resolve_lstm_hyperparameters(
         sequence_length=sequence_length, hidden_size=hidden_size, num_layers=num_layers,
         dropout=dropout, epochs=epochs, batch_size=batch_size,
@@ -1785,6 +1848,9 @@ def load_predictor_for_version(version, device=None, model_type_label=MODEL_TYPE
 def _predictor_from_parts(*, model, mean, scale, sequence_length, base_feature_names,
                           feature_names, device=None, label=''):
     """Scoring callable built from in-memory fold weights. No lookup, no writes."""
+    import torch
+    from torch.utils.data import DataLoader
+
     resolved_device = _resolve_device(device)
 
     def score(snapshots_df, *, as_of=None):
