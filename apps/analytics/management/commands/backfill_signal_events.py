@@ -19,7 +19,13 @@ from apps.analytics.technical_staleness import (
     trailing_indicator_window_is_fresh,
 )
 from apps.core.date_floor import get_historical_data_floor, session_key_timestamp
-from apps.markets.models import Asset, OHLCV
+from apps.markets.benchmarking import point_in_time_union_asset_ids_by_dates
+from apps.markets.models import Asset, ExchangeTradingCalendar, OHLCV
+
+
+#: Above this many assets, an unscoped run is almost certainly the full-market
+#: Asset table rather than the serving universe; warn loudly on stderr.
+PIT_UNION_WARN_ASSET_THRESHOLD = 4000
 
 
 DEFAULT_SIGNAL_TYPES = (
@@ -72,6 +78,40 @@ def _make_timestamp(trading_date):
     return session_key_timestamp(trading_date)
 
 
+def _pit_union_asset_ids_for_window(start_date, end_date):
+    """Asset ids in the serving PIT union on any session in ``[start_date, end_date]``.
+
+    ``point_in_time_union_asset_ids_by_dates`` maps each evaluation date to the
+    as-of union, so the window's union is the union of those per-date sets. The
+    official trading calendar supplies the sessions; when it has no rows in the
+    window the OHLCV dates stand in, so scoping still tracks real sessions.
+    """
+    trade_dates = list(
+        ExchangeTradingCalendar.objects.filter(
+            trade_date__gte=start_date,
+            trade_date__lte=end_date,
+            is_open=True,
+        )
+        .order_by('trade_date')
+        .values_list('trade_date', flat=True)
+        .distinct()
+    )
+    if not trade_dates:
+        trade_dates = sorted({
+            start_date,
+            end_date,
+            *OHLCV.objects.filter(date__gte=start_date, date__lte=end_date)
+            .values_list('date', flat=True)
+            .distinct(),
+        })
+    membership_by_date = point_in_time_union_asset_ids_by_dates(trade_dates)
+    return {
+        asset_id
+        for asset_ids in membership_by_date.values()
+        for asset_id in asset_ids
+    }
+
+
 class Command(BaseCommand):
     help = 'Backfill historical non-RS SignalEvent rows from OHLCV history.'
     CHECKPOINT_VERSION = 1
@@ -80,6 +120,11 @@ class Command(BaseCommand):
         parser.add_argument('--start-date', default=get_historical_data_floor().isoformat())
         parser.add_argument('--end-date', default=timezone.localdate().isoformat())
         parser.add_argument('--symbols', default='')
+        parser.add_argument(
+            '--pit-union',
+            action='store_true',
+            help='Restrict asset selection to the CSI 500 point-in-time union for the date window.',
+        )
         parser.add_argument('--limit-assets', type=int, default=0)
         parser.add_argument('--signal-types', default=','.join(DEFAULT_SIGNAL_TYPES))
         parser.add_argument(
@@ -102,14 +147,23 @@ class Command(BaseCommand):
         chunk_size_days = self._parse_chunk_size_days(options.get('chunk_size_days'))
 
         symbols = [token.strip() for token in str(options['symbols'] or '').split(',') if token.strip()]
+        pit_union = bool(options['pit_union'])
         assets = Asset.objects.order_by('ts_code')
         if symbols:
             assets = assets.filter(Q(symbol__in=symbols) | Q(ts_code__in=symbols))
+        if pit_union:
+            assets = assets.filter(id__in=_pit_union_asset_ids_for_window(start_date, end_date))
 
         limit_assets = int(options['limit_assets'] or 0)
         if limit_assets > 0:
             assets = assets[:limit_assets]
         assets = list(assets)
+        if not pit_union and len(assets) > PIT_UNION_WARN_ASSET_THRESHOLD:
+            self.stderr.write(self.style.WARNING(
+                f'WARNING: backfill_signal_events will process {len(assets)} assets without '
+                f'--pit-union (threshold {PIT_UNION_WARN_ASSET_THRESHOLD}). The serving universe is '
+                'the CSI 500 point-in-time union; pass --pit-union to keep the backfill scoped to it.'
+            ))
 
         self._configure_checkpoint(
             options,

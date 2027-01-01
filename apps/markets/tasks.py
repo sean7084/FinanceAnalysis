@@ -10,6 +10,7 @@ from django.utils import timezone
 import pandas as pd
 from decimal import Decimal
 from datetime import date, timedelta
+from typing import NamedTuple
 
 import tushare as ts
 
@@ -1065,6 +1066,89 @@ def _resolve_adj_basis(window_dates, carried_factors, latest_bar):
     return carried_factors.get(newest_window_date)
 
 
+class OhlcvRowsBuild(NamedTuple):
+    """What ``build_ohlcv_rows`` hands the writer: rows plus the basis decision."""
+
+    rows: list
+    basis: Decimal | None
+    prior_basis: Decimal | None
+    dropped_ohlc: int
+    dropped_nofactor: int
+
+
+def build_ohlcv_rows(*, asset, raw_df, factor_df, latest_bar, window_dates):
+    """The per-asset forward-adjustment transform: provider frames in, OHLCV rows out.
+
+    Lifted verbatim out of ``sync_asset_history`` so batch primitives reuse exactly
+    the same math. A pure function of its inputs apart from constructing unsaved
+    model instances, so the transform can be checked against a reference
+    computation without a database. The invariants carried over unchanged:
+
+    * The carry-forward is seeded from ``latest_bar.adj_factor`` -- the newest
+      stored bar -- so a repair window and the untouched suffix share one basis.
+    * ``basis is None`` means no factor covered the window; the caller must refuse
+      to write rather than guess a basis.
+
+    Returns ``(rows, basis, prior_basis, dropped_ohlc, dropped_nofactor)``;
+    ``prior_basis`` is the stored basis the rebase decision compares against.
+    """
+    adj_factors = _carry_forward_factors(
+        window_dates,
+        _adj_factor_by_date(factor_df),
+        latest_bar.adj_factor if latest_bar is not None else None,
+    )
+    basis = _resolve_adj_basis(window_dates, adj_factors, latest_bar)
+    prior_basis = latest_bar.adj_factor if latest_bar is not None else None
+    rows = []
+    dropped_incomplete_ohlc = 0
+    dropped_no_factor = 0
+    if basis is None:
+        # Guessing a basis is how the series drifted in the first place, so refuse
+        # rather than write another silently mis-scaled row.
+        return OhlcvRowsBuild(rows, None, prior_basis, dropped_incomplete_ohlc, dropped_no_factor)
+
+    for _, ohlcv_row in raw_df.iterrows():
+        open_value = _safe_decimal(ohlcv_row.get('open'))
+        high_value = _safe_decimal(ohlcv_row.get('high'))
+        low_value = _safe_decimal(ohlcv_row.get('low'))
+        close_value = _safe_decimal(ohlcv_row.get('close'))
+        amount_value = _safe_decimal(ohlcv_row.get('amount'), Decimal('0'))
+        if None in (open_value, high_value, low_value, close_value):
+            dropped_incomplete_ohlc += 1
+            continue
+
+        trade_date = _parse_tushare_date(ohlcv_row['trade_date'])
+        factor = adj_factors.get(trade_date)
+        if trade_date is None or factor is None:
+            # A session the factor feed never covered. Carrying forward only fills
+            # gaps *after* the first known factor, so a factor feed starting late
+            # drops the earliest sessions -- which would otherwise vanish silently
+            # and leave a hole indistinguishable from a suspension.
+            dropped_no_factor += 1
+            continue
+
+        scale = factor / basis
+        adjusted_close = (close_value * scale).quantize(PRICE_QUANT)
+        rows.append(
+            OHLCV(
+                asset=asset,
+                date=trade_date,
+                open=(open_value * scale).quantize(PRICE_QUANT),
+                high=(high_value * scale).quantize(PRICE_QUANT),
+                low=(low_value * scale).quantize(PRICE_QUANT),
+                close=adjusted_close,
+                volume=_safe_int(ohlcv_row.get('vol'), default=0) * VOL_HAND_TO_SHARES,
+                adj_close=adjusted_close,
+                amount=amount_value,
+                raw_close=close_value,
+                adj_factor=factor.quantize(ADJ_FACTOR_QUANT),
+            )
+        )
+    return OhlcvRowsBuild(
+        rows, basis, prior_basis, dropped_incomplete_ohlc, dropped_no_factor,
+    )
+
+
 def _rebase_pre_window_bars(asset, window_start, prior_basis, basis):
     """Move the rows this sync did not rewrite onto the new adjustment basis.
 
@@ -1095,6 +1179,28 @@ def _rebase_pre_window_bars(asset, window_start, prior_basis, basis):
             adj_close=F('adj_close') * ratio,
         ),
         'stale_legacy_rows': 0,
+    }
+
+
+def latest_bars_by_asset(asset_ids, before_date=None):
+    """Newest stored OHLCV bar for each asset, in one query per cross-section.
+
+    ``DISTINCT ON (asset_id) ... ORDER BY asset_id, date DESC`` walks the
+    ``(asset, date)`` unique index once for the whole batch, replacing the
+    per-asset ``filter(asset=...).order_by('-date').first()`` loop that issued
+    one statement per asset (~5,400 on a full-market pass). ``before_date`` is
+    exclusive: it returns the newest bar *before* that date, matching the
+    pre-window slice a repair rebase has to move.
+    """
+    normalized_ids = [asset_id for asset_id in (asset_ids or ()) if asset_id is not None]
+    if not normalized_ids:
+        return {}
+    queryset = OHLCV.objects.filter(asset_id__in=normalized_ids)
+    if before_date is not None:
+        queryset = queryset.filter(date__lt=before_date)
+    return {
+        bar.asset_id: bar
+        for bar in queryset.order_by('asset_id', '-date').distinct('asset_id')
     }
 
 
@@ -1210,58 +1316,22 @@ def sync_asset_history(
             parsed for parsed in (_parse_tushare_date(value) for value in raw_df['trade_date'])
             if parsed is not None
         })
-        adj_factors = _carry_forward_factors(
-            window_dates,
-            _adj_factor_by_date(factor_df),
-            latest.adj_factor if latest is not None else None,
+        built = build_ohlcv_rows(
+            asset=asset,
+            raw_df=raw_df,
+            factor_df=factor_df,
+            latest_bar=latest,
+            window_dates=window_dates,
         )
-        basis = _resolve_adj_basis(window_dates, adj_factors, latest)
+        rows = built.rows
+        basis = built.basis
+        prior_basis = built.prior_basis
+        dropped_incomplete_ohlc = built.dropped_ohlc
+        dropped_no_factor = built.dropped_nofactor
         if basis is None:
             # Guessing a basis is how the series drifted in the first place, so refuse
             # rather than write another silently mis-scaled row.
             return _sync_result(stock_code, 'skipped', reason='no adjustment factor')
-        prior_basis = latest.adj_factor if latest is not None else None
-
-        rows = []
-        dropped_incomplete_ohlc = 0
-        dropped_no_factor = 0
-        for _, ohlcv_row in raw_df.iterrows():
-            open_value = _safe_decimal(ohlcv_row.get('open'))
-            high_value = _safe_decimal(ohlcv_row.get('high'))
-            low_value = _safe_decimal(ohlcv_row.get('low'))
-            close_value = _safe_decimal(ohlcv_row.get('close'))
-            amount_value = _safe_decimal(ohlcv_row.get('amount'), Decimal('0'))
-            if None in (open_value, high_value, low_value, close_value):
-                dropped_incomplete_ohlc += 1
-                continue
-
-            trade_date = _parse_tushare_date(ohlcv_row['trade_date'])
-            factor = adj_factors.get(trade_date)
-            if trade_date is None or factor is None:
-                # A session the factor feed never covered. Carrying forward only fills
-                # gaps *after* the first known factor, so a factor feed starting late
-                # drops the earliest sessions -- which would otherwise vanish silently
-                # and leave a hole indistinguishable from a suspension.
-                dropped_no_factor += 1
-                continue
-
-            scale = factor / basis
-            adjusted_close = (close_value * scale).quantize(PRICE_QUANT)
-            rows.append(
-                OHLCV(
-                    asset=asset,
-                    date=trade_date,
-                    open=(open_value * scale).quantize(PRICE_QUANT),
-                    high=(high_value * scale).quantize(PRICE_QUANT),
-                    low=(low_value * scale).quantize(PRICE_QUANT),
-                    close=adjusted_close,
-                    volume=_safe_int(ohlcv_row.get('vol'), default=0) * VOL_HAND_TO_SHARES,
-                    adj_close=adjusted_close,
-                    amount=amount_value,
-                    raw_close=close_value,
-                    adj_factor=factor.quantize(ADJ_FACTOR_QUANT),
-                )
-            )
 
         before = OHLCV.objects.filter(asset=asset).count()
         OHLCV.objects.bulk_create(

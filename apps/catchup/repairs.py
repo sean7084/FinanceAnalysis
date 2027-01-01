@@ -194,12 +194,18 @@ def repair_capital_flow(ctx, gap, budget):
 
 def repair_fundamentals(ctx, gap, budget):
     """Per-asset. The command already skips assets it considers complete, so a
-    repeat run is cheap by construction rather than by our bookkeeping."""
+    repeat run is cheap by construction rather than by our bookkeeping.
+
+    ``pit_union=True`` keeps catch-up inside the serving (CSI 500 PIT) universe:
+    unscoped, the command walks every Asset row, which after full-market onboarding
+    is 6,500+ assets and burns the 900 s catch-up budget on non-serving names.
+    """
     limit = budget.affordable_assets(calls_per_asset=3)
     summary = _run('backfill_fundamental_snapshots',
                    start_date=gap.missing_dates[0].isoformat(),
                    end_date=gap.missing_dates[-1].isoformat(),
-                   limit_assets=limit)
+                   limit_assets=limit,
+                   pit_union=True)
     calls = 3 * limit
     budget.spend(calls)
     return _ok(summary or f'fundamentals refreshed for up to {limit} assets',
@@ -260,6 +266,7 @@ def replay_technical_indicators(ctx, gap, budget):
     summary = _run('backfill_technical_indicators',
                    start_date=gap.missing_dates[0].isoformat(),
                    end_date=gap.missing_dates[-1].isoformat(),
+                   pit_union=True,
                    chunk_size_days=120,
                    checkpoint_file=_checkpoint_path(ctx, 'ti'),
                    resume_from_checkpoint=True)
@@ -289,6 +296,7 @@ def replay_signal_events(ctx, gap, budget):
     summary = _run('backfill_signal_events',
                    start_date=gap.missing_dates[0].isoformat(),
                    end_date=gap.missing_dates[-1].isoformat(),
+                   pit_union=True,
                    checkpoint_file=_checkpoint_path(ctx, 'se'),
                    resume_from_checkpoint=True)
     return _ok(summary or 'signal events rebuilt', dates=gap.missing_dates)

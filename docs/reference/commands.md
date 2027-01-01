@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2026-12-27T05:41:14Z_
+_Generated: 2027-01-01T15:14:39Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -14,7 +14,7 @@ Every command also accepts the standard Django options (`--version`, `-v/--verbo
 
 `<dynamic-date>` marks a default computed from the current day rather than a fixed constant. Every dynamic default derives from `timezone.localdate()` -- the Beijing calendar date, taken from Django's active timezone and never from the host clock -- so all commands share one reference today. The exact offset from that reference is not published, because it is a property of the command rather than of this sheet. Read the `Help` column for the intended semantics, or the command source for the precise expression.
 
-**74** project commands across **10** apps.
+**75** project commands across **10** apps.
 
 
 ## `apps.analytics`
@@ -49,6 +49,7 @@ Backfill historical non-RS SignalEvent rows from OHLCV history.
 | `--start-date` | value | `2010-01-01` |  |  |
 | `--end-date` | value | `<dynamic-date>` |  |  |
 | `--symbols` | value | `""` |  |  |
+| `--pit-union` | flag | `False` |  | Restrict asset selection to the CSI 500 point-in-time union for the date window. |
 | `--limit-assets` | value | `0` |  |  |
 | `--signal-types` | value | `GOLDEN_CROSS,DEATH_CROSS,MA_BULL_ALIGN,MA_BEAR_ALIGN,BB_SQUEEZE,BB_BREAKOUT_UP,BB_BREAKOUT_DOWN,BB_RSI_OVERBOUGHT,BB_RSI_OVERSOLD,VOLUME_SPIKE,VOLUME_PRICE_DIVERGENCE,MOMENTUM_UP_5D,MOMENTUM_DOWN_5D,OVERSOLD_COMBINATION` |  |  |
 | `--chunk-size-days` | value | `365` |  | Maximum inclusive date span per delete/insert transaction. Use 0 to process the full range in one chunk. |
@@ -65,6 +66,7 @@ Backfill historical TechnicalIndicator rows from OHLCV history for non-RS indica
 | `--start-date` | value | `2010-01-01` |  |  |
 | `--end-date` | value | `<dynamic-date>` |  |  |
 | `--symbols` | value | `""` |  |  |
+| `--pit-union` | flag | `False` |  | Restrict asset selection to the CSI 500 point-in-time union for the date window. |
 | `--limit-assets` | value | `0` |  |  |
 | `--technical-indicators` | value | `ADX,BBANDS,EMA,FIB_RET,MACD,REALIZED_VOLATILITY_5D,RELATIVE_VOLUME_20D,RELATIVE_VOLUME_5D,MOM_10D,MOM_20D,MOM_5D,OBV,RETURN_10D,RETURN_3D,RETURN_5D,RSI,SMA,STOCH` |  |  |
 | `--chunk-size-days` | value | `365` |  | Maximum inclusive date span per delete/insert transaction. Use 0 to process the full range in one chunk. |
@@ -723,6 +725,7 @@ Backfill FundamentalFactorSnapshot from TuShare daily_basic and fina_indicator o
 | `--start-date` | value | `2010-01-01` |  |  |
 | `--end-date` | value | `<dynamic-date>` |  |  |
 | `--symbols` | value | `""` |  |  |
+| `--pit-union` | flag | `False` |  | Restrict asset selection to the CSI 500 point-in-time union for the date window. |
 | `--limit-assets` | value | `0` |  |  |
 | `--repair-same-announcement-roe` | flag | `False` |  | Reprocess assets whose stored roe rows point at an older report_end_date for the same fina_indicator announcement date. |
 
@@ -884,6 +887,18 @@ Onboard the CSI 500 effective universe: sync historical memberships, backfill ra
 | `--lstm-sequence-length` | value | `20` |  |  |
 | `--lstm-asset-chunk-size` | value | `60` |  |  |
 | `--lstm-max-samples-per-horizon` | value | `30000` |  |  |
+
+
+### `onboard_full_market_assets`
+
+Onboard the full SSE/SZSE A-share market into Asset from TuShare stock_basic (excludes BSE .BJ tickers and B-shares 900/200; never touches membership_tags).
+
+| Option | Takes | Default | Required | Help |
+| --- | --- | --- | --- | --- |
+| `--dry-run` | flag | `False` |  | Report created/updated/excluded counts without writing to the database. |
+| `--skip-pre-floor-delist` | flag | `False` |  | Skip assets delisted before HISTORICAL_DATA_FLOOR; they can never have in-window history. |
+| `--with-namechanges` | flag | `False` |  | After onboarding, run the full-history sync_asset_namechanges command and then reconcile_st_history. |
+| `--with-suspensions` | flag | `False` |  | Owner-gated and quota-heavy: after onboarding, run the full-history backfill_asset_suspensions command (one paginated TuShare suspend_d pull per 60-day window across every asset). Off by default. |
 
 
 ### `reconcile_st_history`

@@ -243,6 +243,56 @@ class OHLCV(models.Model):
         return f"{self.asset.ts_code} on {self.date}"
 
 
+class AssetDailyBasic(models.Model):
+    """Raw TuShare ``daily_basic`` row per asset and session.
+
+    Stores the unmodified provider values so the derived factors layer can be
+    re-materialized without re-pulling history. The Decimal columns are a superset
+    of ``FUNDAMENTAL_DAILY_BASIC_COLUMNS``: the extra turnover / volume-ratio,
+    PS and dividend-yield fields stay raw because re-fetching them later is
+    quota-bounded. ``metadata`` carries provider annotations (e.g. trade date and
+    source), mirroring the other raw snapshot models in ``apps.factors``.
+    """
+    asset = models.ForeignKey(
+        Asset,
+        on_delete=models.CASCADE,
+        related_name='daily_basic_rows',
+        verbose_name=_("Asset"),
+    )
+    date = models.DateField(_("Date"), db_index=True)
+    close = models.DecimalField(_("Close"), max_digits=12, decimal_places=4, null=True, blank=True)
+    turnover_rate = models.DecimalField(_("Turnover Rate"), max_digits=12, decimal_places=4, null=True, blank=True)
+    turnover_rate_f = models.DecimalField(_("Free Float Turnover Rate"), max_digits=12, decimal_places=4, null=True, blank=True)
+    volume_ratio = models.DecimalField(_("Volume Ratio"), max_digits=12, decimal_places=4, null=True, blank=True)
+    pe = models.DecimalField(_("PE"), max_digits=12, decimal_places=4, null=True, blank=True)
+    pe_ttm = models.DecimalField(_("PE TTM"), max_digits=12, decimal_places=4, null=True, blank=True)
+    pb = models.DecimalField(_("PB"), max_digits=12, decimal_places=4, null=True, blank=True)
+    ps = models.DecimalField(_("PS"), max_digits=12, decimal_places=4, null=True, blank=True)
+    ps_ttm = models.DecimalField(_("PS TTM"), max_digits=12, decimal_places=4, null=True, blank=True)
+    dv_ratio = models.DecimalField(_("Dividend Yield"), max_digits=12, decimal_places=4, null=True, blank=True)
+    dv_ttm = models.DecimalField(_("Dividend Yield TTM"), max_digits=12, decimal_places=4, null=True, blank=True)
+    total_share = models.DecimalField(_("Total Share"), max_digits=20, decimal_places=4, null=True, blank=True)
+    float_share = models.DecimalField(_("Float Share"), max_digits=20, decimal_places=4, null=True, blank=True)
+    free_share = models.DecimalField(_("Free Float Share"), max_digits=20, decimal_places=4, null=True, blank=True)
+    total_mv = models.DecimalField(_("Total Market Value"), max_digits=20, decimal_places=4, null=True, blank=True)
+    circ_mv = models.DecimalField(_("Circulating Market Value"), max_digits=20, decimal_places=4, null=True, blank=True)
+    metadata = models.JSONField(_("Metadata"), default=dict, blank=True)
+
+    class Meta:
+        verbose_name = _("Asset Daily Basic")
+        verbose_name_plural = _("Asset Daily Basic")
+        ordering = ['-date', 'asset_id']
+        unique_together = ('asset', 'date')
+        # unique_together already indexes (asset, date); the date-only index serves
+        # the cross-section readers that constrain date alone.
+        indexes = [
+            models.Index(fields=['date']),
+        ]
+
+    def __str__(self):
+        return f"{self.asset.ts_code} daily basic on {self.date}"
+
+
 class AssetNameChange(models.Model):
     """Raw TuShare namechange record — a CHANGE, not a state (B2 / STK-12).
 
