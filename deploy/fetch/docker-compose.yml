@@ -6,6 +6,11 @@
 # There are NO published ports: every connection here is outbound (TuShare,
 # PostgreSQL, Redis), so no DOCKER-USER firewall rule is added for this stack.
 #
+# Networking: `network_mode: host` on both services (no Docker bridge). Preflight
+# 2027-01-01: bridge-source packets to 192.168.31.8:5432/6379 time out (host INPUT
+# allows only 192.168.31.0/24 + 172.19.0.0/16; same-host bridge traffic keeps its
+# bridge source IP), while a host-network probe reaches both. Nothing is published.
+#
 #   1. ship the repo tarball into ./src beside this file (HomeServer deploy script)
 #   2. create a `.env` beside this file (0600, never committed) -- the variable
 #      names are listed in README.md; env_file passes them to both containers
@@ -37,11 +42,7 @@ services:
       options:
         max-size: "50m"
         max-file: "3"
-    networks:
-      default:
-        driver_opts:
-          # Pin the bridge so any DOCKER-USER firewall rule survives compose down/up.
-          com.docker.network.bridge.name: br-fetch
+    network_mode: host
 
   finance_beat:
     image: finance_fetch:local
@@ -56,8 +57,4 @@ services:
       options:
         max-size: "50m"
         max-file: "3"
-    networks:
-      default:
-        driver_opts:
-          # Same pinned bridge as the worker; this stack owns no published port.
-          com.docker.network.bridge.name: br-fetch
+    network_mode: host
