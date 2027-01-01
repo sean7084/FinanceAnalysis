@@ -16,10 +16,14 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # per-service environment (used to give each Celery worker its own queue list);
 # an empty fourth field means no extra env.
 #
-# The backend, its Celery workers and beat are always required. The frontend is
-# not a service any more: Django serves the built SPA itself, so there is one port
-# and no proxy in front of the API. Set STACK_FRONTEND=1 to bring Vite back with
-# HMR when working on frontend/src, which needs npm.
+# The backend and its Celery workers are always required. Beat is NOT started by
+# default any more: scheduler ownership moved to the NAS fetch stack (PR4 of the
+# full-market campaign, docs/how-to/runbook-full-market-sync.md), so a local start
+# leaves the scheduler to the NAS. Set STACK_START_BEAT=1 to run a local beat as a
+# rollback. The frontend is not a service any more: Django serves the built SPA
+# itself, so there is one port and no proxy in front of the API. Set
+# STACK_FRONTEND=1 to bring Vite back with HMR when working on frontend/src, which
+# needs npm.
 #
 # Set STACK_ALL_QUEUES=0 to start only the `ops` worker and skip the backtest, train and
 # ETF workers. See docs/how-to/wsl-services.md.
@@ -36,8 +40,12 @@ SERVICES=()
 # concurrent LSTM needs its own GPU memory: 12GB VRAM is the binding constraint, not how
 # often the card is free. Overridable for a CPU-only host.
 STACK_TRAIN_CONCURRENCY="${STACK_TRAIN_CONCURRENCY:-2}"
-# Set STACK_SKIP_BEAT=1 to start everything except the scheduler (used when a beat is already
-# running elsewhere and only the rest of the stack is needed).
+# Beat is OFF by default: the NAS fetch stack owns the scheduler. Set
+# STACK_START_BEAT=1 to start a local scheduler (rollback only -- two beats
+# double-dispatch every scheduled job). STACK_SKIP_BEAT=1 keeps its old meaning
+# (explicitly no beat) and wins over STACK_START_BEAT=1, so a profile still
+# exporting the retired opt-out cannot accidentally start one.
+STACK_START_BEAT="${STACK_START_BEAT:-0}"
 STACK_SKIP_BEAT="${STACK_SKIP_BEAT:-0}"
 # Set STACK_SKIP_DB_WATCHDOG=1 to start everything except the wedge watcher.
 STACK_SKIP_DB_WATCHDOG="${STACK_SKIP_DB_WATCHDOG:-0}"
@@ -125,7 +133,8 @@ refuse_port() {
   echo "[stack] stop it first, or set STACK_RECLAIM_PORTS=1 to reclaim the port." >&2
 }
 
-# Resolve which services to start. Always: backend, the `ops` worker, and beat.
+# Resolve which services to start. Always: backend and the `ops` worker. Beat only
+# with STACK_START_BEAT=1 (default off -- the NAS owns it; STACK_SKIP_BEAT=1 wins).
 # When STACK_ALL_QUEUES=1 (the default) also start the backtest, train and ETF workers, so
 # queued backtests, LightGBM/LSTM retrains and ETF rotation jobs are consumed with no extra
 # steps. The frontend joins only for an HMR session: STACK_FRONTEND=1 and npm present.
@@ -149,7 +158,9 @@ build_services() {
       "celery-worker-etf|bash|$SCRIPT_DIR/run_celery_worker.sh|CELERY_WORKER_QUEUES=etf-rotation"
     )
   fi
-  if [[ "$STACK_SKIP_BEAT" != "1" ]]; then
+  # Beat is gated OFF by default (the NAS fetch stack runs the scheduler). An
+  # explicit STACK_SKIP_BEAT=1 still means "no beat" and overrides the rollback opt-in.
+  if [[ "$STACK_SKIP_BEAT" != "1" && "$STACK_START_BEAT" == "1" ]]; then
     SERVICES+=("celery-beat|bash|$SCRIPT_DIR/run_celery_beat.sh|")
   fi
   if [[ "$STACK_FRONTEND" == "1" ]] && frontend_available; then
@@ -164,8 +175,10 @@ frontend_wanted() {
 }
 
 # check_stack takes the resolved SERVICES list and validates it. ``mode`` is "start" or
-# "check": a live beat or a held port only blocks a real start, because --check starts
-# nothing and the scheduler is expected to be up already on a host running the stack.
+# "check": a live local beat or a held port only blocks a real start, because --check
+# starts nothing and the scheduler normally lives on the NAS (a local one is the
+# STACK_START_BEAT=1 rollback), so a live scheduler only matters when this run would
+# start a second one.
 check_stack() {
   local mode="${1:-start}"
   local service command program envspec
@@ -219,6 +232,8 @@ check_stack() {
   echo "[stack] train worker concurrency: $STACK_TRAIN_CONCURRENCY"
   if [[ "$STACK_SKIP_BEAT" == "1" ]]; then
     echo "[stack] celery-beat skipped (STACK_SKIP_BEAT=1): no new scheduled jobs will fire."
+  elif [[ "$STACK_START_BEAT" != "1" ]]; then
+    echo "[stack] celery-beat off by default (the scheduler runs on the NAS); set STACK_START_BEAT=1 to run a local scheduler as a rollback."
   else
     local existing
     existing="$(live_beat_pids | paste -sd' ' -)"
@@ -228,7 +243,7 @@ check_stack() {
       else
         echo "[stack] refusing to start celery-beat: scheduler(s) already live: pid $existing." >&2
         echo "[stack] two beats double-dispatch every scheduled job. Stop that process first," >&2
-        echo "[stack] or set STACK_SKIP_BEAT=1 to start the rest of the stack without one." >&2
+        echo "[stack] or leave STACK_START_BEAT unset (the default) to start the rest of the stack without one." >&2
         exit 1
       fi
     fi

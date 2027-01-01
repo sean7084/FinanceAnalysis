@@ -1,0 +1,63 @@
+# Fetch-only TuShare stack for HomeNAS: one sync worker + one Celery beat.
+#
+# The NAS has no GPU and runs no models; its only jobs are the provider-facing
+# `sync` queue (market/ETF TuShare syncs) and the scheduler. PostgreSQL and Redis
+# are external -- they already run on the NAS host, so this file starts neither.
+# There are NO published ports: every connection here is outbound (TuShare,
+# PostgreSQL, Redis), so no DOCKER-USER firewall rule is added for this stack.
+#
+#   1. ship the repo tarball into ./src beside this file (HomeServer deploy script)
+#   2. create a `.env` beside this file (0600, never committed) -- the variable
+#      names are listed in README.md; env_file passes them to both containers
+#   3. docker compose up -d --build
+#
+# The authoritative procedure is investment-kb
+# xuanji/runbooks/runbook-full-market-sync.md; the deploy scripts live in the
+# HomeServer repo.
+services:
+  finance_fetch_worker:
+    image: finance_fetch:local
+    build:
+      context: ./src
+      dockerfile: compose/fetch/Dockerfile
+    container_name: finance_fetch_worker
+    command: ["sh", "-c", "exec /usr/local/bin/start-celeryworker"]
+    # Pin the queue list and concurrency here as well as in .env so the worker stays
+    # deterministic even if a key is dropped from the env file; the launcher's own
+    # defaults (`sync`, 3) are the same values.
+    environment:
+      CELERY_WORKER_QUEUES: ${CELERY_WORKER_QUEUES:-sync}
+      CELERY_WORKER_CONCURRENCY: ${CELERY_WORKER_CONCURRENCY:-3}
+    env_file:
+      - .env
+    mem_limit: 2g                       # house policy: cap every container (2026-10-03)
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      default:
+        driver_opts:
+          # Pin the bridge so any DOCKER-USER firewall rule survives compose down/up.
+          com.docker.network.bridge.name: br-fetch
+
+  finance_beat:
+    image: finance_fetch:local
+    container_name: finance_beat
+    command: ["sh", "-c", "exec /usr/local/bin/start-celerybeat"]
+    env_file:
+      - .env
+    mem_limit: 512m                     # scheduler only: a fraction of the worker's cap
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      default:
+        driver_opts:
+          # Same pinned bridge as the worker; this stack owns no published port.
+          com.docker.network.bridge.name: br-fetch

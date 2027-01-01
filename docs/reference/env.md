@@ -6,7 +6,7 @@
 
 # Environment Variable Reference
 
-_Generated: 2027-01-01T16:42:00Z_
+_Generated: 2027-01-01T16:58:27Z_
 
 `.env` at the repository root is the only env file the native stack needs; `manage.py` sets `DJANGO_READ_DOT_ENV_FILE=True` when it exists. OS environment variables take precedence over `.env` values.
 
@@ -140,7 +140,7 @@ These are not Django settings. A key consumed by a launcher under `scripts/` or 
 | Key | Status |
 | --- | --- |
 | `CELERY_RESULT_BACKEND` | read by `scripts/_native_env.ps1`, `scripts/_native_env.sh` |
-| `CELERY_WORKER_QUEUES` | read by `scripts/restart_cold_stack.sh`, `scripts/run_celery_worker.ps1`, `scripts/run_celery_worker.sh`, `scripts/run_local_stack.sh`, `compose/local/django/start-celeryworker` |
+| `CELERY_WORKER_QUEUES` | read by `scripts/restart_cold_stack.sh`, `scripts/run_celery_worker.ps1`, `scripts/run_celery_worker.sh`, `scripts/run_local_stack.sh`, `compose/fetch/start-celeryworker`, `compose/local/django/start-celeryworker` |
 | `DB_WEDGE_CLIENT_WRITE_MAX_AGE_SECONDS` | read by `scripts/_stack_probe.py`, `scripts/db_wedge_watch.py` |
 | `DB_WEDGE_IDLE_IN_TXN_MAX_AGE_SECONDS` | read by `scripts/_stack_probe.py`, `scripts/db_wedge_watch.py` |
 | `DB_WEDGE_TERMINATE` | read by `scripts/db_wedge_watch.py`, `scripts/run_local_stack.sh` |

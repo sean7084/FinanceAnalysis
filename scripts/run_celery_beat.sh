@@ -7,6 +7,12 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_native_env.sh"
 CELERY_LOG_LEVEL="${CELERY_LOG_LEVEL:-info}"
 CELERY_BEAT_PID_FILE="${CELERY_BEAT_PID_FILE:-$PROJECT_ROOT/celerybeat.pid}"
 
+# Beat ownership moved to the NAS fetch stack (PR4 of the full-market campaign, see
+# docs/how-to/runbook-full-market-sync.md). This launcher is kept functional for a
+# rollback only, and says so on every start: a log showing this banner while the NAS
+# beat is up is the evidence of a double scheduler, not a mystery.
+echo "WARNING: celery beat belongs on the NAS fetch stack -- starting it here is a ROLLBACK action (two beats double-dispatch every scheduled job)." >&2
+
 # Two schedulers each dispatch every entry in CELERY_BEAT_SCHEDULE, so every
 # scheduled job runs twice. The pidfile cannot detect that: this script deletes it
 # on start, so a newer beat clears the older one's entry and both then look

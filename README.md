@@ -46,6 +46,7 @@ not the stub.** The `Authority` column says which is which.
 | Diagnose a failed sync or stuck task | [`docs/how-to/runbook-sync-failure.md`](docs/how-to/runbook-sync-failure.md) | investment-kb `xuanji/runbooks/runbook-sync-failure.md` (stub) |
 | Diagnose missing provider data | [`docs/how-to/runbook-provider-blackout.md`](docs/how-to/runbook-provider-blackout.md) | investment-kb `xuanji/runbooks/runbook-provider-blackout.md` (stub) |
 | Diagnose stale derived data | [`docs/how-to/runbook-stale-data.md`](docs/how-to/runbook-stale-data.md) | investment-kb `xuanji/runbooks/runbook-stale-data.md` (stub) |
+| Deploy the fetch-only NAS stack and run the full-market sync | [`docs/how-to/runbook-full-market-sync.md`](docs/how-to/runbook-full-market-sync.md) | investment-kb `xuanji/runbooks/runbook-full-market-sync.md` (stub) |
 | Work on the frontend | [`frontend/README.md`](frontend/README.md) | this repo |
 | Contribute | [`CONTRIBUTING.md`](CONTRIBUTING.md) | this repo |
 | See what shipped | [`CHANGELOG.md`](CHANGELOG.md) | this repo |

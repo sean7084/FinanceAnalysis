@@ -1,0 +1,23 @@
+#!/bin/sh
+
+set -o errexit
+set -o nounset
+
+# The NAS fetch stack has exactly one worker, and it consumes exactly one queue:
+# the provider-facing `sync` queue PR3 routed every market/ETF sync task to. Never
+# fall back to the local image's default list (ops,backtest,train-*,etf-rotation):
+# those stay on the WSL workers, and consuming them here would move derived work
+# onto the NAS.
+CELERY_LOG_LEVEL="${CELERY_LOG_LEVEL:-info}"
+CELERY_WORKER_QUEUES="${CELERY_WORKER_QUEUES:-sync}"
+# Concurrency is explicit because this worker is I/O-bound on TuShare pacing, not
+# CPU-bound, and the NAS has no GPU and no retrain queue. 3 is the deploy/fetch
+# .env contract (CELERY_WORKER_CONCURRENCY=3).
+CELERY_WORKER_CONCURRENCY="${CELERY_WORKER_CONCURRENCY:-3}"
+
+# exec so celery replaces the shell as PID 1 and receives SIGTERM directly,
+# allowing a warm shutdown instead of being killed after the stop grace period.
+exec celery -A config.celery worker \
+	-l "$CELERY_LOG_LEVEL" \
+	-Q "$CELERY_WORKER_QUEUES" \
+	--concurrency "$CELERY_WORKER_CONCURRENCY"

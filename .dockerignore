@@ -7,12 +7,18 @@
 Dockerfile
 docker-compose.yml
 
+# Local secrets -- env_file injects them at run time; baking them into an image
+# layer would leak credentials (and the NAS image is built from a tarball).
+.env
+
 # Python
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
-.venv/
+# `.venv*` covers `.venv/` as well as the versioned local envs (`.venv315/`,
+# `.venv312-old/`) this checkout keeps beside it.
+.venv*/
 venv/
 env/
 *.egg-info
@@ -27,3 +33,15 @@ env/
 frontend/node_modules
 frontend/dist
 frontend/coverage
+
+# Local-only deployment and generated artifacts. Neither Dockerfile's COPY
+# targets (requirements/, compose/, the Python sources, frontend/package*.json)
+# read any of these, and they are large/reproducible: deploy/ holds NAS compose
+# specs run from outside the image, tmp/ and reports/ are generated scratch and
+# report packs, models/ is the retrainable artifact cache, and *.dump files are
+# multi-GB database backups.
+deploy/
+tmp/
+reports/
+models/
+*.dump
