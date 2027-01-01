@@ -22,9 +22,9 @@ from apps.analytics.technical_staleness import ordered_trading_dates_for_exchang
 from .benchmarking import PITMembershipCoverageError, build_point_in_time_union_benchmark_rows, ensure_pit_membership_coverage, point_in_time_union_asset_ids, refresh_latest_point_in_time_union_benchmark, refresh_point_in_time_union_benchmark, required_pit_index_codes_for_date, resolve_point_in_time_union_membership
 from .models import Asset, AssetSuspension, BenchmarkIndexDaily, ExchangeTradingCalendar, IndexMembership, Market, OHLCV, PointInTimeBenchmarkDaily
 from apps.analytics.tasks import calculate_indicators_step, calculate_signals_step
-from apps.factors.tasks import calculate_factor_scores_step, sync_capital_flow_step
+from apps.factors.tasks import calculate_factor_scores_step, derive_capital_flow_step, sync_capital_flow_step
 from config.celery import app as project_app
-from .tasks import TRADING_CALENDAR_SYNC_LOOKBACK_DAYS, _build_asset_history_signatures, _post_sync_chain, refresh_pit_benchmarks_step, sync_asset_suspensions, sync_benchmark_index_history, sync_daily_a_shares, sync_exchange_trading_calendar, sync_monthly_index_memberships
+from .tasks import TRADING_CALENDAR_SYNC_LOOKBACK_DAYS, _build_asset_history_warmup_signatures, _post_sync_chain, refresh_pit_benchmarks_step, sync_asset_suspensions, sync_benchmark_index_history, sync_daily_a_shares, sync_exchange_trading_calendar, sync_full_market_by_date, sync_monthly_index_memberships
 from .test_sentinels import remove_st_sentinel
 
 
@@ -1031,14 +1031,16 @@ class IndexConstituentSyncTests(TestCase):
     @patch('apps.markets.tasks.sync_asset_suspensions')
     @patch('apps.markets.tasks.sync_exchange_trading_calendar')
     @patch('apps.markets.tasks.sync_benchmark_index_history')
+    @patch('apps.markets.tasks._post_sync_chain')
     @patch('apps.markets.tasks.chord')
     @patch('apps.markets.tasks.sync_asset_history.s')
     @patch('apps.markets.tasks.sync_index_constituent_universe')
-    def test_sync_daily_a_shares_queues_post_sync_refresh_after_asset_syncs(
+    def test_sync_daily_a_shares_queues_post_sync_refresh_after_by_date_sync(
         self,
         mock_sync_universe,
         mock_signature,
         mock_chord,
+        mock_post_sync_chain,
         mock_benchmark_sync,
         mock_calendar_sync,
         mock_suspension_sync,
@@ -1060,10 +1062,10 @@ class IndexConstituentSyncTests(TestCase):
             'overlap_count': 0,
             'current_constituent_counts': {'000905.SH': 3},
             'current_union_ts_codes': ['000001.SZ', '600001.SH', '600002.SH'],
+            'new_current_union_ts_codes': [],
         }
-        mock_signature.side_effect = ['sig-a', 'sig-b', 'sig-c']
-        mock_chord_runner = MagicMock()
-        mock_chord.return_value = mock_chord_runner
+        mock_body = MagicMock()
+        mock_post_sync_chain.return_value = mock_body
 
         Asset.objects.create(
             market=self.sse,
@@ -1080,37 +1082,40 @@ class IndexConstituentSyncTests(TestCase):
 
         result = sync_daily_a_shares(target_date='2026-04-25')
 
-        self.assertIn('Dispatched 3 tasks', result)
-        self.assertEqual(mock_signature.call_count, 3)
+        self.assertIn('Queued post-sync refresh', result)
+        self.assertIn('0 warmup repair(s)', result)
+        # The ~500-task per-asset chord is gone: standard assets are covered by the
+        # by-date chain head, so no sync_asset_history signature is built for them.
+        self.assertEqual(mock_signature.call_count, 0)
+        mock_chord.assert_not_called()
         mock_calendar_sync.assert_called_once_with(
             exchange_codes=('SSE', 'SZSE'),
             start_date=date(2026, 4, 25) - timedelta(days=TRADING_CALENDAR_SYNC_LOOKBACK_DAYS),
             end_date=date(2026, 4, 25),
         )
         mock_benchmark_sync.assert_called_once()
-        mock_suspension_sync.assert_called_once_with(start_date=date(2026, 4, 25), end_date=date(2026, 4, 25), ts_codes=['000001.SZ', '600001.SH', '600002.SH'])
-        mock_chord.assert_called_once_with(['sig-a', 'sig-b', 'sig-c'])
-        mock_chord_runner.assert_called_once()
-        # The chord body is the chain, and its first link carries the dispatcher's own
-        # current union as the narrowing for every fan-out behind it -- re-deriving it
-        # downstream would re-scan OHLCV and raise on thin membership coverage.
-        body = mock_chord_runner.call_args.args[0]
-        self.assertEqual(body.tasks[0].kwargs, {
-            'target_date': '2026-04-25',
-            'ts_codes': ['000001.SZ', '600001.SH', '600002.SH'],
-        })
+        # Whole-market suspensions: no union ts_codes filter.
+        mock_suspension_sync.assert_called_once_with(
+            start_date=date(2026, 4, 25), end_date=date(2026, 4, 25), ts_codes=None,
+        )
+        mock_post_sync_chain.assert_called_once_with(
+            date(2026, 4, 25), ['000001.SZ', '600001.SH', '600002.SH'],
+        )
+        mock_body.apply_async.assert_called_once_with()
 
     @patch('apps.markets.tasks.sync_asset_suspensions')
     @patch('apps.markets.tasks.sync_exchange_trading_calendar')
     @patch('apps.markets.tasks.sync_benchmark_index_history')
+    @patch('apps.markets.tasks._post_sync_chain')
     @patch('apps.markets.tasks.chord')
     @patch('apps.markets.tasks.sync_asset_history.s')
     @patch('apps.markets.tasks.sync_index_constituent_universe')
-    def test_sync_daily_a_shares_adds_warmup_repairs_for_new_pre_floor_union_assets(
+    def test_sync_daily_a_shares_keeps_a_warmup_only_chord_for_new_pre_floor_assets(
         self,
         mock_sync_universe,
         mock_signature,
         mock_chord,
+        mock_post_sync_chain,
         mock_benchmark_sync,
         mock_calendar_sync,
         mock_suspension_sync,
@@ -1134,7 +1139,9 @@ class IndexConstituentSyncTests(TestCase):
             'current_union_ts_codes': ['600001.SH'],
             'new_current_union_ts_codes': ['600001.SH'],
         }
-        mock_signature.side_effect = ['sig-standard', 'sig-warmup']
+        mock_signature.side_effect = ['sig-warmup']
+        mock_body = MagicMock()
+        mock_post_sync_chain.return_value = mock_body
         mock_chord_runner = MagicMock()
         mock_chord.return_value = mock_chord_runner
 
@@ -1143,27 +1150,27 @@ class IndexConstituentSyncTests(TestCase):
 
         result = sync_daily_a_shares(target_date='2026-04-25')
 
-        self.assertIn('Dispatched 2 tasks', result)
-        self.assertEqual(mock_signature.call_count, 2)
+        self.assertIn('Queued post-sync refresh', result)
+        self.assertIn('1 warmup repair(s)', result)
+        # Only the warmup repair is fanned out; standard OHLCV comes from the head.
+        self.assertEqual(mock_signature.call_count, 1)
 
-        standard_call = mock_signature.call_args_list[0]
-        self.assertEqual(standard_call.args[:4], ('600001', 'Existing Overlap Asset', 'SSE', False))
-
-        warmup_call = mock_signature.call_args_list[1]
+        warmup_call = mock_signature.call_args_list[0]
         self.assertEqual(warmup_call.args[:4], ('600001', 'Existing Overlap Asset', 'SSE', True))
         self.assertEqual(warmup_call.kwargs['repair_end_date'], '2026-04-25')
         self.assertTrue(warmup_call.kwargs['allow_pre_floor_repair'])
         self.assertLess(warmup_call.kwargs['repair_start_date'], '2026-04-25')
 
-        mock_chord.assert_called_once_with(['sig-standard', 'sig-warmup'])
-        mock_chord_runner.assert_called_once()
+        mock_chord.assert_called_once_with(['sig-warmup'])
+        mock_chord_runner.assert_called_once_with(mock_body)
+        mock_body.apply_async.assert_not_called()
 
     @patch('apps.markets.tasks.sync_asset_suspensions')
     @patch('apps.markets.tasks.sync_exchange_trading_calendar')
     @patch('apps.markets.tasks.sync_benchmark_index_history')
     @patch('apps.markets.tasks._post_sync_chain')
     @patch('apps.markets.tasks.sync_index_constituent_universe')
-    def test_sync_daily_a_shares_runs_post_sync_chain_directly_when_no_signatures(
+    def test_sync_daily_a_shares_runs_post_sync_chain_directly_when_no_warmup(
         self,
         mock_sync_universe,
         mock_post_sync_chain,
@@ -1188,47 +1195,63 @@ class IndexConstituentSyncTests(TestCase):
             'overlap_count': 0,
             'current_constituent_counts': {'000905.SH': 1},
             'current_union_ts_codes': ['600999.SH'],
+            'new_current_union_ts_codes': [],
         }
         mock_body = MagicMock()
         mock_post_sync_chain.return_value = mock_body
 
         result = sync_daily_a_shares(target_date='2026-04-25')
 
-        self.assertIn('queued post-sync refresh', result)
+        self.assertIn('Queued post-sync refresh', result)
         mock_calendar_sync.assert_called_once_with(
             exchange_codes=('SSE', 'SZSE'),
             start_date=date(2026, 4, 25) - timedelta(days=TRADING_CALENDAR_SYNC_LOOKBACK_DAYS),
             end_date=date(2026, 4, 25),
         )
         mock_benchmark_sync.assert_called_once()
-        mock_suspension_sync.assert_called_once_with(start_date=date(2026, 4, 25), end_date=date(2026, 4, 25), ts_codes=['600999.SH'])
+        mock_suspension_sync.assert_called_once_with(
+            start_date=date(2026, 4, 25), end_date=date(2026, 4, 25), ts_codes=None,
+        )
         mock_post_sync_chain.assert_called_once_with(date(2026, 4, 25), ['600999.SH'])
-        # No header at all: the chain starts itself rather than waiting on a chord.
+        # No warmup header at all: the chain starts itself at the by-date head.
         mock_body.apply_async.assert_called_once_with()
 
-    def test_post_sync_chain_runs_the_capital_flow_leg_last(self):
+    def test_post_sync_chain_head_is_the_by_date_sync_and_capital_flow_derives_last(self):
         body = _post_sync_chain(date(2026, 4, 25), ['600000.SH', '000001.SZ'])
 
         self.assertEqual(
             [link.task for link in body.tasks],
             [
+                'apps.markets.tasks.sync_full_market_by_date',
                 'apps.markets.tasks.refresh_pit_benchmarks_step',
                 'apps.analytics.tasks.calculate_indicators_step',
                 'apps.analytics.tasks.calculate_signals_step',
                 'apps.factors.tasks.calculate_factor_scores_step',
-                'apps.factors.tasks.sync_capital_flow_step',
+                'apps.factors.tasks.derive_capital_flow_step',
             ],
         )
-        # Capital flow last is the whole point of the shape: it used to sit second in
-        # the single old task and eat the entire 1800s budget, so factor scores,
-        # indicators and signals never ran on any recorded night (2026-11-20, three
-        # SoftTimeLimitExceeded tracebacks inside backfill_capital_flow_snapshots).
-        self.assertEqual(body.tasks[-1].task, 'apps.factors.tasks.sync_capital_flow_step')
-        self.assertEqual(body.tasks[0].kwargs, {
+        # The by-date head is immutable so a warmup chord's header results cannot
+        # clobber target_date; its own return dict flows to link 1 as ``previous``.
+        head = body.tasks[0]
+        self.assertTrue(head.immutable)
+        self.assertEqual(head.args, ())
+        self.assertEqual(head.kwargs, {
+            'target_date': '2026-04-25',
+            'derive_capital_flow': False,
+        })
+        # Capital flow derivation last is the whole point of the shape: the head
+        # writes the raw moneyflow/margin rows, factor scores still read the previous
+        # session's CapitalFlowSnapshot exactly as before, and the provider-free
+        # derivation runs last. It used to sit second in the single old task and eat
+        # the entire 1800s budget, so factor scores, indicators and signals never ran
+        # on any recorded night (2026-11-20, three SoftTimeLimitExceeded tracebacks
+        # inside backfill_capital_flow_snapshots).
+        self.assertEqual(body.tasks[-1].task, 'apps.factors.tasks.derive_capital_flow_step')
+        self.assertEqual(body.tasks[1].kwargs, {
             'target_date': '2026-04-25',
             'ts_codes': ['600000.SH', '000001.SZ'],
         })
-        for link in body.tasks:
+        for link in body.tasks[1:]:
             # A business positional would silently receive the predecessor's return
             # value, and an immutable signature would never receive it at all.
             self.assertEqual(link.args, (), link.task)
@@ -1244,26 +1267,37 @@ class IndexConstituentSyncTests(TestCase):
         the failing link, everything behind it is lost with it.
         """
         expected = {
+            'apps.markets.tasks.sync_full_market_by_date': (sync_full_market_by_date, 900, 1000),
             'apps.markets.tasks.refresh_pit_benchmarks_step': (refresh_pit_benchmarks_step, 600, 660),
             'apps.analytics.tasks.calculate_indicators_step': (calculate_indicators_step, 600, 660),
             'apps.analytics.tasks.calculate_signals_step': (calculate_signals_step, 600, 660),
             'apps.factors.tasks.calculate_factor_scores_step': (calculate_factor_scores_step, 600, 660),
-            # 3000/3300, not the monolith's 1800/2100: the 2026-12-03 canary measured a
-            # full-universe pass dying at exactly 1800 s. See the step's docstring.
-            'apps.factors.tasks.sync_capital_flow_step': (sync_capital_flow_step, 3000, 3300),
+            'apps.factors.tasks.derive_capital_flow_step': (derive_capital_flow_step, 600, 660),
         }
         self.assertEqual(set(expected), {link.task for link in _post_sync_chain(date(2026, 4, 25), []).tasks})
         for name, (task, soft_limit, hard_limit) in expected.items():
             self.assertEqual((task.soft_time_limit, task.time_limit), (soft_limit, hard_limit), name)
 
+    @patch('apps.factors.tasks.derive_capital_flow_for_date', return_value=7)
+    def test_derive_capital_flow_step_is_provider_free_and_merges_the_envelope(self, mock_derive):
+        envelope = derive_capital_flow_step(
+            {'target_date': '2026-04-25', 'ts_codes': ['600000.SH']},
+            target_date='2026-04-25',
+        )
+
+        mock_derive.assert_called_once_with(date(2026, 4, 25))
+        self.assertEqual(envelope['target_date'], '2026-04-25')
+        self.assertEqual(envelope['ts_codes'], ['600000.SH'])
+        self.assertEqual(envelope['capital_flow'], 'Derived 7 capital-flow row(s) for 2026-04-25')
+
     @patch('apps.factors.tasks.call_command')
     def test_capital_flow_step_refreshes_one_session_not_the_lookback_window(self, mock_call):
-        """The window, not the limit, is what made two canary passes die.
+        """The per-asset task stays defined for manual/back-compat use.
 
         Measured at 300 assets over a single session the backfill costs ~1.05 s per
         asset, so the full universe fits the 3000 s limit; over the wrapper's 20-day
-        lookback it does not. Healing missing history is the catch-up capital_flow
-        series' job, so this link must not reach for it.
+        lookback it does not. It is no longer the nightly chain link -- the chain's
+        provider-free derivation is ``derive_capital_flow_step``.
         """
         sync_capital_flow_step({'target_date': '2026-04-25'}, target_date='2026-04-25')
 
@@ -1374,6 +1408,20 @@ class PostSyncChainLinkContractTests(TestCase):
     signatures alone.
     """
 
+    #: A by-date head summary with every family ok.
+    BY_DATE_OK = {
+        'trade_date': '2026-04-25',
+        'families': {
+            'daily': {'status': 'ok', 'rows': 2},
+            'adj_factor': {'status': 'ok', 'rows': 2},
+            'daily_basic': {'status': 'ok', 'rows': 2},
+            'moneyflow': {'status': 'ok', 'rows': 2},
+            'margin': {'status': 'ok', 'rows': 2},
+        },
+        'capital_flow_rows': 0,
+        'failures': [],
+    }
+
     def setUp(self):
         self._original_eager_settings = (
             project_app.conf.task_always_eager,
@@ -1388,40 +1436,42 @@ class PostSyncChainLinkContractTests(TestCase):
         project_app.conf.task_always_eager = self._original_eager_settings[0]
         project_app.conf.task_eager_propagates = self._original_eager_settings[1]
 
-    @patch('apps.factors.tasks.call_command')
+    @patch('apps.factors.tasks.derive_capital_flow_for_date', return_value=4)
     @patch('apps.factors.tasks.calculate_factor_scores_for_date', return_value='factor-scores-ok')
     @patch('apps.analytics.tasks.calculate_signals_for_all_assets', return_value='signals-ok')
     @patch('apps.analytics.tasks.calculate_indicators_for_all_assets', return_value='indicators-ok')
     @patch('apps.markets.tasks.refresh_latest_point_in_time_union_benchmark', return_value={
         'benchmark_code': 'CSI500_PIT', 'refresh_mode': 'incremental',
     })
+    @patch('apps.markets.tasks.sync_full_market_by_date.run', return_value=BY_DATE_OK)
     def test_every_link_carries_forward_the_ts_codes_the_first_link_was_given(
         self,
+        mock_by_date,
         mock_pit_benchmark,
         mock_indicators,
         mock_signals,
         mock_factor_scores,
-        mock_capital_flow,
+        mock_derive,
     ):
         source_ts_codes = ['600000.SH', '000001.SZ']
 
         final = _post_sync_chain(date(2026, 4, 25), source_ts_codes).apply_async().get()
 
-        # A bare chain has no header, so the first link sees no predecessor.
-        self.assertEqual(final['synced_assets'], 0)
+        # The by-date head receives its business kwargs only and hands its summary
+        # dict to the first post-sync link as ``previous``: all five ok families
+        # count as synced, and the envelope is still JSON scalars.
+        mock_by_date.assert_called_once_with(target_date='2026-04-25', derive_capital_flow=False)
+        self.assertEqual(final['synced_assets'], 5)
+        self.assertEqual(final['sync_failures'], 0)
         self.assertEqual(final['ts_codes'], source_ts_codes)
         self.assertEqual(mock_indicators.call_args.kwargs['ts_codes'], source_ts_codes)
         self.assertEqual(mock_signals.call_args.kwargs['ts_codes'], source_ts_codes)
         # The date has to survive every hop, including the two that only forward it.
         for mock in (mock_pit_benchmark, mock_indicators, mock_signals, mock_factor_scores):
             self.assertEqual(mock.call_args.kwargs['target_date'], '2026-04-25')
-        # Link 5 no longer goes through the lookback wrapper: the nightly job is one
-        # session, and healing missing history belongs to the catch-up capital_flow
-        # series. The window is the thing two canary passes proved unfinishable.
-        self.assertEqual(mock_capital_flow.call_args.args[0], 'backfill_capital_flow_snapshots')
-        self.assertEqual(mock_capital_flow.call_args.kwargs['start_date'], '2026-04-25')
-        self.assertEqual(mock_capital_flow.call_args.kwargs['end_date'], '2026-04-25')
-        self.assertEqual(final['capital_flow'], 'Capital flow sync completed for 2026-04-25')
+        # Link 5 is now the provider-free derivation from the raw rows the head wrote.
+        mock_derive.assert_called_once_with(date(2026, 4, 25))
+        self.assertEqual(final['capital_flow'], 'Derived 4 capital-flow row(s) for 2026-04-25')
         self.assertEqual(
             sorted(final),
             ['capital_flow', 'factor_scores', 'indicators', 'pit_benchmarks', 'signals',
@@ -1430,46 +1480,68 @@ class PostSyncChainLinkContractTests(TestCase):
         for value in final.values():
             self.assertIsInstance(value, (str, int, list), f'not a JSON scalar: {value!r}')
 
+    @patch('apps.markets.tasks.sync_full_market_by_date.run', return_value={
+        'trade_date': '2026-04-25',
+        'families': {
+            'daily': {'status': 'ok', 'rows': 2},
+            'adj_factor': {'status': 'ok', 'rows': 2},
+            'daily_basic': {'status': 'ok', 'rows': 2},
+        },
+        'capital_flow_rows': 0,
+        'failures': [],
+    })
     @patch('apps.markets.tasks.sync_asset_history.run',
-           return_value={'ts_code': 'mock', 'status': 'ok'})
-    @patch('apps.factors.tasks.call_command')
+           return_value={'ts_code': 'warmup', 'status': 'ok'})
+    @patch('apps.factors.tasks.derive_capital_flow_for_date', return_value=2)
     @patch('apps.factors.tasks.calculate_factor_scores_for_date', return_value='factor-scores-ok')
     @patch('apps.analytics.tasks.calculate_signals_for_all_assets', return_value='signals-ok')
     @patch('apps.analytics.tasks.calculate_indicators_for_all_assets', return_value='indicators-ok')
     @patch('apps.markets.tasks.refresh_latest_point_in_time_union_benchmark', return_value={
         'benchmark_code': 'CSI500_PIT', 'refresh_mode': 'incremental',
     })
-    def test_the_chord_header_results_arrive_as_the_first_links_predecessor(
+    def test_warmup_chord_header_results_do_not_clobber_the_by_date_head(
         self,
         mock_pit_benchmark,
         mock_indicators,
         mock_signals,
         mock_factor_scores,
-        mock_capital_flow,
-        mock_asset_history,
+        mock_derive,
+        mock_warmup,
+        mock_by_date,
     ):
-        """The production path: ``chord(header)(chain)``, not a bare chain.
+        """The production path: ``chord(warmup)(chain)``, not a bare chain.
 
-        The header's results land on the chain's first link as argument 0, which is
-        what ``synced_assets`` counts. If they landed anywhere else -- or the link
-        were immutable -- the count would read 0 every night and nothing would fail.
+        The warmup header's results are prepended to the chain's first link, which is
+        why that head must be immutable: otherwise the list would land in
+        ``target_date`` and the by-date sync would run for the wrong day. What must
+        arrive as ``previous`` at link 1 is the by-date task's summary dict (3 ok
+        families here), never the warmup result list (2 items here).
         """
         market = Market.objects.create(code='SSE', name='Shanghai Stock Exchange')
         ts_codes = ['600001.SH', '600002.SH']
         for ts_code in ts_codes:
             Asset.objects.create(
-                market=market, symbol=ts_code.split('.')[0], ts_code=ts_code, name=ts_code,
+                market=market, symbol=ts_code.split('.')[0], ts_code=ts_code,
+                name=ts_code, list_date=date(2000, 1, 1),
             )
         asset_map = Asset.objects.in_bulk(ts_codes, field_name='ts_code')
-        signatures = _build_asset_history_signatures(asset_map, ts_codes)
+        signatures = _build_asset_history_warmup_signatures(
+            asset_map, ts_codes, date(2026, 4, 25),
+        )
         self.assertEqual(len(signatures), 2)
 
         final = chord(signatures)(_post_sync_chain(date(2026, 4, 25), ts_codes)).get()
 
-        self.assertEqual(mock_asset_history.call_count, 2)
-        self.assertEqual(final['synced_assets'], 2)
+        self.assertEqual(mock_warmup.call_count, 2)
+        # The chord header's list got nowhere near target_date: the head is immutable
+        # and ran with its own kwargs only.
+        mock_by_date.assert_called_once_with(target_date='2026-04-25', derive_capital_flow=False)
+        self.assertEqual(final['synced_assets'], 3)
+        self.assertEqual(final['sync_failures'], 0)
         self.assertEqual(final['ts_codes'], ts_codes)
         self.assertEqual(mock_indicators.call_args.kwargs['ts_codes'], ts_codes)
+        self.assertEqual(mock_pit_benchmark.call_args.kwargs['target_date'], '2026-04-25')
+        mock_derive.assert_called_once_with(date(2026, 4, 25))
 
 
 class PointInTimeUniverseResolutionTests(TestCase):

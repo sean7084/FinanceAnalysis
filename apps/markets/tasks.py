@@ -17,7 +17,7 @@ import tushare as ts
 from apps.analytics.indicator_warmup import technical_indicator_warmup_prefill_start_date
 from apps.analytics.tasks import calculate_indicators_step, calculate_signals_step
 from apps.core.date_floor import get_historical_data_floor
-from apps.factors.tasks import calculate_factor_scores_step, sync_capital_flow_step
+from apps.factors.tasks import calculate_factor_scores_step, derive_capital_flow_step
 from .benchmarking import ACTIVE_PIT_BENCHMARK_SPECS, refresh_latest_point_in_time_union_benchmark
 
 from .models import Asset, AssetSuspension, BenchmarkIndexDaily, ExchangeTradingCalendar, IndexMembership, OHLCV, Market
@@ -1385,12 +1385,24 @@ def sync_asset_history(
 
 
 def _record_sync_shortfall(previous):
-    """Count non-ok header results and persist them where a human can see them.
+    """Count non-ok sync results and persist them where a human can see them.
 
     ``CatchUpRun`` already carries a ``task_failure`` cause and PARTIAL/units semantics;
     it just was never reachable -- ``classify_cause`` cannot return TASK_FAILURE and the
     nightly dispatch wrote no row at all. This is that row.
+
+    Two predecessor shapes arrive here:
+
+    * a list/tuple of per-asset ``sync_asset_history`` results (the old chord header);
+    * a dict from the by-date head ``sync_full_market_by_date`` -- family failures live
+      in ``previous['failures']``, and a pre-floor/non-open precondition returns
+      ``status == 'skipped'`` with no failures (never a crash, never a row).
+
+    The same ``ohlcv_daily_dispatch`` catch-up series carries both, because both are
+    the nightly OHLCV dispatcher's shortfall ledger.
     """
+    if isinstance(previous, dict):
+        return _record_by_date_shortfall(previous)
     if not isinstance(previous, (list, tuple)):
         return 0
     # Anything that is not an explicit {'status': 'ok'} counts as not-ok: a legacy string
@@ -1422,20 +1434,83 @@ def _record_sync_shortfall(previous):
     return len(failed)
 
 
+def _record_by_date_shortfall(result):
+    """Record family failures from the by-date full-market summary, if any."""
+    if result.get('status') == 'skipped':
+        return 0  # precondition skip (pre-floor / non-open session): nothing failed
+    failures = result.get('failures') or []
+    if not failures:
+        return 0
+    from apps.catchup.models import CatchUpRun
+
+    families = result.get('families') or {}
+    failed_families = {
+        failure.get('family') for failure in failures if isinstance(failure, dict)
+    }
+    total = len(families) or len(failures)
+    units_done = sum(
+        1 for name, info in families.items()
+        if name not in failed_families
+        and isinstance(info, dict) and info.get('status') == 'ok'
+    )
+
+    def _describe_family(failure):
+        if isinstance(failure, dict):
+            return f"{failure.get('family')}={str(failure.get('error', ''))[:80]}"
+        return str(failure)[:80]
+
+    detail = ', '.join(_describe_family(failure) for failure in failures[:20])
+    trade_date = result.get('trade_date') or '?'
+    CatchUpRun.objects.create(
+        series='ohlcv_daily_dispatch',
+        triggered_by=CatchUpRun.Trigger.BEAT,
+        outcome=CatchUpRun.Outcome.PARTIAL,
+        cause=CatchUpRun.Cause.TASK_FAILURE,
+        units_done=units_done,
+        units_remaining=len(failures),
+        detail=f'{len(failures)} of {total} full-market families failed on {trade_date}: {detail}',
+        finished_at=timezone.now(),
+    )
+    logger.warning('Full-market sync %s: %d of %d families failed: %s',
+                   trade_date, len(failures), total, detail)
+    return len(failures)
+
+
+def _count_synced_assets(previous):
+    """How many sync units the predecessor reported ok (list or by-date dict)."""
+    if isinstance(previous, (list, tuple)):
+        return sum(
+            1 for item in previous
+            if isinstance(item, dict) and item.get('status') == 'ok'
+        )
+    if isinstance(previous, dict):
+        if previous.get('status') == 'skipped':
+            return 0
+        families = previous.get('families') or {}
+        return sum(
+            1 for info in families.values()
+            if isinstance(info, dict) and info.get('status') == 'ok'
+        )
+    return 0
+
+
 @shared_task(soft_time_limit=600, time_limit=660)
 def refresh_pit_benchmarks_step(previous=None, target_date=None, ts_codes=None):
     """Post-sync chain link 1: refresh every PIT benchmark series for the day.
 
     ``previous`` comes first and defaults because celery hands a chain link its
-    predecessor's return value as positional argument 0 -- on the daily dispatcher's
-    chord path that value is the header's list of ``sync_asset_history`` results, and
-    on the no-signatures path there is no predecessor at all. Every business argument
-    is a kwarg for the same reason: a business positional would silently receive that
-    list, and ``ts_codes`` would quietly become the wrong thing.
+    predecessor's return value as positional argument 0. The by-date chain head
+    (``sync_full_market_by_date``) returns its summary dict there; the legacy
+    per-asset chord path delivered a list of ``sync_asset_history`` results, and a
+    bare chain has no predecessor at all -- all three shapes are accepted. A dict
+    may be a ``status:'skipped'`` precondition result (pre-floor / non-open
+    session); that is not a failure and writes no shortfall row. Every business
+    argument is a kwarg for the same reason: a business positional would silently
+    receive that value, and ``ts_codes`` would quietly become the wrong thing.
 
     What it returns is the chain's envelope, so it holds JSON scalars only
     (``CELERY_TASK_SERIALIZER`` is json). ``ts_codes`` is the dispatcher's own current
-    union -- the exact assets whose bars the header just wrote, and the only narrowing
+    union -- the exact assets whose bars the head just wrote, and the only narrowing
     the fan-outs behind it can trust. Re-deriving it from
     ``effective_universe_tradeable_assets`` would return model objects, full-scan
     ``OHLCV.date`` and raise ``PITMembershipCoverageError`` when membership coverage is
@@ -1458,17 +1533,20 @@ def refresh_pit_benchmarks_step(previous=None, target_date=None, ts_codes=None):
     return {
         'target_date': as_of.isoformat(),
         'ts_codes': [str(ts_code) for ts_code in (ts_codes or ())],
-        'synced_assets': sum(
-            1 for item in (previous if isinstance(previous, (list, tuple)) else [])
-            if isinstance(item, dict) and item.get('status') == 'ok'
-        ),
+        'synced_assets': _count_synced_assets(previous),
         'sync_failures': _record_sync_shortfall(previous),
         'pit_benchmarks': ', '.join(refreshed_series),
     }
 
 
 def _post_sync_chain(as_of, ts_codes):
-    """The post-sync refresh as one dependency-ordered chain, one step per link.
+    """The nightly sync as one dependency-ordered chain, one step per link.
+
+    The head is the by-date full-market sync (five TuShare calls for the whole market
+    instead of ~500 per-asset chords), immutable so a warmup chord's header results
+    cannot clobber its business kwargs; its summary dict flows to the first post-sync
+    step as ``previous``. The warmup-only chord that precedes it on nights with new
+    pre-floor entrants is built by ``sync_daily_a_shares``.
 
     It used to be a single task holding five inline calls, which meant one 1800 s
     budget shared by all of them and one exception losing the rest: a slow indicator
@@ -1483,16 +1561,21 @@ def _post_sync_chain(as_of, ts_codes):
     hands the predecessor's in-process return value straight to the next link instead
     of reading it back from the result backend, so no result is stored for any link.
 
-    The order is load-bearing, and capital flow being last is the whole point: see
-    ``sync_capital_flow_step`` and ``apps/catchup/detectors.py``.
+    The order is load-bearing. ``calculate_factor_scores_step`` reads
+    ``CapitalFlowSnapshot`` (apps/factors/tasks.py, ``latest_flows``), so the head
+    passes ``derive_capital_flow=False`` and the derivation stays last as the
+    provider-free ``derive_capital_flow_step`` -- preserving the exact old ordering
+    where factor scores saw the previous session's derived rows, and keeping the
+    expensive leg off the critical path (see ``derive_capital_flow_step``).
     """
     iso_date = _resolve_target_date(as_of).isoformat()
     return chain(
+        sync_full_market_by_date.si(target_date=iso_date, derive_capital_flow=False),
         refresh_pit_benchmarks_step.s(target_date=iso_date, ts_codes=list(ts_codes)),
         calculate_indicators_step.s(target_date=iso_date),
         calculate_signals_step.s(target_date=iso_date),
         calculate_factor_scores_step.s(target_date=iso_date),
-        sync_capital_flow_step.s(target_date=iso_date),
+        derive_capital_flow_step.s(target_date=iso_date),
     )
 
 
@@ -1530,9 +1613,14 @@ def sync_recent_namechanges(today, lookback_days=60):
 
 @shared_task
 def sync_daily_a_shares(target_date=None):
-    """
-    Dispatcher task: Fetches the CSI 500 constituent list, queues unique OHLCV sync tasks,
-    and schedules a post-sync universal metric refresh after the fan-out completes.
+    """Dispatcher task: calendar/benchmark/membership syncs, then the by-date chain.
+
+    The ~500-task per-asset OHLCV chord is gone: ``sync_full_market_by_date`` is the
+    head of the post-sync chain and pulls every A-share's bars for the date in five
+    cross-section calls. Suspensions are refreshed whole-market (same single provider
+    call, no union filter). The only remaining per-asset chord is the pre-floor
+    indicator warm-up for new current-union entrants, and when that list is empty
+    the chain starts directly at the by-date task.
     """
     print("Starting CSI 500 synchronization dispatcher from TuShare...")
 
@@ -1558,31 +1646,27 @@ def sync_daily_a_shares(target_date=None):
         if summary['current_union_count'] == 0:
             return 'Dispatch failed: no CSI 500 constituents from TuShare.'
 
+        # Whole-market: sync_asset_suspensions with ts_codes=None covers every Asset,
+        # at the same one suspend_d provider call as the old union-filtered pull.
         suspension_summary = sync_asset_suspensions(
             start_date=today,
             end_date=today,
-            ts_codes=summary.get('current_union_ts_codes', []),
+            ts_codes=None,
         )
 
         namechange_summary = sync_recent_namechanges(today)
 
-        asset_map = Asset.objects.in_bulk(summary.get('current_union_ts_codes', []), field_name='ts_code')
-        signatures = _build_asset_history_signatures(
+        current_union_ts_codes = summary.get('current_union_ts_codes', [])
+        asset_map = Asset.objects.in_bulk(current_union_ts_codes, field_name='ts_code')
+        warmup_signatures = _build_asset_history_warmup_signatures(
             asset_map,
-            summary.get('current_union_ts_codes', []),
-            force_floor_backfill=False,
-        )
-        signatures.extend(
-            _build_asset_history_warmup_signatures(
-                asset_map,
-                summary.get('new_current_union_ts_codes', []),
-                today,
-            )
+            summary.get('new_current_union_ts_codes', []),
+            today,
         )
 
-        body = _post_sync_chain(today, summary.get('current_union_ts_codes', []))
-        if signatures:
-            chord(signatures)(body)
+        body = _post_sync_chain(today, current_union_ts_codes)
+        if warmup_signatures:
+            chord(warmup_signatures)(body)
         else:
             body.apply_async()
 
@@ -1606,9 +1690,11 @@ def sync_daily_a_shares(target_date=None):
             f"Refreshed namechanges: rows_stored={namechange_summary['rows_stored']} "
             f"quarantined={namechange_summary['quarantined']} divergences={namechange_summary['divergences']}"
         )
-        print(f"Dispatched {len(signatures)} unique sync tasks and queued post-sync refresh.")
+        print(
+            f"Queued {len(warmup_signatures)} warmup repair(s) before the by-date synced post-sync chain."
+        )
         return (
-            f"Dispatched {len(signatures)} tasks and queued post-sync refresh at {timezone.now()}; "
+            f"Queued post-sync refresh at {timezone.now()} with {len(warmup_signatures)} warmup repair(s); "
             f"calendar_rows={calendar_summary['rows_written']}; suspension_rows={suspension_summary['rows_written']}"
         )
 
@@ -1618,7 +1704,7 @@ def sync_daily_a_shares(target_date=None):
 
 
 @shared_task(soft_time_limit=900, time_limit=1000)
-def sync_full_market_by_date(target_date=None):
+def sync_full_market_by_date(target_date=None, derive_capital_flow=None):
     """Nightly whole-market sync for one session, by trade date (5 provider calls).
 
     The target resolves the way the dispatcher resolves its session: an explicit
@@ -1627,6 +1713,11 @@ def sync_full_market_by_date(target_date=None):
     A resolved or explicit date that is not an open session -- or is before
     ``HISTORICAL_DATA_FLOOR`` -- returns the skipped summary from
     ``sync_full_market_date`` without spending quota or building a provider client.
+
+    ``derive_capital_flow`` is forwarded to ``sync_full_market_date``; the nightly
+    chain passes ``False`` because its last link derives ``CapitalFlowSnapshot``
+    after factor scores (preserving the old ordering), while the standalone/manual
+    invocation keeps the default (derive iff moneyflow and margin are requested).
 
     Family-level failures are returned in the summary's ``failures`` list, never
     raised: the caller (the post-sync chain callback) records the shortfall from it.
@@ -1646,8 +1737,10 @@ def sync_full_market_by_date(target_date=None):
     if not is_open_session(resolved_date):
         # Precondition skip: sync_full_market_date returns the skipped summary
         # before resolving ``pro``, so no token or provider client is needed here.
-        return sync_full_market_date(resolved_date)
-    return sync_full_market_date(resolved_date, pro=tushare_pro())
+        return sync_full_market_date(resolved_date, derive_capital_flow=derive_capital_flow)
+    return sync_full_market_date(
+        resolved_date, pro=tushare_pro(), derive_capital_flow=derive_capital_flow,
+    )
 
 
 @shared_task

@@ -88,3 +88,62 @@ class PostSyncShortfallTests(TestCase):
         envelope = self._run(['Completed 600001: 3 written', 'Error for 600002: boom'])
         self.assertEqual(envelope['synced_assets'], 0)
         self.assertEqual(envelope['sync_failures'], 2)
+
+    def test_a_by_date_summary_with_failures_records_the_shortfall_row(self):
+        previous = {
+            'trade_date': '2026-04-25',
+            'families': {
+                'daily': {'status': 'ok', 'rows': 10},
+                'adj_factor': {'status': 'ok', 'rows': 10},
+                'daily_basic': {'status': 'ok', 'rows': 10},
+                'moneyflow': {'status': 'failed', 'rows': 0, 'error': 'RuntimeError: boom'},
+                'margin': {'status': 'failed', 'rows': 0, 'error': 'TimeoutError: slow'},
+            },
+            'capital_flow_rows': 0,
+            'failures': [
+                {'family': 'moneyflow', 'error': 'RuntimeError: boom'},
+                {'family': 'margin', 'error': 'TimeoutError: slow'},
+            ],
+        }
+        envelope = self._run(previous)
+
+        self.assertEqual(envelope['synced_assets'], 3)
+        self.assertEqual(envelope['sync_failures'], 2)
+        row = CatchUpRun.objects.get(series='ohlcv_daily_dispatch')
+        self.assertEqual(row.outcome, CatchUpRun.Outcome.PARTIAL)
+        self.assertEqual(row.cause, CatchUpRun.Cause.TASK_FAILURE)
+        self.assertEqual(row.units_done, 3)
+        self.assertEqual(row.units_remaining, 2)
+        self.assertIn('moneyflow=RuntimeError: boom', row.detail)
+        self.assertIn('2026-04-25', row.detail)
+
+    def test_a_by_date_summary_without_failures_writes_no_row(self):
+        envelope = self._run({
+            'trade_date': '2026-04-25',
+            'families': {
+                'daily': {'status': 'ok', 'rows': 10},
+                'adj_factor': {'status': 'ok', 'rows': 10},
+            },
+            'capital_flow_rows': 0,
+            'failures': [],
+        })
+        self.assertEqual(envelope['synced_assets'], 2)
+        self.assertEqual(envelope['sync_failures'], 0)
+        self.assertFalse(CatchUpRun.objects.exists())
+
+    def test_a_skipped_by_date_summary_is_not_a_failure(self):
+        # Pre-floor or non-open session: status skipped, every family skipped.
+        envelope = self._run({
+            'trade_date': '2026-04-25',
+            'status': 'skipped',
+            'reason': 'not an open session',
+            'families': {
+                'daily': {'status': 'skipped', 'rows': 0},
+                'adj_factor': {'status': 'skipped', 'rows': 0},
+            },
+            'capital_flow_rows': 0,
+            'failures': [],
+        })
+        self.assertEqual(envelope['synced_assets'], 0)
+        self.assertEqual(envelope['sync_failures'], 0)
+        self.assertFalse(CatchUpRun.objects.exists())
