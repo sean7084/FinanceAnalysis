@@ -4,13 +4,9 @@ from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
-import torch
 from celery import shared_task
 from django.conf import settings
 from django.utils import timezone
-from sklearn.preprocessing import StandardScaler
-from torch import nn
-from torch.utils.data import DataLoader, TensorDataset
 
 from apps.core.date_contract import STOCK_TRAINING_START
 from apps.core.date_floor import get_historical_data_floor
@@ -65,27 +61,57 @@ LSTM_MISSING_VALUE_STRATEGY = 'mask_and_zero_impute'
 LSTM_STUB_METADATA_SOURCES = {'phase14_training_stub'}
 
 
-class LSTMClassifier(nn.Module):
-    def __init__(self, input_size, hidden_size=64, num_layers=2, dropout=0.2, num_classes=3):
-        super().__init__()
-        self.lstm = nn.LSTM(
-            input_size=input_size,
-            hidden_size=hidden_size,
-            num_layers=num_layers,
-            dropout=dropout if num_layers > 1 else 0.0,
-            batch_first=True,
-        )
-        self.classifier = nn.Sequential(
-            nn.Linear(hidden_size, hidden_size),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-            nn.Linear(hidden_size, num_classes),
-        )
+_LSTM_CLASSIFIER_CLS = None
 
-    def forward(self, x):
-        output, _ = self.lstm(x)
-        last_hidden = output[:, -1, :]
-        return self.classifier(last_hidden)
+
+def _lstm_classifier_cls():
+    """The ``LSTMClassifier`` ``nn.Module``, built and cached on first use.
+
+    ``torch`` is not installed in the fetch-only worker image, but Celery
+    autodiscovery imports this module in every worker, so the class cannot be
+    defined at import time. The first caller (artifact load or training) imports
+    torch, defines the class and caches it in a module global; everyone after that
+    gets the same class object, so behaviour and state_dict keys are unchanged.
+    """
+    global _LSTM_CLASSIFIER_CLS
+    if _LSTM_CLASSIFIER_CLS is not None:
+        return _LSTM_CLASSIFIER_CLS
+
+    from torch import nn
+
+    class LSTMClassifier(nn.Module):
+        def __init__(self, input_size, hidden_size=64, num_layers=2, dropout=0.2, num_classes=3):
+            super().__init__()
+            self.lstm = nn.LSTM(
+                input_size=input_size,
+                hidden_size=hidden_size,
+                num_layers=num_layers,
+                dropout=dropout if num_layers > 1 else 0.0,
+                batch_first=True,
+            )
+            self.classifier = nn.Sequential(
+                nn.Linear(hidden_size, hidden_size),
+                nn.ReLU(),
+                nn.Dropout(dropout),
+                nn.Linear(hidden_size, num_classes),
+            )
+
+        def forward(self, x):
+            output, _ = self.lstm(x)
+            last_hidden = output[:, -1, :]
+            return self.classifier(last_hidden)
+
+    LSTMClassifier.__qualname__ = 'LSTMClassifier'
+    LSTMClassifier.__module__ = __name__
+    _LSTM_CLASSIFIER_CLS = LSTMClassifier
+    return _LSTM_CLASSIFIER_CLS
+
+
+def __getattr__(name):
+    """Resolve ``LSTMClassifier`` lazily; ``from ...tasks_lstm import LSTMClassifier`` still works."""
+    if name == 'LSTMClassifier':
+        return _lstm_classifier_cls()
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 def _parse_training_window(training_start_date=None, training_end_date=None):
@@ -170,6 +196,8 @@ def _build_sequences(feature_df, labels_dict, horizon_days, feature_names, seque
 
 
 def _fit_scaler_on_sequences(X_train):
+    from sklearn.preprocessing import StandardScaler
+
     scaler = StandardScaler()
     flat = X_train.reshape(-1, X_train.shape[-1])
     scaler.fit(flat)
@@ -313,6 +341,8 @@ def _load_lstm_artifact(model_version, horizon_days):
     if file_path is None:
         return None
 
+    import torch
+
     payload = torch.load(file_path, map_location='cpu')
     feature_names = list(payload.get('feature_names') or [])
     sequence_length = int(payload.get('sequence_length') or 20)
@@ -322,7 +352,7 @@ def _load_lstm_artifact(model_version, horizon_days):
     if not feature_names:
         return None
 
-    model = LSTMClassifier(
+    model = _lstm_classifier_cls()(
         input_size=len(feature_names),
         hidden_size=hidden_size,
         num_layers=num_layers,
@@ -427,6 +457,8 @@ def _predict_with_lstm(asset_id, target_date, horizon_days, model_version=None, 
 
     normalized = (sequence - artifact['scaler_mean']) / artifact['scaler_scale']
     normalized = np.nan_to_num(normalized, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    import torch
+
     tensor = torch.from_numpy(normalized.reshape(1, artifact['sequence_length'], -1)).float()
 
     with torch.no_grad():
@@ -494,6 +526,8 @@ def _save_lstm_artifact(model, scaler, feature_names, sequence_length, horizon_d
     }
 
     artifact_path = os.path.join(model_dir, f'{horizon_days}d_model.pt')
+    import torch
+
     torch.save(payload, artifact_path)
 
     metrics_path = os.path.join(model_dir, f'{horizon_days}d_metrics.json')
@@ -521,6 +555,10 @@ def _train_single_horizon_lstm(
             'reason': 'not_enough_sequence_samples',
         }
 
+    import torch
+    from torch import nn
+    from torch.utils.data import DataLoader, TensorDataset
+
     order = np.argsort(np.array(dates, dtype='datetime64[D]'))
     X = X[order]
     y = y[order]
@@ -547,7 +585,7 @@ def _train_single_horizon_lstm(
     train_loader = DataLoader(train_ds, batch_size=128, shuffle=True)
     val_loader = DataLoader(val_ds, batch_size=256, shuffle=False)
 
-    model = LSTMClassifier(input_size=X.shape[-1], hidden_size=64, num_layers=2, dropout=0.2, num_classes=3).to(device)
+    model = _lstm_classifier_cls()(input_size=X.shape[-1], hidden_size=64, num_layers=2, dropout=0.2, num_classes=3).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     criterion = nn.CrossEntropyLoss()
 
@@ -740,6 +778,8 @@ def train_lstm_models(
             }
             for horizon in selected_horizons
         }
+
+    import torch
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     normalized_version_tag = _normalize_version_tag(version_tag)
