@@ -6,7 +6,7 @@
 
 # Celery Task and Queue Reference
 
-_Generated: 2026-12-27T05:41:14Z_
+_Generated: 2027-01-01T16:25:18Z_
 
 Operational guidance -- which worker to start, how to scale backtests, what to do when a task times out -- lives in `docs/how-to/local-setup.md` and `docs/how-to/runbook-sync-failure.md`.
 
@@ -61,7 +61,7 @@ A task decorated with its own `soft_time_limit` / `time_limit` overrides the glo
 
 Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`, which beat reads them against and which must equal `TIME_ZONE`. Celery does not fall back to Django's `TIME_ZONE`, so a deploy that flips one without the other shifts the whole nightly pipeline eight hours and still looks healthy until the data lands late. `apps/core/tests_beat_schedule.py` is the gate.
 
-**64** registered project tasks, **22** beat entries, **42** reachable only through management commands, API actions, or other tasks.
+**65** registered project tasks, **22** beat entries, **43** reachable only through management commands, API actions, or other tasks.
 
 
 ## Task inventory
@@ -118,6 +118,7 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.markets.tasks.sync_asset_history` | `ops` | default | **120** | **150** | &mdash; |
 | `apps.markets.tasks.sync_asset_suspensions_weekly` | `ops` | default | 60 | 300 | `sync-asset-suspensions-weekly` |
 | `apps.markets.tasks.sync_daily_a_shares` | `ops` | default | 60 | 300 | `sync-a-shares-daily-from-tushare` |
+| `apps.markets.tasks.sync_full_market_by_date` | `ops` | default | **900** | **1000** | &mdash; |
 | `apps.markets.tasks.sync_monthly_index_memberships` | `ops` | default | 60 | 300 | `sync-index-memberships-monthly` |
 | `apps.markets.tasks.sync_official_benchmark_index_history` | `ops` | default | 60 | 300 | &mdash; |
 | `apps.prediction.tasks.generate_prediction_for_asset` | `ops` | default | 60 | 300 | &mdash; |
@@ -161,6 +162,7 @@ Hour numbers are wall clock in `Asia/Shanghai` -- the value of `CELERY_TIMEZONE`
 | `apps.factors.tasks.sync_capital_flow_step` | **3000** | **3300** |
 | `apps.markets.tasks.refresh_pit_benchmarks_step` | **600** | **660** |
 | `apps.markets.tasks.sync_asset_history` | **120** | **150** |
+| `apps.markets.tasks.sync_full_market_by_date` | **900** | **1000** |
 | `apps.prediction.tasks.generate_predictions_for_date` | **3600** | **3900** |
 | `apps.prediction.tasks.reconcile_prediction_coverage` | **1500** | **1800** |
 | `apps.prediction.tasks_lightgbm.generate_lightgbm_predictions_for_date` | **3600** | **3900** |
