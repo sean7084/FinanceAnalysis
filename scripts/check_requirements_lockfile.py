@@ -28,8 +28,9 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REQUIREMENTS = PROJECT_ROOT / 'requirements'
 
-#: base is compiled first because local includes it.
-PAIRS = ('base', 'local')
+#: base is compiled first because local includes it. fetch is standalone: the full base
+#: stack minus the heavy packages the NAS fetch-only image does not ship.
+PAIRS = ('base', 'local', 'fetch')
 
 NAME_VERSION = re.compile(r'^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;]+)', re.IGNORECASE)
 
