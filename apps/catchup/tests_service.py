@@ -17,6 +17,7 @@ from apps.catchup.repairs import MACRO_YIELDS_DENIED_KEY
 from apps.catchup.tests_detectors import DAILY_DISPATCHER, seed_periodic_task, watermark_at
 from apps.etf_rotation.models import ETFDaily, ETFUniverse
 from apps.factors.models import CapitalFlowSnapshot
+from apps.markets.full_market_sync import ALL_FAMILIES, CALLS_PER_DATE
 from apps.markets.models import (
     Asset,
     BenchmarkIndexDaily,
@@ -64,6 +65,8 @@ class CatchUpRunLoopTests(TestCase):
             for i in range(4)
         ]
         self.commands = []
+        self.backfills = []
+        self.backfill_mock = None
 
     def tearDown(self):
         cache.clear()
@@ -71,6 +74,10 @@ class CatchUpRunLoopTests(TestCase):
     def record_command(self, name, *args, **kwargs):
         self.commands.append((name, kwargs))
         return ''
+
+    def record_backfill(self, dates, **kwargs):
+        self.backfills.append((list(dates), kwargs))
+        return {'failures': [], 'family_rows': {}, 'capital_flow_rows': 0}
 
     def seed_dispatcher(self, days_ago=0):
         seed_periodic_task(DAILY_DISPATCHER, watermark_at(AS_OF, days_ago))
@@ -80,9 +87,9 @@ class CatchUpRunLoopTests(TestCase):
         kwargs.setdefault('max_calls', 500)
         kwargs.setdefault('max_seconds', 600)
         with patch('apps.catchup.repairs.call_command', side_effect=self.record_command), \
-                patch('apps.markets.tasks.sync_daily_a_shares',
-                      return_value='synced') as sync:
-            self.sync_mock = sync
+                patch('apps.markets.full_market_sync.backfill_dates',
+                      side_effect=self.record_backfill) as backfill:
+            self.backfill_mock = backfill
             return service.run_catch_up(**kwargs)
 
     def outcome_for(self, rows, name):
@@ -107,26 +114,56 @@ class CatchUpRunLoopTests(TestCase):
         rows = self.run_catch_up()
         self.assertEqual([row.series for row in rows], ['trading_calendar'])
 
-    # --- OHLCV is one run, never one per date ------------------------------
+    # --- OHLCV is one by-date pass, never the per-asset chord ---------------
 
-    def test_ohlcv_repaired_by_single_call_not_per_date(self):
+    def test_ohlcv_repaired_by_date_through_the_per_date_budget(self):
         OHLCV.objects.bulk_create([
             OHLCV(asset=asset, date=day, open=1, high=1, low=1, close=1,
                   adj_close=1, volume=1, amount=1)
             for asset in self.assets for day in OPEN_DAYS
         ])
-        # Collapse three dates. A per-date replay would spend 3x the quota for the
-        # same rows, because sync_asset_history resumes from latest.date + 1 day.
-        OHLCV.objects.filter(date__in=OPEN_DAYS[-3:]).delete()
+        # Collapse three dates. The by-date backfill syncs all of them in one pass
+        # of five cross-section calls per date, instead of fanning out a per-asset
+        # dispatcher.
+        missing = OPEN_DAYS[-3:]
+        OHLCV.objects.filter(date__in=missing).delete()
         self.seed_dispatcher()
         rows = self.run_catch_up(series=['ohlcv'])
         row = self.outcome_for(rows, 'ohlcv')
         self.assertEqual(row.outcome, CatchUpRun.Outcome.OK)
-        self.assertEqual(row.gap_start, OPEN_DAYS[-3])
-        self.assertEqual(row.gap_end, OPEN_DAYS[-1])
-        self.assertEqual(self.sync_mock.call_count, 1)
+        self.assertEqual(row.gap_start, missing[0])
+        self.assertEqual(row.gap_end, missing[-1])
+        self.assertEqual(row.units_done, 3)
+        self.assertEqual(row.units_remaining, 0)
+        self.assertEqual(row.estimated_calls, CALLS_PER_DATE * len(missing))
+        self.assertEqual(row.repaired_dates, [day.isoformat() for day in missing])
+        self.assertEqual(self.backfill_mock.call_count, 1)
+        dates, kwargs = self.backfills[0]
+        self.assertEqual(dates, list(missing))
+        self.assertEqual(kwargs['families'], ALL_FAMILIES)
+        self.assertTrue(kwargs['derive_capital_flow'])
 
-    def test_a_failed_dispatch_is_not_recorded_as_success(self):
+    def test_ohlcv_repair_truncates_the_date_list_when_the_budget_runs_out(self):
+        OHLCV.objects.bulk_create([
+            OHLCV(asset=asset, date=day, open=1, high=1, low=1, close=1,
+                  adj_close=1, volume=1, amount=1)
+            for asset in self.assets for day in OPEN_DAYS
+        ])
+        missing = OPEN_DAYS[-3:]
+        OHLCV.objects.filter(date__in=missing).delete()
+        self.seed_dispatcher()
+
+        # 10 calls at CALLS_PER_DATE=5 per date buys two of the three missing dates.
+        rows = self.run_catch_up(series=['ohlcv'], max_calls=10)
+        row = self.outcome_for(rows, 'ohlcv')
+        self.assertEqual(row.outcome, CatchUpRun.Outcome.PARTIAL)
+        self.assertEqual(row.units_done, 2)
+        self.assertEqual(row.units_remaining, 1)
+        self.assertEqual(row.estimated_calls, 10)
+        dates, _ = self.backfills[0]
+        self.assertEqual(dates, list(missing[:2]))
+
+    def test_a_failed_by_date_backfill_is_not_recorded_as_success(self):
         OHLCV.objects.bulk_create([
             OHLCV(asset=asset, date=day, open=1, high=1, low=1, close=1,
                   adj_close=1, volume=1, amount=1)
@@ -134,18 +171,26 @@ class CatchUpRunLoopTests(TestCase):
         ])
         OHLCV.objects.filter(date__in=OPEN_DAYS[-3:]).delete()
         self.seed_dispatcher()
-        # ``sync_daily_a_shares`` reports failure by *returning* a
-        # ``'Dispatch failed: ...'`` string, never by raising, so a repair that
-        # wrapped any return in ``_ok`` recorded a dispatch that repaired nothing as
-        # OK and left the derived layer silently stale.
-        with patch('apps.markets.tasks.sync_daily_a_shares',
-                   return_value='Dispatch failed: boom'):
+        # Family failures come back in the summary (never raised by the by-date
+        # core); a repair that wrapped any return in ``_ok`` would record a sync
+        # that wrote nothing as OK and leave the derived layer silently stale.
+        with patch('apps.markets.full_market_sync.backfill_dates',
+                   return_value={
+                       'failures': [{
+                           'trade_date': OPEN_DAYS[-1].isoformat(),
+                           'family': 'daily',
+                           'error': 'RuntimeError: boom',
+                       }],
+                       'family_rows': {},
+                       'capital_flow_rows': 0,
+                   }):
             rows = service.run_catch_up(as_of=AS_OF, max_calls=500, max_seconds=600,
                                         series=['ohlcv'])
         row = self.outcome_for(rows, 'ohlcv')
         self.assertTrue(row.pk)  # `_record` persists FAILED rows, never dedupes them
         self.assertEqual(row.outcome, CatchUpRun.Outcome.FAILED)
-        self.assertIn('Dispatch failed: boom', row.detail)
+        self.assertIn('daily', row.detail)
+        self.assertIn('boom', row.detail)
         self.assertNotEqual(row.outcome, CatchUpRun.Outcome.OK)
 
     # --- budget ------------------------------------------------------------
@@ -385,9 +430,9 @@ class CatchUpRunLoopTests(TestCase):
         self.assertEqual(calls[0]['end_date'], AS_OF.isoformat())
         self.assertEqual(calls[0]['start_date'], (AS_OF - timedelta(days=9)).isoformat())
 
-    def test_capital_flow_batches_by_asset_not_by_date(self):
+    def test_capital_flow_repairs_by_date_within_the_budget(self):
         # capital_flow depends on ohlcv, so a complete cross-section has to exist or
-        # the dependency gate reports BLOCKED_UPSTREAM instead of batching.
+        # the dependency gate reports BLOCKED_UPSTREAM instead of repairing.
         OHLCV.objects.bulk_create([
             OHLCV(asset=asset, date=day, open=1, high=1, low=1, close=1,
                   adj_close=1, volume=1, amount=1)
@@ -397,16 +442,23 @@ class CatchUpRunLoopTests(TestCase):
             CapitalFlowSnapshot(asset=asset, date=day)
             for asset in self.assets for day in OPEN_DAYS
         ])
-        CapitalFlowSnapshot.objects.filter(date=OPEN_DAYS[-1]).delete()
+        missing = OPEN_DAYS[-3:]
+        CapitalFlowSnapshot.objects.filter(date__in=missing).delete()
         self.seed_dispatcher()
-        rows = self.run_catch_up(series=['capital_flow'], max_calls=6)
-        calls = [kwargs for name, kwargs in self.commands
+        # 4 calls at 2 per date buys two of the three missing dates.
+        rows = self.run_catch_up(series=['capital_flow'], max_calls=4)
+        self.assertEqual(len(self.backfills), 1)
+        dates, kwargs = self.backfills[0]
+        self.assertEqual(dates, list(missing[:2]))
+        self.assertEqual(kwargs['families'], ('moneyflow', 'margin'))
+        self.assertTrue(kwargs['derive_capital_flow'])
+        self.assertEqual(rows[0].outcome, CatchUpRun.Outcome.PARTIAL)
+        self.assertEqual(rows[0].units_done, 2)
+        self.assertEqual(rows[0].units_remaining, 1)
+        self.assertEqual(rows[0].estimated_calls, 4)
+        calls = [name for name, _ in self.commands
                  if name == 'backfill_capital_flow_snapshots']
-        self.assertEqual(len(calls), 1)
-        # 6 calls of budget at 2 calls per asset => 3 assets this run. The hole's
-        # length is irrelevant because each asset fetches a 5-year window.
-        self.assertEqual(calls[0]['limit_assets'], 3)
-        self.assertEqual(rows[0].outcome, CatchUpRun.Outcome.OK)
+        self.assertEqual(calls, [])
 
     def test_etf_daily_repair_widens_the_range_without_touching_the_beat_entry(self):
         self.seed_dispatcher()

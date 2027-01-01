@@ -96,7 +96,9 @@ SERIES = (
         name='ohlcv', priority=30, layer=LAYER_RAW,
         depends_on=('trading_calendar', 'suspensions'),
         detector=detectors.detect_ohlcv_gap, repair=repairs.repair_ohlcv,
-        cost_shape=COST_FIXED, calls_per_unit=0,
+        # By-date: five cross-sections per session (daily, adj_factor, daily_basic,
+        # moneyflow, margin) for the whole market, so the cost scales with the hole.
+        cost_shape=COST_PER_DATE, calls_per_unit=5,
         beat_task_name=DAILY_DISPATCHER_ENTRY, detector_class='C',
     ),
     SeriesDescriptor(
@@ -126,8 +128,9 @@ SERIES = (
         name='capital_flow', priority=50, layer=LAYER_RAW,
         depends_on=('trading_calendar', 'ohlcv'),
         detector=detectors.detect_capital_flow_gap, repair=repairs.repair_capital_flow,
-        cost_shape=COST_PER_ASSET, calls_per_unit=2, detector_class='C',
-        max_calls_per_run=40,
+        # By-date: moneyflow + margin_detail cross-sections per session, then local
+        # derivation; the per-date budget replaces the old per-asset 40-call cap.
+        cost_shape=COST_PER_DATE, calls_per_unit=2, detector_class='C',
     ),
     SeriesDescriptor(
         name='fundamentals', priority=55, layer=LAYER_RAW,

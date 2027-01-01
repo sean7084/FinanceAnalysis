@@ -1,11 +1,12 @@
-"""Repair entry points. Each one calls an existing, already-idempotent command.
+"""Repair entry points. Each one delegates to an already-idempotent sync path.
 
-Nothing here fetches data itself -- every repair delegates to a management command
-or task that already owns that series, so the catch-up inherits its upsert
+Nothing here fetches data itself -- every repair calls an existing management
+command, Celery task or the shared by-date full-market sync core
+(``apps.markets.full_market_sync``), so the catch-up inherits its upsert
 semantics, its throttle pacing and its blackout handling rather than duplicating
-them. All of the commands used here were verified to be ``call_command``-safe: they
-write through ``self.stdout``/``self.stderr`` and never prompt, ``sys.exit`` or
-require a TTY.
+them. All of the commands used here were verified to be ``call_command``-safe:
+they write through ``self.stdout``/``self.stderr`` and never prompt, ``sys.exit``
+or require a TTY.
 """
 
 from dataclasses import dataclass
@@ -28,13 +29,6 @@ MACRO_YIELDS_DENIED_KEY = 'catchup:macro_yields_entitlement_denied'
 #: see docs/how-to/runbook-provider-blackout.md section 9.
 
 PERMISSION_MARKERS = ('没有权限', '权限', 'permission', 'denied', '抱歉，您没有')
-
-# ``sync_daily_a_shares`` reports a failed dispatch by *returning* a string with
-# this prefix instead of raising: the beat task must not make Celery retry the whole
-# dispatch for what is often one transient provider call. Callers that cannot
-# tolerate a silent no-op -- the catch-up repair loop -- have to discriminate on
-# this prefix, so it is named once here rather than repeated ad hoc.
-DISPATCH_FAILED_PREFIX = 'Dispatch failed: '
 
 # Oldest-first dates one pass may recompute. calculate_factor_scores_for_date is a
 # bulk read-and-upsert over the PIT union (no provider call, no inference), so the
@@ -108,24 +102,62 @@ def repair_suspensions(ctx, gap, budget):
     return _ok(summary or 'suspensions refreshed', calls=1)
 
 
+def _backfill_failures_message(failures):
+    """One line naming the first few family failures from ``backfill_dates``."""
+    parts = []
+    for failure in failures[:5]:
+        if isinstance(failure, dict):
+            parts.append(
+                f"{failure.get('trade_date', '?')} {failure.get('family', '?')}: "
+                f"{str(failure.get('error', ''))[:120]}"
+            )
+        else:
+            parts.append(str(failure)[:120])
+    return f'{len(failures)} full-market sync failure(s): ' + '; '.join(parts)
+
+
 def repair_ohlcv(ctx, gap, budget):
-    """One dispatcher run, never one run per date.
+    """By-date full-market sync over the missing sessions, budgeted per date.
 
-    ``sync_asset_history`` resumes each asset from ``latest.date + 1 day``, so a
-    single pass fills a hole of any length. Replaying the N missed occurrences would
-    spend N times the quota to arrive at the same rows.
+    ``backfill_dates`` pulls all five cross-sections for a session in five TuShare
+    calls and writes OHLCV (plus daily_basic / moneyflow / margin and the derived
+    CapitalFlowSnapshot) for the whole market, so the cost scales with the hole's
+    length at ``CALLS_PER_DATE`` calls per date -- the per-asset ``sync_daily_a_shares``
+    dispatcher fan-out it replaces is gone.
+
+    Dates are taken oldest-first through the budget helper (mirroring
+    ``repair_etf_daily``) and synced ascending so a multi-session hole's derived
+    rolling lookbacks read the sessions already repaired. When the budget truncates
+    the list the result is PARTIAL; any family failure raises so the run records
+    FAILED instead of a green row over unsynced data.
     """
-    from apps.markets.tasks import sync_daily_a_shares
+    from apps.markets.full_market_sync import ALL_FAMILIES, CALLS_PER_DATE, backfill_dates
 
-    summary = sync_daily_a_shares()
-    # A returned string is the only failure signal this dispatcher gives, so the
-    # prefix -- not an exception -- is what must stop this run from being recorded
-    # OK. Raising here lets ``service._repair_series`` record FAILED with the
-    # message; wrapping a failed dispatch in ``_ok`` is what left the derived layer
-    # silently stale behind a green run ledger.
-    if str(summary).startswith(DISPATCH_FAILED_PREFIX):
-        raise RuntimeError(str(summary))
-    return _ok(str(summary)[:500], dates=gap.missing_dates)
+    dates = budget.take_dates(gap.missing_dates, cost_per_unit=CALLS_PER_DATE)
+    if not dates:
+        return _ok('no missing OHLCV dates', calls=0, dates=())
+    summary = backfill_dates(
+        list(dates),
+        families=ALL_FAMILIES,
+        derive_capital_flow=True,
+    )
+    calls = CALLS_PER_DATE * len(dates)
+    budget.spend(calls)
+    failures = summary.get('failures') or []
+    if failures:
+        raise RuntimeError(_backfill_failures_message(failures))
+    remaining = len(gap.missing_dates) - len(dates)
+    outcome = CatchUpRun.Outcome.PARTIAL if remaining > 0 else CatchUpRun.Outcome.OK
+    return RepairResult(
+        units_done=len(dates), units_remaining=max(remaining, 0),
+        estimated_calls_spent=calls, outcome=outcome,
+        detail=(
+            f'{len(dates)} of {len(gap.missing_dates)} missing dates synced by date; '
+            f'family_rows={summary.get("family_rows") or {}}, '
+            f'capital_flow_rows={summary.get("capital_flow_rows", 0)}'
+        ),
+        repaired_dates=tuple(dates),
+    )
 
 
 def repair_benchmark(ctx, gap, budget):
@@ -175,21 +207,41 @@ def repair_etf_daily(ctx, gap, budget):
 
 
 def repair_capital_flow(ctx, gap, budget):
-    """Per-asset, so the hole's length is irrelevant -- only the asset count is.
+    """By-date: two provider calls per date (moneyflow + margin_detail) plus local derive.
 
-    Two calls per asset (``moneyflow`` + ``margin_detail``), each over a 5-year
-    window, plus a 0.35s pause. ``--limit-assets`` is what makes this batchable
-    across runs instead of one 1000-call spike.
+    ``backfill_dates`` fetches the whole market's ``moneyflow`` and ``margin_detail``
+    cross-sections for one date in two calls and derives ``CapitalFlowSnapshot``
+    locally. Dates are taken oldest-first through the budget helper and synced
+    ascending so a multi-session hole's rolling lookbacks read the sessions already
+    repaired. Budget truncation records PARTIAL; any family failure raises so the
+    run records FAILED.
     """
-    limit = budget.affordable_assets(calls_per_asset=2)
-    summary = _run('backfill_capital_flow_snapshots',
-                   start_date=gap.missing_dates[0].isoformat(),
-                   end_date=gap.missing_dates[-1].isoformat(),
-                   limit_assets=limit)
-    calls = 2 * limit
+    from apps.markets.full_market_sync import backfill_dates
+
+    dates = budget.take_dates(gap.missing_dates, cost_per_unit=2)
+    if not dates:
+        return _ok('no missing capital-flow dates', calls=0, dates=())
+    summary = backfill_dates(
+        list(dates),
+        families=('moneyflow', 'margin'),
+        derive_capital_flow=True,
+    )
+    calls = 2 * len(dates)
     budget.spend(calls)
-    return _ok(summary or f'capital flow refreshed for up to {limit} assets',
-               calls=calls, dates=gap.missing_dates)
+    failures = summary.get('failures') or []
+    if failures:
+        raise RuntimeError(_backfill_failures_message(failures))
+    remaining = len(gap.missing_dates) - len(dates)
+    outcome = CatchUpRun.Outcome.PARTIAL if remaining > 0 else CatchUpRun.Outcome.OK
+    return RepairResult(
+        units_done=len(dates), units_remaining=max(remaining, 0),
+        estimated_calls_spent=calls, outcome=outcome,
+        detail=(
+            f'{len(dates)} of {len(gap.missing_dates)} missing dates synced by date; '
+            f'capital_flow_rows={summary.get("capital_flow_rows", 0)}'
+        ),
+        repaired_dates=tuple(dates),
+    )
 
 
 def repair_fundamentals(ctx, gap, budget):
