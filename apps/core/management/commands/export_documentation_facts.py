@@ -1008,11 +1008,12 @@ def build_celery():
 
 def _queue_role(name, default_queue):
     roles = {
-        'ops': 'periodic syncs, indicators, daily predictions (default)',
+        'ops': 'derived steps, catch-up, daily predictions and misc periodic tasks (default)',
+        'sync': 'provider-facing market/ETF syncs on the NAS fetch worker',
         'backtest': '`run_backtest`; long-running and CPU-heavy',
         'train-lightgbm': '`train_lightgbm_models` and `train_etf_rotation_lightgbm`',
         'train-lstm': '`train_lstm_models` and `train_etf_rotation_lstm`',
-        'etf-rotation': 'ETF universe, bars, features, signals and the rotation backtest',
+        'etf-rotation': 'ETF features, signals, ledger marking and the rotation backtest',
     }
     return roles.get(name, 'default queue' if name == default_queue else 'declared, unrouted')
 

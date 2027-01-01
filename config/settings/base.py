@@ -302,6 +302,7 @@ CELERY_TASK_DEFAULT_QUEUE = "ops"
 CELERY_TASK_DEFAULT_ROUTING_KEY = "ops"
 CELERY_TASK_QUEUES = (
     Queue("ops", routing_key="ops"),
+    Queue("sync", routing_key="sync"),
     Queue("backtest", routing_key="backtest"),
     Queue("train-lightgbm", routing_key="train-lightgbm"),
     Queue("train-lstm", routing_key="train-lstm"),
@@ -317,39 +318,62 @@ CELERY_TASK_ROUTES = {
         "queue": "train-lstm",
         "routing_key": "train-lstm",
     },
+    # Provider-facing market and ETF syncs all live on `sync`, drained by the NAS
+    # fetch worker. Keeping them off `ops` stops a long full-market backfill or an
+    # exhausted provider throttle session from delaying indicators, signals and
+    # daily predictions, and keeping them off `etf-rotation` stops an hour-long
+    # backtest from delaying the bars/features path.
+    "apps.markets.tasks.sync_daily_a_shares": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_full_market_by_date": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_asset_history": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_monthly_index_memberships": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_asset_suspensions_weekly": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.markets.tasks.sync_official_benchmark_index_history": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
     "apps.etf_rotation.tasks.sync_etf_universe": {
-        "queue": "etf-rotation",
-        "routing_key": "etf-rotation",
+        "queue": "sync",
+        "routing_key": "sync",
     },
     "apps.etf_rotation.tasks.refresh_etf_first_trade_dates": {
-        "queue": "etf-rotation",
-        "routing_key": "etf-rotation",
+        "queue": "sync",
+        "routing_key": "sync",
     },
     "apps.etf_rotation.tasks.sync_etf_daily_by_date": {
-        "queue": "etf-rotation",
-        "routing_key": "etf-rotation",
+        "queue": "sync",
+        "routing_key": "sync",
     },
     "apps.etf_rotation.tasks.sync_etf_daily_recent": {
-        "queue": "etf-rotation",
-        "routing_key": "etf-rotation",
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.etf_rotation.tasks.sync_etf_fund_shares": {
+        "queue": "sync",
+        "routing_key": "sync",
+    },
+    "apps.etf_rotation.tasks.sync_etf_benchmark_index": {
+        "queue": "sync",
+        "routing_key": "sync",
     },
     "apps.etf_rotation.tasks.compute_etf_features_daily": {
         "queue": "etf-rotation",
         "routing_key": "etf-rotation",
-    },
-    # These two ETF ticks are on `ops` rather than `etf-rotation` on purpose. They are
-    # second-scale scheduled refreshes whose only job is to be current before the 17:20
-    # feature run; on the ETF queue they would sit behind a backtest that is allowed to run
-    # for an hour, and a benchmark close that arrives after the features were computed is
-    # worse than no tick at all -- the whole cross-section loses its relative-strength
-    # columns and the scorer goes blind.
-    "apps.etf_rotation.tasks.sync_etf_fund_shares": {
-        "queue": "ops",
-        "routing_key": "ops",
-    },
-    "apps.etf_rotation.tasks.sync_etf_benchmark_index": {
-        "queue": "ops",
-        "routing_key": "ops",
     },
     "apps.etf_rotation.tasks.generate_etf_rotation_signal_daily": {
         "queue": "etf-rotation",

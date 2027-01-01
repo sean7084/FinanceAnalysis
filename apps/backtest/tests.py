@@ -191,8 +191,10 @@ class Phase15BacktestTests(TestCase):
 
         self.assertEqual(settings.CELERY_TASK_DEFAULT_QUEUE, 'ops')
         self.assertCountEqual(
-            queue_names, ['ops', 'backtest', 'train-lightgbm', 'train-lstm', 'etf-rotation']
+            queue_names, ['ops', 'sync', 'backtest', 'train-lightgbm', 'train-lstm', 'etf-rotation']
         )
+        self.assertEqual(settings.CELERY_TASK_ROUTES['apps.markets.tasks.sync_daily_a_shares']['queue'], 'sync')
+        self.assertEqual(settings.CELERY_TASK_ROUTES['apps.etf_rotation.tasks.sync_etf_daily_recent']['queue'], 'sync')
         self.assertEqual(settings.CELERY_TASK_ROUTES['apps.backtest.tasks.run_backtest']['queue'], 'backtest')
         self.assertEqual(
             settings.CELERY_TASK_ROUTES['apps.prediction.tasks_lightgbm.train_lightgbm_models']['queue'],
