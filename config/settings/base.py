@@ -423,6 +423,15 @@ MACRO_YIELD_BACKFILL_MAX_RETRIES = env.int('MACRO_YIELD_BACKFILL_MAX_RETRIES', d
 MACRO_YIELD_BACKFILL_RETRY_SLEEP_SECONDS = env.float('MACRO_YIELD_BACKFILL_RETRY_SLEEP_SECONDS', default=65.0)
 MACRO_YIELD_BACKFILL_CALL_SLEEP_SECONDS = env.float('MACRO_YIELD_BACKFILL_CALL_SLEEP_SECONDS', default=31.0)
 CAPITAL_FLOW_DAILY_SYNC_LOOKBACK_DAYS = env.int('CAPITAL_FLOW_DAILY_SYNC_LOOKBACK_DAYS', default=20)
+# Full-market by-date sync (apps/markets/full_market_sync.py): one trade date is five
+# TuShare calls (daily, adj_factor, daily_basic, moneyflow, margin_detail). A throttle
+# here is a per-minute quota breach, so the retry delay must outlast the whole window --
+# the markets 15 s sleep is too short. The page cap guards against silent truncation:
+# ~5,400 A-shares today against a 6,000-row cap, so a frame *at* the cap is partial.
+FULL_MARKET_REQUEST_SLEEP_SECONDS = env.float('FULL_MARKET_REQUEST_SLEEP_SECONDS', default=0.35)
+FULL_MARKET_RETRY_SLEEP_SECONDS = env.float('FULL_MARKET_RETRY_SLEEP_SECONDS', default=65.0)
+FULL_MARKET_MAX_RETRIES = env.int('FULL_MARKET_MAX_RETRIES', default=5)
+FULL_MARKET_PAGE_CAP = env.int('FULL_MARKET_PAGE_CAP', default=6000)
 
 # ETF rotation -- see apps/etf_rotation/tasks.py. Every name here is read with
 # getattr(settings, NAME, fallback), so the app stays importable without this block.

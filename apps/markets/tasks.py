@@ -1617,6 +1617,39 @@ def sync_daily_a_shares(target_date=None):
         return f"Dispatch failed: {str(e)}"
 
 
+@shared_task(soft_time_limit=900, time_limit=1000)
+def sync_full_market_by_date(target_date=None):
+    """Nightly whole-market sync for one session, by trade date (5 provider calls).
+
+    The target resolves the way the dispatcher resolves its session: an explicit
+    ``target_date`` wins; otherwise the newest open date on
+    ``ExchangeTradingCalendar`` on or before today (distinct dates across SSE/SZSE).
+    A resolved or explicit date that is not an open session -- or is before
+    ``HISTORICAL_DATA_FLOOR`` -- returns the skipped summary from
+    ``sync_full_market_date`` without spending quota or building a provider client.
+
+    Family-level failures are returned in the summary's ``failures`` list, never
+    raised: the caller (the post-sync chain callback) records the shortfall from it.
+    """
+    from apps.core.tushare_client import pro as tushare_pro
+    from apps.markets.full_market_sync import (
+        is_open_session,
+        latest_open_session,
+        sync_full_market_date,
+    )
+
+    today = timezone.now().date()
+    if target_date:
+        resolved_date = _resolve_target_date(target_date)
+    else:
+        resolved_date = latest_open_session(as_of=today) or today
+    if not is_open_session(resolved_date):
+        # Precondition skip: sync_full_market_date returns the skipped summary
+        # before resolving ``pro``, so no token or provider client is needed here.
+        return sync_full_market_date(resolved_date)
+    return sync_full_market_date(resolved_date, pro=tushare_pro())
+
+
 @shared_task
 def sync_monthly_index_memberships():
     """
