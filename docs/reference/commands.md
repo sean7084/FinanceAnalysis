@@ -6,7 +6,7 @@
 
 # Management Command Reference
 
-_Generated: 2027-01-01T15:05:29Z_
+_Generated: 2027-01-01T15:14:39Z_
 
 Workflow ordering and the reasoning behind each stage live in `docs/how-to/backfill.md` and `docs/how-to/retrain.md`. This sheet is the option surface only.
 
@@ -49,6 +49,7 @@ Backfill historical non-RS SignalEvent rows from OHLCV history.
 | `--start-date` | value | `2010-01-01` |  |  |
 | `--end-date` | value | `<dynamic-date>` |  |  |
 | `--symbols` | value | `""` |  |  |
+| `--pit-union` | flag | `False` |  | Restrict asset selection to the CSI 500 point-in-time union for the date window. |
 | `--limit-assets` | value | `0` |  |  |
 | `--signal-types` | value | `GOLDEN_CROSS,DEATH_CROSS,MA_BULL_ALIGN,MA_BEAR_ALIGN,BB_SQUEEZE,BB_BREAKOUT_UP,BB_BREAKOUT_DOWN,BB_RSI_OVERBOUGHT,BB_RSI_OVERSOLD,VOLUME_SPIKE,VOLUME_PRICE_DIVERGENCE,MOMENTUM_UP_5D,MOMENTUM_DOWN_5D,OVERSOLD_COMBINATION` |  |  |
 | `--chunk-size-days` | value | `365` |  | Maximum inclusive date span per delete/insert transaction. Use 0 to process the full range in one chunk. |
@@ -65,6 +66,7 @@ Backfill historical TechnicalIndicator rows from OHLCV history for non-RS indica
 | `--start-date` | value | `2010-01-01` |  |  |
 | `--end-date` | value | `<dynamic-date>` |  |  |
 | `--symbols` | value | `""` |  |  |
+| `--pit-union` | flag | `False` |  | Restrict asset selection to the CSI 500 point-in-time union for the date window. |
 | `--limit-assets` | value | `0` |  |  |
 | `--technical-indicators` | value | `ADX,BBANDS,EMA,FIB_RET,MACD,REALIZED_VOLATILITY_5D,RELATIVE_VOLUME_20D,RELATIVE_VOLUME_5D,MOM_10D,MOM_20D,MOM_5D,OBV,RETURN_10D,RETURN_3D,RETURN_5D,RSI,SMA,STOCH` |  |  |
 | `--chunk-size-days` | value | `365` |  | Maximum inclusive date span per delete/insert transaction. Use 0 to process the full range in one chunk. |
@@ -723,6 +725,7 @@ Backfill FundamentalFactorSnapshot from TuShare daily_basic and fina_indicator o
 | `--start-date` | value | `2010-01-01` |  |  |
 | `--end-date` | value | `<dynamic-date>` |  |  |
 | `--symbols` | value | `""` |  |  |
+| `--pit-union` | flag | `False` |  | Restrict asset selection to the CSI 500 point-in-time union for the date window. |
 | `--limit-assets` | value | `0` |  |  |
 | `--repair-same-announcement-roe` | flag | `False` |  | Reprocess assets whose stored roe rows point at an older report_end_date for the same fina_indicator announcement date. |
 

@@ -1717,6 +1717,157 @@ class TechnicalIndicatorBackfillCommandTests(TestCase):
                 technical_indicators='RS_SCORE',
             )
 
+    def test_backfill_technical_indicators_pit_union_restricts_assets_to_window_union(self):
+        newcomer = Asset.objects.create(
+            market=self.market, symbol='600654', ts_code='600654.SH', name='PIT Newcomer',
+        )
+        outsider = Asset.objects.create(
+            market=self.market, symbol='600987', ts_code='600987.SH', name='PIT Outsider',
+        )
+        for asset in (newcomer, outsider):
+            _make_ohlcv_sequence(
+                asset, [10.0 + (index * 0.1) for index in range(80)],
+                base_date=self.base_date, volume=100000,
+            )
+        # Two snapshots inside the window: self.asset leaves the index at the
+        # second one while newcomer joins. The window's PIT union holds both;
+        # the never-member outsider is the only asset scoped out.
+        IndexMembership.objects.bulk_create([
+            IndexMembership(
+                asset=self.asset, index_code='000905.SH', index_name='CSI 500',
+                trade_date=self.start_date, weight=Decimal('4.2'),
+            ),
+            IndexMembership(
+                asset=newcomer, index_code='000905.SH', index_name='CSI 500',
+                trade_date=self.end_date, weight=Decimal('4.2'),
+            ),
+        ])
+
+        output = StringIO()
+        stderr = StringIO()
+        with patch(
+            'apps.analytics.management.commands.backfill_technical_indicators.PIT_UNION_WARN_ASSET_THRESHOLD',
+            0,
+        ):
+            call_command(
+                'backfill_technical_indicators',
+                start_date=self.start_date.isoformat(),
+                end_date=self.end_date.isoformat(),
+                pit_union=True,
+                stdout=output,
+                stderr=stderr,
+            )
+
+        self.assertIn('processed_assets=2', output.getvalue())
+        # Scoped runs never emit the unscoped warning, even above the threshold.
+        self.assertEqual(stderr.getvalue(), '')
+        for asset in (self.asset, newcomer):
+            self.assertTrue(
+                TechnicalIndicator.objects.filter(
+                    asset=asset,
+                    indicator_type='RSI',
+                    timestamp__date__gte=self.start_date,
+                    timestamp__date__lte=self.end_date,
+                ).exists()
+            )
+        self.assertFalse(TechnicalIndicator.objects.filter(asset=outsider).exists())
+
+    def test_backfill_technical_indicators_warns_when_unscoped_over_threshold(self):
+        stderr = StringIO()
+        with patch(
+            'apps.analytics.management.commands.backfill_technical_indicators.PIT_UNION_WARN_ASSET_THRESHOLD',
+            0,
+        ):
+            call_command(
+                'backfill_technical_indicators',
+                start_date=self.start_date.isoformat(),
+                end_date=self.end_date.isoformat(),
+                symbols=self.asset.symbol,
+                stdout=StringIO(),
+                stderr=stderr,
+            )
+
+        self.assertIn('WARNING', stderr.getvalue())
+        self.assertIn('--pit-union', stderr.getvalue())
+
+    def test_backfill_technical_indicators_is_quiet_unscoped_under_threshold(self):
+        stderr = StringIO()
+        call_command(
+            'backfill_technical_indicators',
+            start_date=self.start_date.isoformat(),
+            end_date=self.end_date.isoformat(),
+            symbols=self.asset.symbol,
+            stdout=StringIO(),
+            stderr=stderr,
+        )
+
+        self.assertEqual(stderr.getvalue(), '')
+
+
+class SignalEventBackfillCommandTests(TestCase):
+    """The non-RS signal backfill's ``--pit-union`` scope and unscoped warning."""
+
+    def setUp(self):
+        self.market = Market.objects.create(code='SEB', name='Signal Backfill Market')
+        base_date = timezone.datetime(2024, 4, 30).date()
+        prices = [10.0 + (index * 0.1) for index in range(80)]
+        self.member = Asset.objects.create(
+            market=self.market, symbol='600188', ts_code='600188.SH', name='Signal Member',
+        )
+        self.outsider = Asset.objects.create(
+            market=self.market, symbol='600199', ts_code='600199.SH', name='Signal Outsider',
+        )
+        self.trading_days = _make_ohlcv_sequence(
+            self.member, prices, base_date=base_date, volume=100000,
+        )
+        _make_ohlcv_sequence(self.outsider, prices, base_date=base_date, volume=100000)
+        self.start_date = self.trading_days[-5]
+        self.end_date = self.trading_days[-1]
+
+    def test_backfill_signal_events_pit_union_restricts_assets_to_window_union(self):
+        IndexMembership.objects.create(
+            asset=self.member, index_code='000905.SH', index_name='CSI 500',
+            trade_date=self.end_date, weight=Decimal('4.2'),
+        )
+
+        output = StringIO()
+        stderr = StringIO()
+        with patch(
+            'apps.analytics.management.commands.backfill_signal_events.PIT_UNION_WARN_ASSET_THRESHOLD',
+            0,
+        ):
+            call_command(
+                'backfill_signal_events',
+                start_date=self.start_date.isoformat(),
+                end_date=self.end_date.isoformat(),
+                signal_types='MOMENTUM_UP_5D',
+                pit_union=True,
+                stdout=output,
+                stderr=stderr,
+            )
+
+        self.assertIn('processed_assets=1', output.getvalue())
+        self.assertEqual(stderr.getvalue(), '')
+
+    def test_backfill_signal_events_warns_when_unscoped_over_threshold(self):
+        stderr = StringIO()
+        with patch(
+            'apps.analytics.management.commands.backfill_signal_events.PIT_UNION_WARN_ASSET_THRESHOLD',
+            0,
+        ):
+            call_command(
+                'backfill_signal_events',
+                start_date=self.start_date.isoformat(),
+                end_date=self.end_date.isoformat(),
+                signal_types='MOMENTUM_UP_5D',
+                symbols=self.member.symbol,
+                stdout=StringIO(),
+                stderr=stderr,
+            )
+
+        self.assertIn('WARNING', stderr.getvalue())
+        self.assertIn('--pit-union', stderr.getvalue())
+
 
 class DashboardStocksCacheTests(DashboardStockFixtures, TestCase):
     """The view cache must be consulted before the inference-bearing build.

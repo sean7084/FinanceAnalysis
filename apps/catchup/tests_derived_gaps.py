@@ -551,3 +551,47 @@ class ReplayFactorScoresTests(TestCase):
 
         self.assertEqual(self.budget.spent_calls, 0)
         self.assertEqual(self.budget.remaining_calls, 100)
+
+
+class DerivedRepairPitUnionTests(TestCase):
+    """The derived-layer repairs are scoped to the serving (CSI 500 PIT) union.
+
+    After full-market onboarding there are 6,500+ Asset rows; an unscoped repair
+    walks every one of them and spends the run's 900 s budget on non-serving
+    assets. Each repair passes ``pit_union=True`` for that.
+    """
+
+    def setUp(self):
+        self.ctx = CatchUpContext(as_of=AS_OF, open_dates=tuple(OPEN_DAYS),
+                                  window_start=OPEN_DAYS[0])
+        self.gap = detectors.SeriesGap('derived', detectors.KIND_REPLAY,
+                                       missing_dates=tuple(OPEN_DAYS[-2:]))
+
+    def budget(self, calls=100):
+        return service.Budget(max_calls=calls, deadline=time.monotonic() + 60,
+                              lock_ttl=600, holder='manual')
+
+    def run_repair(self, repair, budget):
+        with patch('apps.catchup.repairs.call_command', return_value='') as command:
+            repair(self.ctx, self.gap, budget)
+        self.assertEqual(command.call_count, 1)
+        return command.call_args
+
+    def test_replay_technical_indicators_passes_pit_union(self):
+        call = self.run_repair(repairs.replay_technical_indicators, self.budget())
+        self.assertEqual(call.args[0], 'backfill_technical_indicators')
+        self.assertTrue(call.kwargs['pit_union'])
+
+    def test_replay_signal_events_passes_pit_union(self):
+        call = self.run_repair(repairs.replay_signal_events, self.budget())
+        self.assertEqual(call.args[0], 'backfill_signal_events')
+        self.assertTrue(call.kwargs['pit_union'])
+
+    def test_repair_fundamentals_passes_pit_union_and_keeps_its_call_cap(self):
+        budget = self.budget()
+        call = self.run_repair(repairs.repair_fundamentals, budget)
+        self.assertEqual(call.args[0], 'backfill_fundamental_snapshots')
+        self.assertTrue(call.kwargs['pit_union'])
+        # PR3 owns the cap itself; this change only adds the scope flag.
+        self.assertEqual(call.kwargs['limit_assets'], 33)
+        self.assertEqual(budget.spent_calls, 99)

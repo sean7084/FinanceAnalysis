@@ -359,8 +359,11 @@ class FundamentalSnapshotBackfillCommandTests(TestCase):
                 amount=Decimal('10500000'),
             )
         # The backfill enumerates every asset; drop the suite sentinel so the
-        # incomplete/complete ordering below sees exactly this fixture.
-        remove_st_sentinel()
+        # incomplete/complete ordering below sees exactly this fixture. Rehome the
+        # ST interval onto this asset: the universe policy (used by --pit-union)
+        # fails closed when AssetSTInterval is empty, and the 1970 interval marks
+        # no 2024 session as ST.
+        remove_st_sentinel(rehome_asset=self.asset)
 
     @patch('apps.factors.management.commands.backfill_fundamental_snapshots.ts.pro_api')
     def test_backfill_fundamental_snapshots_materializes_daily_pe_pb_and_latest_disclosed_roe(self, mock_pro_api):
@@ -809,6 +812,118 @@ class FundamentalSnapshotBackfillCommandTests(TestCase):
         # and settles on the complete one.
         self.assertIn('[1] 600444.SH: upserted 3 fundamental snapshots', first)
         self.assertIn('[1] 600333.SH: already complete, skipped', second)
+
+    @override_settings(FUNDAMENTAL_BACKFILL_REQUEST_SLEEP_SECONDS=0)
+    @patch('apps.factors.management.commands.backfill_fundamental_snapshots.ts.pro_api')
+    def test_backfill_fundamental_snapshots_pit_union_restricts_assets_to_union(self, mock_pro_api):
+        class StubPro:
+            def daily_basic(self, **kwargs):
+                return pd.DataFrame([
+                    {'trade_date': '20240415', 'pe': 8.5, 'pe_ttm': 8.8, 'pb': 1.1, 'total_share': 100.0, 'float_share': 60.0, 'free_share': 55.0, 'total_mv': 1050.0, 'circ_mv': 577.5},
+                    {'trade_date': '20240430', 'pe': 9.0, 'pe_ttm': 9.3, 'pb': 1.2, 'total_share': 100.0, 'float_share': 62.0, 'free_share': 57.0, 'total_mv': 1100.0, 'circ_mv': 627.0},
+                    {'trade_date': '20240515', 'pe': 9.4, 'pe_ttm': 9.7, 'pb': 1.3, 'total_share': 100.0, 'float_share': 64.0, 'free_share': 58.0, 'total_mv': 1150.0, 'circ_mv': 667.0},
+                ])
+
+            def fina_indicator(self, **kwargs):
+                return pd.DataFrame([
+                    {'ann_date': '20240320', 'end_date': '20231231', 'roe': 10.0},
+                ])
+
+        mock_pro_api.return_value = StubPro()
+        outsider = Asset.objects.create(
+            market=self.market, symbol='600445', ts_code='600445.SH', name='PIT Outsider',
+        )
+        for trade_date in [
+            timezone.datetime(2024, 4, 15).date(),
+            timezone.datetime(2024, 4, 30).date(),
+            timezone.datetime(2024, 5, 15).date(),
+        ]:
+            OHLCV.objects.create(
+                asset=outsider,
+                date=trade_date,
+                open=Decimal('10'),
+                high=Decimal('11'),
+                low=Decimal('9'),
+                close=Decimal('10.5'),
+                adj_close=Decimal('10.5'),
+                volume=1000000,
+                amount=Decimal('10500000'),
+            )
+        IndexMembership.objects.create(
+            asset=self.asset, index_code='000905.SH', index_name='CSI 500',
+            trade_date=timezone.datetime(2024, 4, 30).date(), weight=Decimal('4.2'),
+        )
+
+        output = StringIO()
+        stderr = StringIO()
+        with patch(
+            'apps.factors.management.commands.backfill_fundamental_snapshots.PIT_UNION_WARN_ASSET_THRESHOLD',
+            0,
+        ):
+            call_command(
+                'backfill_fundamental_snapshots',
+                start_date='2024-04-01',
+                end_date='2024-05-31',
+                pit_union=True,
+                stdout=output,
+                stderr=stderr,
+            )
+
+        self.assertIn('processed_assets=1', output.getvalue())
+        self.assertEqual(stderr.getvalue(), '')
+        self.assertTrue(FundamentalFactorSnapshot.objects.filter(asset=self.asset).exists())
+        self.assertFalse(FundamentalFactorSnapshot.objects.filter(asset=outsider).exists())
+
+    @override_settings(FUNDAMENTAL_BACKFILL_REQUEST_SLEEP_SECONDS=0)
+    @patch('apps.factors.management.commands.backfill_fundamental_snapshots.ts.pro_api')
+    def test_backfill_fundamental_snapshots_warns_when_unscoped_over_threshold(self, mock_pro_api):
+        class EmptyPro:
+            def daily_basic(self, **kwargs):
+                return pd.DataFrame()
+
+            def fina_indicator(self, **kwargs):
+                return pd.DataFrame()
+
+        mock_pro_api.return_value = EmptyPro()
+        stderr = StringIO()
+        with patch(
+            'apps.factors.management.commands.backfill_fundamental_snapshots.PIT_UNION_WARN_ASSET_THRESHOLD',
+            0,
+        ):
+            call_command(
+                'backfill_fundamental_snapshots',
+                start_date='2024-04-01',
+                end_date='2024-05-31',
+                symbols='600333',
+                stdout=StringIO(),
+                stderr=stderr,
+            )
+
+        self.assertIn('WARNING', stderr.getvalue())
+        self.assertIn('--pit-union', stderr.getvalue())
+
+    @override_settings(FUNDAMENTAL_BACKFILL_REQUEST_SLEEP_SECONDS=0)
+    @patch('apps.factors.management.commands.backfill_fundamental_snapshots.ts.pro_api')
+    def test_backfill_fundamental_snapshots_is_quiet_unscoped_under_threshold(self, mock_pro_api):
+        class EmptyPro:
+            def daily_basic(self, **kwargs):
+                return pd.DataFrame()
+
+            def fina_indicator(self, **kwargs):
+                return pd.DataFrame()
+
+        mock_pro_api.return_value = EmptyPro()
+        stderr = StringIO()
+        call_command(
+            'backfill_fundamental_snapshots',
+            start_date='2024-04-01',
+            end_date='2024-05-31',
+            symbols='600333',
+            stdout=StringIO(),
+            stderr=stderr,
+        )
+
+        self.assertEqual(stderr.getvalue(), '')
 
 
 class CapitalFlowSnapshotBackfillCommandTests(TestCase):

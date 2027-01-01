@@ -28,10 +28,15 @@ from apps.factors.fundamental_materialization import (
     normalize_fina_indicator_frame,
 )
 from apps.factors.models import FundamentalFactorSnapshot
-from apps.markets.models import Asset, OHLCV
+from apps.markets.benchmarking import point_in_time_union_asset_ids_by_dates
+from apps.markets.models import Asset, ExchangeTradingCalendar, OHLCV
 
 
 FINA_INDICATOR_LOOKBACK_DAYS = 400
+
+#: Above this many assets, an unscoped run is almost certainly the full-market
+#: Asset table rather than the serving universe; warn loudly on stderr.
+PIT_UNION_WARN_ASSET_THRESHOLD = 4000
 
 # Any of these null in a stored row makes the asset incomplete, for the skip in
 # ``handle`` and for the incomplete-first asset ordering alike -- one definition,
@@ -63,6 +68,40 @@ def _parse_optional_iso_date(value):
         return None
 
 
+def _pit_union_asset_ids_for_window(start_date, end_date):
+    """Asset ids in the serving PIT union on any session in ``[start_date, end_date]``.
+
+    ``point_in_time_union_asset_ids_by_dates`` maps each evaluation date to the
+    as-of union, so the window's union is the union of those per-date sets. The
+    official trading calendar supplies the sessions; when it has no rows in the
+    window the OHLCV dates stand in, so scoping still tracks real sessions.
+    """
+    trade_dates = list(
+        ExchangeTradingCalendar.objects.filter(
+            trade_date__gte=start_date,
+            trade_date__lte=end_date,
+            is_open=True,
+        )
+        .order_by('trade_date')
+        .values_list('trade_date', flat=True)
+        .distinct()
+    )
+    if not trade_dates:
+        trade_dates = sorted({
+            start_date,
+            end_date,
+            *OHLCV.objects.filter(date__gte=start_date, date__lte=end_date)
+            .values_list('date', flat=True)
+            .distinct(),
+        })
+    membership_by_date = point_in_time_union_asset_ids_by_dates(trade_dates)
+    return {
+        asset_id
+        for asset_ids in membership_by_date.values()
+        for asset_id in asset_ids
+    }
+
+
 class Command(BaseCommand):
     help = 'Backfill FundamentalFactorSnapshot from TuShare daily_basic and fina_indicator onto trading dates.'
 
@@ -70,6 +109,11 @@ class Command(BaseCommand):
         parser.add_argument('--start-date', default=get_historical_data_floor().isoformat())
         parser.add_argument('--end-date', default=timezone.localdate().isoformat())
         parser.add_argument('--symbols', default='')
+        parser.add_argument(
+            '--pit-union',
+            action='store_true',
+            help='Restrict asset selection to the CSI 500 point-in-time union for the date window.',
+        )
         parser.add_argument('--limit-assets', type=int, default=0)
         parser.add_argument(
             '--repair-same-announcement-roe',
@@ -89,6 +133,13 @@ class Command(BaseCommand):
             raise CommandError('end-date must be on or after start-date.')
 
         symbols = [token.strip() for token in str(options['symbols'] or '').split(',') if token.strip()]
+        pit_union = bool(options['pit_union'])
+        asset_scope = Asset.objects.all()
+        if symbols:
+            asset_scope = asset_scope.filter(symbol__in=symbols)
+        if pit_union:
+            asset_scope = asset_scope.filter(id__in=_pit_union_asset_ids_for_window(start_date, end_date))
+        asset_count = asset_scope.count()
         # Incomplete assets first, then ts_code. With --limit-assets a plain
         # ts_code ordering re-reads the same head of the list every run and a
         # backlog never converges. "Incomplete" is the same judgment the loop
@@ -105,7 +156,7 @@ class Command(BaseCommand):
             asset=OuterRef('pk'), **window,
         ).filter(_missing_core_field_q())
         assets = (
-            Asset.objects
+            asset_scope
             .annotate(
                 # Coalesce to 0: a subquery count returns NULL for an asset with
                 # no rows, and a NULL comparison never matches -- every asset
@@ -121,12 +172,17 @@ class Command(BaseCommand):
             ))
             .order_by('_incomplete', 'ts_code')
         )
-        if symbols:
-            assets = assets.filter(symbol__in=symbols)
 
         limit_assets = int(options['limit_assets'] or 0)
         if limit_assets > 0:
             assets = assets[:limit_assets]
+            asset_count = min(asset_count, limit_assets)
+        if not pit_union and asset_count > PIT_UNION_WARN_ASSET_THRESHOLD:
+            self.stderr.write(self.style.WARNING(
+                f'WARNING: backfill_fundamental_snapshots will process {asset_count} assets without '
+                f'--pit-union (threshold {PIT_UNION_WARN_ASSET_THRESHOLD}). The serving universe is '
+                'the CSI 500 point-in-time union; pass --pit-union to keep the backfill scoped to it.'
+            ))
 
         pro = ts.pro_api(token)
         self.request_sleep_seconds = float(getattr(settings, 'FUNDAMENTAL_BACKFILL_REQUEST_SLEEP_SECONDS', 0.35))
