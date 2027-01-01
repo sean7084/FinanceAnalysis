@@ -48,6 +48,12 @@ API_BASE="${API_BASE:-http://localhost:8000/api/v1}"
 # share a worker, hence the comma.
 STACK_CELERY_QUEUES="${STACK_CELERY_QUEUES:-ops backtest train-lightgbm,train-lstm etf-rotation}"
 
+# Beat ownership moved to the NAS fetch stack (docs/how-to/runbook-full-market-sync.md).
+# This restart starts NO local beat unless STACK_START_BEAT=1 is set (rollback only);
+# STACK_SKIP_BEAT=1 keeps its old "explicitly no beat" meaning and wins over it.
+STACK_START_BEAT="${STACK_START_BEAT:-0}"
+STACK_SKIP_BEAT="${STACK_SKIP_BEAT:-0}"
+
 mkdir -p "$STACK_LOG_DIR"
 
 # 1. Redis: the only tier that is shared, so the only one with a clear API.
@@ -108,12 +114,19 @@ start_detached() {
 # down and then abort the restart it just made room for, so the settle is best-effort: on
 # failure the restart continues, and a loud warning states what was lost and how to recover.
 # Not `|| true`: the reason is printed, not swallowed, and `set -e` never sees the status.
-if ! "$PYTHON_BIN" "$PROJECT_ROOT/manage.py" settle_beat_watermarks; then
-	echo "WARNING: settle_beat_watermarks failed; continuing the restart without it." >&2
-	echo "WARNING: beat will publish the overdue ETF chain in the same second; the ordering guarantee is lost for this start; run: manage.py settle_beat_watermarks --json" >&2
+#
+# The settle and the beat start are one gate. With beat owned by the NAS by default, this
+# script must not touch the scheduler's watermarks either: settling them here would advance
+# the NAS beat's entries even though this script starts no beat to read them.
+if [[ "$STACK_SKIP_BEAT" != "1" && "$STACK_START_BEAT" == "1" ]]; then
+	if ! "$PYTHON_BIN" "$PROJECT_ROOT/manage.py" settle_beat_watermarks; then
+		echo "WARNING: settle_beat_watermarks failed; continuing the restart without it." >&2
+		echo "WARNING: beat will publish the overdue ETF chain in the same second; the ordering guarantee is lost for this start; run: manage.py settle_beat_watermarks --json" >&2
+	fi
+	start_detached beat env -C "$PROJECT_ROOT" bash scripts/run_celery_beat.sh
+else
+	echo "  beat not started (the scheduler runs on the NAS; set STACK_START_BEAT=1 for a local rollback beat)"
 fi
-
-start_detached beat env -C "$PROJECT_ROOT" bash scripts/run_celery_beat.sh
 for queues in $STACK_CELERY_QUEUES; do
 	start_detached "worker-${queues//,/-}" env -C "$PROJECT_ROOT" \
 		CELERY_WORKER_QUEUES="$queues" bash scripts/run_celery_worker.sh

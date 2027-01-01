@@ -245,6 +245,82 @@ class LocalStackServiceResolutionTests(SimpleTestCase):
         self.assertIn("db_wedge_watch.py", self._check().stderr)
         self.assertNotIn("db_wedge_watch.py", self._check(STACK_SKIP_DB_WATCHDOG="1").stderr)
 
+    def test_beat_is_off_by_default_and_the_new_default_is_printed(self):
+        """Scheduler ownership moved to the NAS fetch stack; local beat is opt-in."""
+        result = self._check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("run_celery_beat.sh", result.stderr)
+        self.assertIn("STACK_START_BEAT=1", result.stdout)
+
+    def test_beat_starts_only_with_the_rollback_opt_in(self):
+        result = self._check(STACK_START_BEAT="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("run_celery_beat.sh", result.stderr)
+
+    def test_skip_beat_still_means_no_beat_even_with_the_opt_in(self):
+        result = self._check(STACK_START_BEAT="1", STACK_SKIP_BEAT="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("run_celery_beat.sh", result.stderr)
+
+
+BEAT_GATE = '[[ "$STACK_SKIP_BEAT" != "1" && "$STACK_START_BEAT" == "1" ]]'
+
+
+class BeatOwnershipGateTests(SimpleTestCase):
+    """Beat moved to the NAS; every local path must gate it behind one opt-in.
+
+    Two schedulers are not a benign duplicate: each dispatches every entry in
+    CELERY_BEAT_SCHEDULE, so every scheduled job runs twice. Both local start
+    paths therefore default beat off and read the same STACK_START_BEAT=1 rollback
+    gate, with STACK_SKIP_BEAT=1 keeping its old "explicitly none" meaning.
+    """
+
+    LOCAL_STACK = REPO_ROOT / "scripts" / "run_local_stack.sh"
+    RESTART_COLD = REPO_ROOT / "scripts" / "restart_cold_stack.sh"
+    BEAT_LAUNCHER = REPO_ROOT / "scripts" / "run_celery_beat.sh"
+
+    def test_both_start_paths_share_the_same_gate(self):
+        for script in (self.LOCAL_STACK, self.RESTART_COLD):
+            text = script.read_text(encoding="utf-8")
+            self.assertIn(BEAT_GATE, text, str(script))
+            self.assertIn("STACK_START_BEAT=1", text, str(script))
+
+    def test_restart_cold_stack_gates_both_the_settle_and_the_beat_start(self):
+        # settle_beat_watermarks advances the scheduler's entries, so it must be
+        # skipped with beat: with the scheduler on the NAS it would mutate the NAS
+        # beat's watermarks while this script starts no beat to consume them.
+        text = self.RESTART_COLD.read_text(encoding="utf-8")
+        gate = text.index(BEAT_GATE)
+        self.assertLess(gate, text.index("settle_beat_watermarks"))
+        self.assertLess(gate, text.index("start_detached beat"))
+
+    @bash_required
+    def test_the_rollback_launcher_announces_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stub = root / "celery"
+            _write_stub(stub, "exit 0")
+            # Redirect the pidfile into the temp dir: the default would delete the
+            # developer's real ./celerybeat.pid while the test runs.
+            env = {
+                **os.environ,
+                "PYTHON_BIN": str(stub),
+                "CELERY_BIN": str(stub),
+                "CELERY_BEAT_PID_FILE": str(root / "celerybeat.pid"),
+            }
+            result = subprocess.run(
+                ["bash", str(self.BEAT_LAUNCHER)],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        # The exit status may be 1 when a real beat is live on the host (the
+        # duplicate guard refuses); the banner is printed before that check, so it
+        # is always present on an invocation of the launcher.
+        self.assertIn("ROLLBACK", result.stderr)
+
 
 class NativeEnvExportTests(SimpleTestCase):
     """The variables child launchers assert on must cross the process boundary."""
