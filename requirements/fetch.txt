@@ -646,6 +646,10 @@ numpy==2.5.5 \
     #   -r requirements/fetch.in
     #   pandas
     #   ta-lib
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
+    --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
+    # via -r requirements/fetch.in
 pandas==3.1.2 \
     --hash=sha256:00c808db534954484d487793bad8205dab2f8dc4370d6347183e9d6169859c26 \
     --hash=sha256:042e8696c5c5b2595c2b3ff830923076d73c1bbaeed95a628b24a63072b97bd0 \
