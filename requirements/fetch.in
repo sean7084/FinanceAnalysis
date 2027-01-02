@@ -47,3 +47,7 @@ whitenoise==6.12.0
 # system package, but a Windows-native checkout has no source for it and
 # ZoneInfo('Asia/Shanghai') raises there.
 tzdata==2026.6
+# kombu's redis transport imports packaging.version at startup. The base closure
+# receives it transitively via the heavy packages (lightgbm/mlflow); the slim
+# fetch closure does not, so the NAS image crash-looped without it (2027-01-02).
+packaging==26.4
